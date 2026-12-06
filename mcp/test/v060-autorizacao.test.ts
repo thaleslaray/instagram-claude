@@ -593,11 +593,11 @@ describe("autorização em massa: um sim só, depois responde sem formulário", 
       assert.equal(resultadoDe(await chamar(c, EM_MASSA, { itens: [{ usuario_id: quem(140), texto: "Oi" }] })).enviados, 1);
     });
 
-    it("o dado velho (mais de 10 minutos) cai na busca de sempre", async () => {
+    it("o dado velho (mais de 60 minutos) cai na busca de sempre", async () => {
       const c = await cliente();
       await autorizar(c);
       await listarTudo(c);
-      agora += 11 * 60_000;
+      agora += 61 * 60_000;
       m.graphFalsa.limparPedidos();
       const perto = await chamar(c, EM_MASSA, { itens: [{ usuario_id: quem(3), texto: "Oi" }] });
       assert.equal(resultadoDe(perto).enviados, 1);

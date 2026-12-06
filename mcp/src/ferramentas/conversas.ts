@@ -78,7 +78,7 @@ export function registrarConversas(server: McpServer, ctx: Contexto): void {
         limite: z.number().int().min(1).max(50).default(25).describe("Quantas conversas por página (padrão 25)"),
         depois: z.string().min(1).optional().describe("Cursor `proximo` da página anterior (não vale junto com `usuario`)"),
         usuario: z.string().min(1).max(100).optional().describe("IGSID ou @ da pessoa; filtra aqui no servidor porque a Meta ignora o filtro"),
-        sem_resposta: z.boolean().optional().describe("true: só as conversas em que a última mensagem é da outra pessoa e ainda dentro das 24 h (quem falta responder). Cada página da Meta é filtrada aqui, então a página pode vir com menos conversas, ou vazia, e ainda ter `proximo`: PAGINE até `proximo` vir nulo (são 50 por página, no máximo); depois responda em blocos com ig_responder_dms_autorizado. O servidor guarda, por 10 minutos, a conversa e a hora da última mensagem de cada pessoa listada, para o envio não precisar achá-la de novo"),
+        sem_resposta: z.boolean().optional().describe("true: só as conversas em que a última mensagem é da outra pessoa e ainda dentro das 24 h (quem falta responder). Cada página da Meta é filtrada aqui, então a página pode vir com menos conversas, ou vazia, e ainda ter `proximo`: PAGINE até `proximo` vir nulo (são 50 por página, no máximo); depois responda em blocos com ig_responder_dms_autorizado. O servidor guarda, por 60 minutos, a conversa e a hora da última mensagem de cada pessoa listada, para o envio não precisar achá-la de novo"),
       }),
       outputSchema: z.object({
         conversas: z.array(

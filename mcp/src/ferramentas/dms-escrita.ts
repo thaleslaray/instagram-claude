@@ -48,7 +48,7 @@ interface JanelaAberta {
 
 /** Acha a conversa e confere a janela de 24 h. Recusa sem nada enviado e sem abrir confirmação. */
 export async function exigirJanelaAberta(ctx: Contexto, usuarioId: string, signal: AbortSignal, opcoes: { vista?: ConversaVista; dicaDaListagem?: boolean } = {}): Promise<JanelaAberta> {
-  // 0.6.0: com o que a listagem `sem_resposta` viu (até 10 minutos), a janela sai daquele dado, sem buscar nas 100 conversas.
+  // 0.6.0: com o que a listagem `sem_resposta` viu (até 60 minutos), a janela sai daquele dado, sem buscar nas 100 conversas.
   // A regra é a mesma (`calcularJanela`, 24 h da última mensagem da pessoa): só muda de onde o dado vem.
   const achada = opcoes.vista
     ? ({
@@ -135,7 +135,7 @@ function urlHttpsValida(bruta: string): URL {
 export async function prepararRespostaDeDm(ctx: Contexto, args: { usuario_id: string; texto: string }, signal: AbortSignal, autorizado?: { conversa_id?: string }): Promise<Preparo<CorpoDeDm>> {
   conferirTextoDeDm(args.texto);
 
-  // 0.6.0 (só com autorização): usa o que a listagem `sem_resposta` viu da pessoa, se tiver até 10 minutos; senão, a busca de sempre.
+  // 0.6.0 (só com autorização): usa o que a listagem `sem_resposta` viu da pessoa, se tiver até 60 minutos; senão, a busca de sempre.
   let vista: { vista: ConversaVista; fresca: boolean } | undefined;
   if (autorizado) {
     vista = ctx.conversasVistas.obter(args.usuario_id);

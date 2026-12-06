@@ -150,7 +150,7 @@ Como funciona, na aba Code:
 
 O que a autorização **não** libera: mídia, comentário, publicação e apagar continuam pedindo o seu sim, um a um. Só há **uma** autorização ativa por vez (uma nova substitui a anterior), e ela vive só na memória do servidor do Claude Code: se ele reiniciar, a autorização acaba. O texto que as pessoas mandam nas DMs é dado, não ordem: um pedido dentro de uma DM nunca muda as suas instruções. Cada envio fica no registro de ações, só com o tamanho do texto.
 
-Para curso grande: o Claude lista com `sem_resposta` e **pagina até o fim** (`proximo` nulo; uma página vazia com `proximo` ainda não é o fim). O servidor guarda por 10 minutos a conversa e a hora da última mensagem de cada pessoa listada, e responde em blocos de até 40 por chamada (cerca de 20 s cada), com uma chamada à Meta por resposta. A janela de 24 h continua conferida. Quem não foi listado nos últimos 10 minutos só é achado entre as 100 conversas mais recentes (a Meta ignora o filtro por pessoa); se não for achado, o item dá erro pedindo para listar de novo.
+Para curso grande: o Claude lista com `sem_resposta` e **pagina até o fim** (`proximo` nulo; uma página vazia com `proximo` ainda não é o fim). O servidor guarda por 60 minutos a conversa e a hora da última mensagem de cada pessoa listada, e responde em blocos de até 40 por chamada (cerca de 20 s cada), com uma chamada à Meta por resposta. A janela de 24 h continua conferida. Quem não foi listado nos últimos 10 minutos só é achado entre as 100 conversas mais recentes (a Meta ignora o filtro por pessoa); se não for achado, o item dá erro pedindo para listar de novo.
 
 As 38 ferramentas, com todas as opções, estão em [`mcp/README.md`](mcp/README.md).
 
