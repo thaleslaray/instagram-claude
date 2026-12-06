@@ -12,12 +12,13 @@ import { basename } from "node:path";
 import type { McpServer } from "@modelcontextprotocol/server";
 import * as z from "zod/v4";
 import { executarEscritaDireta } from "../escrita-direta.ts";
-import { IdSchema, IgsidSchema, expandirCaminho, nomeDaConta } from "./comum.ts";
+import { IdSchema, IgsidSchema, expandirCaminho, nomeDaConta, semNada } from "./comum.ts";
 import type { Preparo, Previa } from "../confirmacao.ts";
 import type { Contexto } from "../contexto.ts";
 import { janelaDoUsuario, type Janela } from "../janela.ts";
 import { conferirExtensaoDaUrl, validarArquivoDeDm, type TipoDeAnexo } from "../midia-dm.ts";
 import { sha256DoArquivo } from "../publicacao.ts";
+import { conferirPrevia } from "../escrita.ts";
 import { registrarEscrita, registrarEscritaDireta, respostaJson } from "../respostas.ts";
 
 export const LIMITE_DE_TEXTO_BYTES = 1000;
@@ -151,6 +152,55 @@ export async function prepararRespostaDeDm(ctx: Contexto, args: { usuario_id: st
   };
 }
 
+/** O resultado de uma resposta enviada (ou não) com a autorização em massa. */
+export interface ResultadoAutorizado {
+  usuario_id: string;
+  estado: "enviado" | "pulado" | "erro";
+  /** Só em "pulado": por que não foi (a autorização, não a Meta). */
+  motivo?: string;
+  /** Só em "erro": a frase da Meta ou da validação, já traduzida. */
+  erro?: string;
+  /** Só em "enviado": o que a Meta devolveu. */
+  resultado?: Record<string, unknown>;
+  frase: string;
+}
+
+/**
+ * 0.6.0: UMA resposta de DM por texto com a autorização em massa, sem formulário. É o mesmo `prepararRespostaDeDm` da ferramenta
+ * individual (texto, janela de 24 h, prévia) e a mesma conferência de segredos da prévia. Antes de gastar chamadas na Meta, confere
+ * a autorização (prazo, limite, uma por pessoa); só reserva a vaga depois de a resposta ser válida; envia com o espaçador;
+ * e conta na autorização só se o envio deu certo. Nunca lança: o item vira "pulado" ou "erro" e quem chama segue.
+ * O registro leva `confirmacao: "autorizacao"`, o id da autorização, o IGSID e o tamanho do texto, nunca o texto.
+ */
+export async function enviarDmAutorizado(ctx: Contexto, autorizacao: string, args: { usuario_id: string; texto: string }, signal: AbortSignal, via: string): Promise<ResultadoAutorizado> {
+  const quem = `IGSID ${args.usuario_id}`;
+  const pulado = (motivo: string): ResultadoAutorizado => ({ usuario_id: args.usuario_id, estado: "pulado", motivo, frase: `${quem}: pulado, ${motivo}.` });
+  const noRegistro = { ferramenta: "ig_responder_dm", via, autorizacao, alvo: quem, confirmacao: "autorizacao", caracteres: [...args.texto].length };
+  const antes = await ctx.autorizacoes.conferir(args.usuario_id);
+  if (!antes.ok) return pulado(antes.motivo);
+  let reservado: string | undefined;
+  try {
+    const p = await prepararRespostaDeDm(ctx, args, signal);
+    const previa = p.previa(p.corpo);
+    conferirPrevia(previa);
+    const idReal = p.corpo.recipient.id;
+    const reserva = await ctx.autorizacoes.reservar(idReal);
+    if (!reserva.ok) return pulado(reserva.motivo);
+    reservado = idReal;
+    await ctx.espacador.esperar(signal);
+    const resultado = await p.enviar(p.corpo, { pedido: `autorizacao-${autorizacao}` });
+    reservado = undefined;
+    await ctx.autorizacoes.confirmarEnvio(idReal, previa.conteudo_de_terceiros?.username ?? null);
+    await ctx.registro.gravar({ evento: "enviado", ...noRegistro, resultado });
+    return { usuario_id: args.usuario_id, estado: "enviado", resultado, frase: `${quem}: enviado.` };
+  } catch (e) {
+    if (reservado !== undefined) ctx.autorizacoes.liberar(reservado);
+    const erro = semNada(e);
+    await ctx.registro.gravar({ evento: "erro", ...noRegistro, resultado: { erro } });
+    return { usuario_id: args.usuario_id, estado: "erro", erro, frase: `${quem}: erro: ${erro}` };
+  }
+}
+
 export function registrarDmsEscrita(server: McpServer, ctx: Contexto): void {
   registrarEscrita(
     server,
@@ -161,6 +211,7 @@ export function registrarDmsEscrita(server: McpServer, ctx: Contexto): void {
       description:
         "Responde com texto uma DM de quem escreveu para a conta (até 1.000 bytes em UTF-8). Só dá para responder até 24 h depois da última mensagem da pessoa: fora disso a ferramenta recusa e não abre prévia. " +
         "Pede o sim do dono da conta e SÓ envia depois dele: no formulário do app (aba Code), com o texto já preenchido para editar. Só existe na aba Code: na conversa comum não aparece e responde \"Bloqueado\". " +
+        "Exceção: com uma autorização ativa (o dono a deu antes, com ig_autorizar_respostas), envia direto, sem formulário, contando no limite dela, e só uma resposta por pessoa; veja ig_estado_da_autorizacao. " +
         'Exemplos: "responde o @fulano com o link do material", "manda um obrigado para quem escreveu agora".',
       inputSchema: z.strictObject({
         usuario_id: IgsidSchema.describe("IGSID da pessoa (o `id` do participante em ig_listar_conversas)"),
@@ -168,6 +219,14 @@ export function registrarDmsEscrita(server: McpServer, ctx: Contexto): void {
       }),
     },
     async (args, mcp, escrever) => {
+      // 0.6.0: com uma autorização ativa (dada pelo dono no formulário, com limite e prazo), a resposta sai direto, contando nela.
+      const autorizacao = await ctx.autorizacoes.ativa();
+      if (autorizacao) {
+        const r = await enviarDmAutorizado(ctx, autorizacao.id, args, mcp.mcpReq.signal, "ig_responder_dm");
+        if (r.estado === "erro") throw new Error(r.erro);
+        const saldo = await ctx.autorizacoes.ultima();
+        return respostaJson({ ...r, autorizacao_id: autorizacao.id, ...(saldo ? { saldo: { limite: saldo.limite, usadas: saldo.usadas, restantes: saldo.restantes, ate: saldo.ate, ativa: saldo.ativa } } : {}) });
+      }
       const p = await prepararRespostaDeDm(ctx, args, mcp.mcpReq.signal);
       return escrever("ig_responder_dm", p.corpo, p.previa, p.enviar, p.edicao);
     },

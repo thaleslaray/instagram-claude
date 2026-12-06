@@ -158,7 +158,7 @@ function texto(t: string, extra: Partial<CallToolResult> = {}): CallToolResult {
 }
 
 /** O texto que o dono da conta lê é o texto que vai para a Meta. Se a limpeza de segredos mudaria a prévia, ela não seria fiel: recusa. */
-function conferirPrevia(previa: Previa): void {
+export function conferirPrevia(previa: Previa): void {
   const { miniaturas, ...semMiniaturas } = previa;
   if (JSON.stringify(limparProfundo(semMiniaturas)) !== JSON.stringify(semMiniaturas)) {
     throw new Error("O conteúdo parece conter um segredo (token ou assinatura). Nada foi enviado nem mostrado.");
@@ -207,6 +207,22 @@ export const FERRAMENTAS_SO_COM_FORMULARIO: ReadonlySet<string> = new Set(["ig_r
  */
 export const FERRAMENTAS_ESCONDIDAS_SEM_FORMULARIO: ReadonlySet<string> = new Set([...FERRAMENTAS_COM_FORMULARIO, ...FERRAMENTAS_SO_COM_FORMULARIO]);
 
+/**
+ * 0.6.0: as duas ferramentas da autorização em massa que só existem onde o app declara formulário, como as onze. Ficam num
+ * conjunto à parte (o das onze não muda): `ig_autorizar_respostas` abre o formulário (sem cartão nem janela) e
+ * `ig_responder_dms_autorizado` só faz sentido onde a autorização pôde ser dada. `ig_parar_autorizacao` e
+ * `ig_estado_da_autorizacao` não estão aqui: aparecem sempre.
+ */
+export const FERRAMENTAS_DA_AUTORIZACAO_SO_COM_FORMULARIO: ReadonlySet<string> = new Set(["ig_autorizar_respostas", "ig_responder_dms_autorizado"]);
+
+/** A ferramenta some de `tools/list` e responde "Bloqueado" num app sem formulário? (as onze e as duas da autorização) */
+export const escondidaSemFormulario = (nome: string): boolean => FERRAMENTAS_ESCONDIDAS_SEM_FORMULARIO.has(nome) || FERRAMENTAS_DA_AUTORIZACAO_SO_COM_FORMULARIO.has(nome);
+
+/** A escrita que abre formulário e não tem cartão nem janela do Mac: o lote e a autorização. */
+export const soComFormulario = (nome: string): boolean => FERRAMENTAS_SO_COM_FORMULARIO.has(nome) || nome === "ig_autorizar_respostas";
+
+const ROTULO_SO_COM_FORMULARIO: Readonly<Record<string, string>> = { ig_responder_lote: "responder em lote", ig_autorizar_respostas: "autorizar respostas em massa", ig_responder_dms_autorizado: "responder em massa com autorização" };
+
 /** Pasta padrão da extensão no Mac, a partir da pasta do usuário. */
 export const PASTA_DA_EXTENSAO_NO_MAC = "Library/Application Support/Claude/Claude Extensions/local.mcpb.thales-laray.instagram-mcp";
 
@@ -227,17 +243,17 @@ export function comandoParaLigarNoClaudeCode(contaId?: string, entrada?: string,
 
 /** "Bloqueado" de uma ação que precisa do formulário, num app que não o abre. Não abre cartão nem janela e não cria pedido. */
 export function mensagemSemFormulario(ferramenta: string, contaId?: string, entrada: string | undefined = process.argv[1]): string {
-  const lote = FERRAMENTAS_SO_COM_FORMULARIO.has(ferramenta);
+  const rotulo = ROTULO_SO_COM_FORMULARIO[ferramenta];
   return (
     `Bloqueado: ${ferramenta} precisa do formulário do app para o dono da conta confirmar, e este app (a conversa comum do Claude Desktop) não abre formulário. Nada foi enviado, e nenhum cartão nem janela foi aberto. ` +
-    `Aqui a conversa só lê: ${lote ? "responder em lote, " : ""}publicar, responder e apagar só pela aba Code, com a cópia \`instagram\` do Claude Code. ` +
+    `Aqui a conversa só lê: ${rotulo ? `${rotulo}, ` : ""}publicar, responder e apagar só pela aba Code, com a cópia \`instagram\` do Claude Code. ` +
     "Diga ao dono da conta para pedir de novo na aba Code. Se a cópia \`instagram\` não existir lá, mostre a ele este comando para rodar no Terminal, uma vez (precisa do token no Keychain, gravado por `npm run guardar-token` na pasta mcp do projeto; depois, abrir uma sessão nova na aba Code): " +
     comandoParaLigarNoClaudeCode(contaId, entrada)
   );
 }
 
 /** A ferramenta pode pedir o "sim" no formulário? (as dez, o lote, mais a escrita falsa dos testes) */
-export const ferramentaTemFormulario = (nome: string): boolean => FERRAMENTAS_COM_FORMULARIO.has(nome) || FERRAMENTAS_SO_COM_FORMULARIO.has(nome) || FERRAMENTAS_SO_DE_TESTE.has(nome);
+export const ferramentaTemFormulario = (nome: string): boolean => FERRAMENTAS_COM_FORMULARIO.has(nome) || soComFormulario(nome) || FERRAMENTAS_SO_DE_TESTE.has(nome);
 
 /** A chave do único pedido de entrada do formulário (`inputRequests` e `inputResponses`). */
 export const CHAVE_DO_FORMULARIO = "confirmar";
@@ -258,6 +274,8 @@ function conferirTextoFinal(texto: string): void {
  * outra pessoa fica num bloco à parte, marcado como dado.
  */
 export function textoDoFormulario(previa: Previa, ferramenta: string, comCampoDeTexto: boolean): string {
+  // 0.6.0: o corpo já vem escrito (a autorização em massa).
+  if (previa.corpoDoFormulario !== undefined) return `${previa.corpoDoFormulario}\n\nVale por ${Math.round(VALIDADE_MS / 60_000)} minutos. Recusar ou fechar não faz nada.`;
   const blocos: string[][] = [];
   if (previa.lote) {
     // Ticket 02: o lote. Uma seção por item, com o número que os títulos dos campos repetem; o que veio de outra pessoa
@@ -400,7 +418,7 @@ export function executarEscrita<Corpo>(
   return (async () => {
     // O lote só existe com formulário; sem ele não há cartão nem janela, e nenhum pedido é criado. (Nas outras dez, quem
     // recusa um app sem formulário é `registrarEscrita`, antes de a ferramenta ler qualquer coisa.)
-    if (!formulario && FERRAMENTAS_SO_COM_FORMULARIO.has(ferramenta)) return texto(mensagemSemFormulario(ferramenta), { isError: true });
+    if (!formulario && soComFormulario(ferramenta)) return texto(mensagemSemFormulario(ferramenta), { isError: true });
 
     const previa = await montarPrevia(corpo);
 

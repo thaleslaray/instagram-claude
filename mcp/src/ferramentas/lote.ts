@@ -25,7 +25,7 @@ import type { Contexto } from "../contexto.ts";
 import { descricaoDoCampoDeTexto, mensagemSemFormulario } from "../escrita.ts";
 import { clienteTemFormulario, registrarEscrita } from "../respostas.ts";
 import { MAX_CARACTERES_COMENTARIO, prepararRespostaDeComentario, prepararRespostaNoPrivado, TextoDeComentarioSchema } from "./comentarios.ts";
-import { IdSchema, IgsidSchema, nomeDaConta } from "./comum.ts";
+import { IdSchema, IgsidSchema, nomeDaConta, semNada } from "./comum.ts";
 import { prepararRespostaDeDm } from "./dms-escrita.ts";
 
 export const MAXIMO_DE_ITENS_DO_LOTE = 10;
@@ -65,9 +65,6 @@ const alvoDoItem = (item: Item): string => (item.tipo === "dm" ? item.usuario_id
 /** A frase do item para erros e para o resultado: "Item 2 (DM 17841…)". */
 const nomeDoItem = (i: number, tipo: TipoDeItem, id: string): string => `Item ${i + 1} (${ROTULO_DO_TIPO[tipo]} ${id})`;
 const quemEhOItem = (i: number, item: Item): string => nomeDoItem(i, item.tipo, alvoDoItem(item));
-
-/** O erro de um item sem o "Nada foi enviado." da ferramenta individual: no lote, os outros itens podem ter ido. */
-const semNada = (erro: unknown): string => (erro instanceof Error ? erro.message : String(erro)).replace(/\s*Nada foi (enviado|preparado)\.$/, "");
 
 /** Os itens de dados do pedido: só dados (o pedido guarda um clone congelado); as funções ficam na ferramenta. */
 interface CorpoDoLote {

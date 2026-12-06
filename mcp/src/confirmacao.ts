@@ -56,6 +56,11 @@ export interface Previa {
    * a decisão do dono em JSON (ver `src/ferramentas/lote.ts`), não um texto que vai para a Meta.
    */
   lote?: Previa[];
+  /**
+   * 0.6.0 (ig_autorizar_respostas): o corpo inteiro do formulário, já escrito para o dono da conta. Só o formulário lê isto.
+   * Sem ele, o corpo é montado a partir do título, do alvo, do texto e dos detalhes.
+   */
+  corpoDoFormulario?: string;
 }
 
 /** O que o envio sabe do pedido que o chamou (o lote grava uma linha por item no registro, com o id do pedido). */
@@ -486,7 +491,9 @@ export class Pedidos {
       const resultado = await (pedido.enviar as Enviar<unknown>)(pedido.corpo, { pedido: pedido.id });
       pedido.resultadoDoEnvio = resultado;
       // duracao_ms: do início do envio confirmado até aqui (em publicação em segundo plano, até a devolução do "processando").
-      await this.#registrar(pedido, "enviado", caminho, { resultado, duracao_ms: this.#agora() - inicio, ...(codigo4 ? { codigo4 } : {}) });
+      // 0.6.0: `so_para_o_claude` vai ao Claude e nunca ao registro (a autorização leva aí o texto das instruções do dono).
+      const { so_para_o_claude: _soParaOClaude, ...resultadoNoRegistro } = resultado;
+      await this.#registrar(pedido, "enviado", caminho, { resultado: resultadoNoRegistro, duracao_ms: this.#agora() - inicio, ...(codigo4 ? { codigo4 } : {}) });
       return { ok: true, id: pedido.id, resultado, resumo: `${pedido.previa.titulo} → ${destinatario(pedido.previa)}` };
     } catch (erro) {
       pedido.envioFalhou = true;

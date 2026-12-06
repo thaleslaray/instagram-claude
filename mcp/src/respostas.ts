@@ -9,7 +9,7 @@ import { getUiCapability } from "@modelcontextprotocol/ext-apps/server";
 import { createHash } from "node:crypto";
 import type { RetornoDoFormulario } from "./confirmacao.ts";
 import type { Contexto } from "./contexto.ts";
-import { executarEscrita, FERRAMENTAS_ESCONDIDAS_SEM_FORMULARIO, FERRAMENTAS_SO_COM_FORMULARIO, ferramentaTemFormulario, mensagemSemFormulario, responderFormulario, URI_TELA, type Escrever } from "./escrita.ts";
+import { escondidaSemFormulario, executarEscrita, soComFormulario, ferramentaTemFormulario, mensagemSemFormulario, responderFormulario, URI_TELA, type Escrever } from "./escrita.ts";
 import { limpar } from "./segredos.ts";
 import type { Pagina } from "./graph.ts";
 
@@ -143,8 +143,16 @@ export function esconderSemFormulario(server: McpServer): void {
   server.server.setRequestHandler("tools/list", async (pedido, mcp) => {
     const lista = await original(pedido, mcp);
     if (comCartaoSemFormulario.has(server) || clienteTemFormulario(server, mcp)) return lista as never;
-    return { ...lista, tools: lista.tools.filter((t) => !FERRAMENTAS_ESCONDIDAS_SEM_FORMULARIO.has(t.name)) } as never;
+    return { ...lista, tools: lista.tools.filter((t) => !escondidaSemFormulario(t.name)) } as never;
   });
+}
+
+/**
+ * 0.6.0: esta ferramenta, chamada agora, cairia no "Bloqueado" do app sem formulário? Para as que não passam por
+ * `registrarEscrita` (o envio em massa autorizado). Os testes que liberam o cartão sem formulário também liberam aqui.
+ */
+export function bloqueadaSemFormulario(server: McpServer, mcp: ServerContext, nome: string): boolean {
+  return escondidaSemFormulario(nome) && !clienteTemFormulario(server, mcp) && !comCartaoSemFormulario.has(server);
 }
 
 /** 0.5.0: a volta de um formulário nesta chamada (`requestState` e `inputResponses`), se houver. Vem do protocolo, nunca dos argumentos. */
@@ -231,13 +239,13 @@ export function registrarEscrita<Entrada extends StandardSchemaWithJSON, Saida e
       if (retorno?.estado !== undefined) return responderFormulario(ctx.pedidos, nome, formulario, retorno);
       const temFormulario = clienteTemFormulario(server, mcp);
       // 0.5.0: as onze ações não rodam num app sem formulário (nem a leitura que a prévia faria): "Bloqueado", sem pedido, cartão nem janela.
-      if (!temFormulario && FERRAMENTAS_ESCONDIDAS_SEM_FORMULARIO.has(nome) && !comCartaoSemFormulario.has(server)) return Promise.resolve(respostaErro(mensagemSemFormulario(nome, ctx.config.contaId)));
+      if (!temFormulario && escondidaSemFormulario(nome) && !comCartaoSemFormulario.has(server)) return Promise.resolve(respostaErro(mensagemSemFormulario(nome, ctx.config.contaId)));
       const escrever: Escrever = (ferramenta, corpo, montarPrevia, enviar, edicao) =>
         executarEscrita(ctx, () => clienteTemTela(server, mcp), ferramenta, corpo, montarPrevia, enviar, edicao, temFormulario ? formulario : undefined);
       return manipulador(args, mcp, escrever);
     },
     // O lote (só formulário) não tem cartão: não aponta para a tela.
-    FERRAMENTAS_SO_COM_FORMULARIO.has(nome) ? undefined : metaDaTela(),
+    soComFormulario(nome) ? undefined : metaDaTela(),
   );
 }
 

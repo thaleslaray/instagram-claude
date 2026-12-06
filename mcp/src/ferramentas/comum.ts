@@ -23,3 +23,6 @@ export function expandirCaminho(entrada: string): string {
 export function nomeDaConta(ctx: Contexto): string {
   return ctx.conta.arroba ? `@${ctx.conta.arroba}` : `a conta ${ctx.config.contaId}`;
 }
+
+/** O erro de um item sem o "Nada foi enviado." da ferramenta individual: nas ações em lote e em massa, os outros itens podem ter ido. */
+export const semNada = (erro: unknown): string => (erro instanceof Error ? erro.message : String(erro)).replace(/\s*Nada foi (enviado|preparado)\.$/, "");

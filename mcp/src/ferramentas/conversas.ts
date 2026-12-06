@@ -10,6 +10,13 @@ import { paginaNoTeto, registrarLeitura, respostaJson } from "../respostas.ts";
 
 export const AVISO_20_MENSAGENS =
   "A Meta só dá detalhe das 20 mensagens mais recentes de uma conversa; as mais antigas não podem ser lidas. Conversas paradas há 30 dias na pasta Solicitações não aparecem.";
+/**
+ * 0.6.0 (`sem_resposta`): a lista pede, junto de cada conversa, só a ÚLTIMA mensagem (quem mandou e quando), numa chamada só por
+ * página, em vez de ler conversa por conversa. A expansão `messages.limit(1){...}` é a da Graph em geral; a documentação local
+ * da Conversations API só mostra `fields=messages` no nó da conversa, então este pedido não está provado contra a Meta real:
+ * se ela recusar, a ferramenta diz isso e não inventa o filtro.
+ */
+export const CAMPOS_CONVERSA_COM_ULTIMA = `${CAMPOS_CONVERSA},messages.limit(1){id,created_time,from}`;
 export const CAMPOS_MENSAGEM = "id,created_time,from,to,message,attachments";
 export const CAMPOS_PERFIL_CONTATO = "name,username,profile_pic,follower_count,is_user_follow_business,is_business_follow_user,is_verified_user";
 
@@ -65,14 +72,26 @@ export function registrarConversas(server: McpServer, ctx: Contexto): void {
         "Lista as conversas de DM da conta, da mais recente para a mais antiga, com os participantes (id e @). " +
         "Com `usuario` (IGSID ou @), devolve só a conversa dessa pessoa, achada nas 100 conversas mais recentes. " +
         "Conversas paradas há 30 dias na pasta Solicitações não aparecem. " +
-        'Exemplos: "quem me chamou no direct?", "acha a conversa com @fulano".',
+        "Com `sem_resposta: true`, mostra só quem falta responder: conversas em que a última mensagem é da outra pessoa e ainda dentro da janela de 24 h, sem ler conversa por conversa (a Meta traz a última mensagem junto da lista). " +
+        'Exemplos: "quem me chamou no direct?", "acha a conversa com @fulano", "quem ainda não respondi?".',
       inputSchema: z.strictObject({
         limite: z.number().int().min(1).max(50).default(25).describe("Quantas conversas por página (padrão 25)"),
         depois: z.string().min(1).optional().describe("Cursor `proximo` da página anterior (não vale junto com `usuario`)"),
         usuario: z.string().min(1).max(100).optional().describe("IGSID ou @ da pessoa; filtra aqui no servidor porque a Meta ignora o filtro"),
+        sem_resposta: z.boolean().optional().describe("true: só as conversas em que a última mensagem é da outra pessoa e ainda dentro das 24 h (quem falta responder). Cada página da Meta é filtrada aqui, então a página pode vir com menos conversas, ou vazia, e ainda ter `proximo`: continue pelo cursor"),
       }),
       outputSchema: z.object({
-        conversas: z.array(z.object({ id: z.string(), updated_time: z.string().optional(), participantes: z.array(ParticipanteSchema) })),
+        conversas: z.array(
+          z.object({
+            id: z.string(),
+            updated_time: z.string().optional(),
+            participantes: z.array(ParticipanteSchema),
+            ultima_da_pessoa: z.string().optional().describe("Só com `sem_resposta`: quando a pessoa escreveu a última mensagem (ISO UTC)"),
+            responder_ate: z.string().optional().describe("Só com `sem_resposta`: até quando dá para responder (ISO UTC)"),
+          }),
+        ),
+        olhadas: z.number().int().optional().describe("Só com `sem_resposta`: quantas conversas desta página foram olhadas"),
+        sem_dado: z.number().int().optional().describe("Só com `sem_resposta`: conversas desta página em que a Meta não trouxe a última mensagem (ficam de fora do filtro)"),
         proximo: z.string().nullable().describe("Cursor para a próxima página; null quando acabou"),
         varridas: z.number().int().optional().describe("Com `usuario`: quantas conversas foram olhadas"),
         aviso: z.string().optional(),
@@ -82,6 +101,7 @@ export function registrarConversas(server: McpServer, ctx: Contexto): void {
       const opcoes = { signal: mcp.mcpReq.signal };
       const resumo = (c: ConversaCrua) => ({ id: c.id, ...(c.updated_time ? { updated_time: c.updated_time } : {}), participantes: participantes(c.participants) });
 
+      if (args.sem_resposta === true && args.usuario !== undefined) throw new Error("`sem_resposta` não vale junto com `usuario`: use um dos dois.");
       if (args.usuario !== undefined) {
         if (args.depois !== undefined) throw new Error("`depois` não vale junto com `usuario`: a busca por pessoa sempre começa da conversa mais recente.");
         const achada = await acharConversa(ctx, args.usuario, opcoes);
@@ -93,6 +113,38 @@ export function registrarConversas(server: McpServer, ctx: Contexto): void {
           });
         }
         return respostaJson({ conversas: [resumo(achada.conversa)], proximo: null, varridas: achada.varridas });
+      }
+
+      if (args.sem_resposta === true) {
+        const agora = Date.now();
+        const { dados } = await paginaNoTeto(
+          args.limite,
+          async (limite) => {
+            await ctx.espacador.esperar(opcoes.signal);
+            try {
+              return await ctx.graph.pagina<ConversaCrua & { messages?: { data?: MensagemCrua[] } }>(`${ctx.config.contaId}/conversations`, { platform: "instagram", fields: CAMPOS_CONVERSA_COM_ULTIMA }, limite, args.depois ?? null, opcoes);
+            } catch (erro) {
+              const motivo = erro instanceof Error ? erro.message : String(erro);
+              throw new Error(`A Meta não aceitou trazer a última mensagem junto da lista de conversas, então o filtro sem_resposta não funcionou: ${motivo} Use ig_listar_conversas sem ele e olhe as conversas com ig_ler_conversa.`);
+            }
+          },
+          (pagina) => {
+            let semDado = 0;
+            const conversas = [];
+            for (const c of pagina.itens) {
+              const ultima = Array.isArray(c.messages?.data) ? c.messages.data[0] : undefined;
+              if (!ultima) {
+                semDado++;
+                continue;
+              }
+              // A mesma conta da janela de 24 h de ig_ler_conversa: a última mensagem é da pessoa e ainda não passou o prazo.
+              const janela = calcularJanela([ultima], ctx.config.contaId, agora);
+              if (janela.aberta && janela.ultima_da_pessoa !== null && janela.ate !== null) conversas.push({ ...resumo(c), ultima_da_pessoa: janela.ultima_da_pessoa, responder_ate: janela.ate });
+            }
+            return { conversas, olhadas: pagina.itens.length, ...(semDado > 0 ? { sem_dado: semDado } : {}), proximo: pagina.proximo };
+          },
+        );
+        return respostaJson(dados);
       }
 
       const { dados } = await paginaNoTeto(
