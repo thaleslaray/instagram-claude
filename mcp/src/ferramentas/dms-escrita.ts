@@ -121,7 +121,7 @@ export function registrarDmsEscrita(server: McpServer, ctx: Contexto): void {
       title: "Responder DM",
       description:
         "Responde com texto uma DM de quem escreveu para a conta (até 1.000 bytes em UTF-8). Só dá para responder até 24 h depois da última mensagem da pessoa: fora disso a ferramenta recusa e não abre prévia. " +
-        "Mostra uma prévia ao dono da conta e SÓ envia depois do clique dele; depois da prévia, pare e espere. " +
+        "Pede o sim do dono da conta e SÓ envia depois dele: no formulário do app (aba Code), com o texto já preenchido para editar, ou, na conversa comum, numa prévia com botão (depois da prévia, pare e espere). " +
         'Exemplos: "responde o @fulano com o link do material", "manda um obrigado para quem escreveu agora".',
       inputSchema: z.strictObject({
         usuario_id: IgsidSchema.describe("IGSID da pessoa (o `id` do participante em ig_listar_conversas)"),
@@ -167,7 +167,7 @@ export function registrarDmsEscrita(server: McpServer, ctx: Contexto): void {
         "Manda uma imagem, vídeo, áudio ou arquivo por DM para quem escreveu para a conta, a partir de um `arquivo` local ou de uma `url` https. " +
         "Formatos: imagem png ou jpeg até 8 MB; vídeo mp4, ogg, avi, mov ou webm até 25 MB; áudio aac, m4a, wav ou mp4 até 25 MB; arquivo só pdf até 25 MB. " +
         "Só dá para mandar até 24 h depois da última mensagem da pessoa: fora disso recusa e não abre prévia. " +
-        "O arquivo local só sai do computador depois do clique do dono da conta, e sobe direto para a Meta (não precisa de configuração nenhuma). Mostra uma prévia e SÓ envia depois do clique.",
+        "O arquivo local só sai do computador depois do sim do dono da conta, e sobe direto para a Meta (não precisa de configuração nenhuma). Pede o sim no formulário do app (aba Code) ou, na conversa comum, numa prévia com botão, e SÓ envia depois dele.",
       inputSchema: z.strictObject({
         usuario_id: IgsidSchema.describe("IGSID da pessoa"),
         tipo: z.enum(["image", "video", "audio", "file"]).describe("Tipo do anexo"),
@@ -182,18 +182,22 @@ export function registrarDmsEscrita(server: McpServer, ctx: Contexto): void {
 
       // 1. validar a entrada
       let origem: string;
+      /** Onde está o arquivo, para o formulário (que não mostra a mídia). */
+      let onde: string;
       let local: CorpoDeAnexoLocal["arquivo_local"] | null = null;
       let url: string | null = null;
       if (args.arquivo !== undefined) {
         const caminho = expandirCaminho(args.arquivo);
         const { tamanho, formato } = await validarArquivoDeDm(tipo, caminho);
         origem = `Arquivo local: ${basename(caminho)} (${Math.max(1, Math.round(tamanho / 1000))} KB, ${formato.ext})`;
+        onde = `Caminho: ${caminho}`;
         local = { tipo, caminho, mime: formato.tipo, extensao: formato.ext, sha256: await sha256DoArquivo(caminho) };
       } else {
         const alvoUrl = urlHttpsValida(args.url!);
         conferirExtensaoDaUrl(tipo, alvoUrl);
         url = alvoUrl.toString();
         origem = `URL: ${alvoUrl.origin}${alvoUrl.pathname}${alvoUrl.search ? " (com parâmetros, não mostrados)" : ""}`;
+        onde = `Link: ${alvoUrl.origin}${alvoUrl.pathname}${alvoUrl.search ? " (com parâmetros, não mostrados)" : ""}`;
       }
 
       // 2. janela de 24 h: fechada, recusa sem abrir confirmação
@@ -206,6 +210,7 @@ export function registrarDmsEscrita(server: McpServer, ctx: Contexto): void {
         alvo: `IGSID ${alvo.usuario_id}`,
         ...(alvo.username ? { conteudo_de_terceiros: { username: `@${alvo.username}` } } : {}),
         detalhes: [`Janela aberta até ${dataLocal.format(new Date(alvo.janela.ate))}`, origem],
+        arquivos: [onde],
         botao: "Enviar",
       });
       if (local !== null) {

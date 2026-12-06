@@ -173,7 +173,7 @@ export function registrarComentarios(server: McpServer, ctx: Contexto): void {
     {
       title: "Responder a um comentário",
       description:
-        "Responde publicamente a um comentário. Mostra uma prévia com o comentário original e o texto; só envia depois que o dono da conta clicar. " +
+        "Responde publicamente a um comentário. Mostra o comentário original e o texto ao dono da conta (no formulário do app, na aba Code, ou numa prévia com botão, na conversa comum); só envia depois do sim dele. " +
         "Recusa comentário oculto. Responder a uma resposta funciona.",
       inputSchema: z.strictObject({ comentario_id: IdSchema.describe("ID do comentário"), texto: TextoSchema.describe("Texto da resposta (até 2.200 caracteres)") }),
     },
@@ -213,7 +213,7 @@ export function registrarComentarios(server: McpServer, ctx: Contexto): void {
     {
       title: "Comentar em um post",
       description:
-        "Publica um comentário novo numa mídia própria. Mostra uma prévia; só envia depois que o dono da conta clicar. " +
+        "Publica um comentário novo numa mídia própria. Pede o sim do dono da conta (formulário do app, na aba Code, ou prévia com botão, na conversa comum); só envia depois dele. " +
         "Se os comentários do post estiverem desligados, a Meta recusa e o erro vem traduzido.",
       inputSchema: z.strictObject({ midia_id: IdSchema.describe("ID da mídia"), texto: TextoSchema.describe("Texto do comentário (até 2.200 caracteres)") }),
     },
@@ -250,7 +250,7 @@ export function registrarComentarios(server: McpServer, ctx: Contexto): void {
       title: "Responder um comentário no privado",
       description:
         "Manda uma DM em resposta a um comentário (só uma por comentário, até 7 dias depois dele; texto de até 1000 bytes). " +
-        "Recusa antes da prévia se o comentário passou de 7 dias ou se já recebeu resposta no privado. Só envia depois que o dono da conta clicar.",
+        "Recusa antes da prévia se o comentário passou de 7 dias ou se já recebeu resposta no privado. Só envia depois do sim do dono da conta (formulário do app, na aba Code, ou prévia com botão, na conversa comum).",
       inputSchema: z.strictObject({ comentario_id: IdSchema.describe("ID do comentário"), texto: z.string().min(1).describe("Texto da DM (até 1000 bytes)") }),
     },
     async ({ comentario_id, texto }, mcp, escrever) => {
@@ -311,7 +311,7 @@ export function registrarComentarios(server: McpServer, ctx: Contexto): void {
     {
       title: "Apagar um comentário",
       description:
-        "Apaga um comentário de uma mídia própria. NÃO TEM VOLTA. Mostra uma prévia com autor e texto; só apaga depois que o dono da conta clicar. " +
+        "Apaga um comentário de uma mídia própria. NÃO TEM VOLTA. Mostra autor e texto ao dono da conta (formulário do app, na aba Code, com a caixa de confirmação desmarcada, ou prévia com botão, na conversa comum); só apaga depois do sim dele. " +
         "Para só tirar da vista, prefira ig_esconder_comentario, que dá para desfazer.",
       inputSchema: z.strictObject({ comentario_id: IdSchema.describe("ID do comentário") }),
     },

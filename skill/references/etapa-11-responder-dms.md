@@ -70,7 +70,7 @@ Publicar **não** é a análise do app (App Review). É só uma chave no painel.
 
 ## Como saber que deu certo
 
-A resposta enviada pelo cartão chega no celular de uma pessoa que não é testadora do app.
+A resposta enviada (pelo formulário ou pelo cartão) chega no celular de uma pessoa que não é testadora do app.
 
 ## Se der erro
 

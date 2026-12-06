@@ -4,6 +4,12 @@
 // Um pedido guarda o corpo EXATO que vai para a Meta, o hash dele e uma função `enviar`.
 // O código de 128 bits só existe aqui e no `_meta` da prévia (o modelo não o vê). Confirmar confere
 // código, validade, uso único e hash; depois envia o corpo guardado, sem montar de novo.
+//
+// 0.5.0: um pedido pode ser de FORMULÁRIO (app que declara elicitation, modo form: a aba Code). Cada pedido só aceita o
+// seu jeito de confirmar: o do cartão ou da janela, só com código ou clique; o de formulário, só com a resposta do dono
+// no formulário (`responderFormulario`): o pedido é achado pelo `requestState` (versão, id e um segredo de 256 bits que
+// só existe aqui), e só vale para a mesma ferramenta, com os mesmos argumentos (hash), uma vez, em 10 minutos. O registro
+// de ações de um pedido de formulário nunca leva o texto: só o tamanho e a marca de editado.
 
 import { createHash, randomBytes, timingSafeEqual } from "node:crypto";
 import { destinatario } from "../ui/edicao.js";
@@ -13,7 +19,7 @@ export const VALIDADE_MS = 10 * 60 * 1000;
 export const MAX_ERROS_DE_CODIGO = 3;
 
 /** Por onde veio o clique que autorizou o envio (vai para o registro de ações). */
-export type CaminhoDeConfirmacao = "ig_confirmar_tela" | "ig_confirmar" | "janela-mac";
+export type CaminhoDeConfirmacao = "ig_confirmar_tela" | "ig_confirmar" | "janela-mac" | "formulario";
 
 /** O que o dono da conta vê antes de clicar. Montada a partir do MESMO objeto que vai para a Meta. */
 export interface Previa {
@@ -39,6 +45,11 @@ export interface Previa {
   irreversivel?: boolean;
   /** Data URLs JPEG pequenas. Vão só no `_meta` (não chegam ao modelo). */
   miniaturas?: string[];
+  /**
+   * Onde estão os arquivos que vão sair (uma linha cada: "Imagem: /caminho/foto.jpg" ou "Item 2: https://host/foto.jpg").
+   * Só o formulário usa (ele não mostra miniatura): o cartão e a janela não leem este campo.
+   */
+  arquivos?: string[];
 }
 
 export type Enviar<Corpo> = (corpo: Corpo) => Promise<Record<string, unknown>>;
@@ -75,6 +86,8 @@ interface Pedido {
   resultadoDoEnvio: Record<string, unknown> | undefined;
   /** O envio foi tentado e falhou. */
   envioFalhou: boolean;
+  /** 0.5.0: pedido do formulário: o hash dos argumentos e o segredo que vai (só) no `requestState`. */
+  formulario: { argumentos: string; segredo: string } | undefined;
 }
 
 /** Como o pedido está, para o cartão que remonta e precisa se ajustar. Nunca leva o código do pedido. */
@@ -91,8 +104,54 @@ export type Decisao =
       resultado: Record<string, unknown>;
       /** Frase curta do que foi feito, para gente ler: "<título> → <para quem>". A resposta crua da Meta fica em `resultado`. */
       resumo: string;
+      /** Formulário: o texto enviado não é o da prévia (o dono da conta editou no formulário). */
+      editado?: boolean;
     }
-  | { ok: false; motivo: string; /** true quando o envio foi tentado e a Meta recusou. */ falhaNoEnvio?: boolean };
+  | {
+      ok: false;
+      motivo: string;
+      /** true quando o envio foi tentado e a Meta recusou. */
+      falhaNoEnvio?: boolean;
+      /** Formulário: quem encerrou foi o próprio dono da conta (não é erro nem tentativa errada). */
+      peloDono?: "recusou" | "fechou" | "desmarcou";
+      id?: string;
+    };
+
+/**
+ * 0.5.0: o que voltou do formulário, já lido do protocolo. `aceito` traz o que veio nos campos (dado do cliente, não
+ * conferido: quem recebe confere); `recusado` = decline; `fechado` = cancel; `sem_resposta` = a volta não trouxe
+ * resposta para o formulário.
+ */
+export type RespostaDoFormulario =
+  | { acao: "aceito"; campos: Record<string, unknown> }
+  | { acao: "recusado" }
+  | { acao: "fechado" }
+  | { acao: "sem_resposta" };
+
+/** 0.5.0: a volta de um formulário numa chamada (`requestState` e `inputResponses`). Vem do protocolo, nunca dos argumentos do modelo. */
+export interface RetornoDoFormulario {
+  estado?: string;
+  respostas?: Record<string, unknown>;
+}
+
+export interface OpcoesDoPedido {
+  /**
+   * O pedido é confirmado pelo formulário do app, nunca por código nem pela janela. `argumentos` é o hash dos argumentos
+   * da chamada que abriu o formulário: a resposta só vale para uma chamada com os mesmos argumentos.
+   */
+  formulario?: { argumentos: string };
+}
+
+/**
+ * O `requestState` de um pedido de formulário: versão, id do pedido e um segredo de 256 bits só dele (base64url: em
+ * hexadecimal, a limpeza de segredos o trocaria por uma marca).
+ */
+const ESTADO_DO_FORMULARIO = /^ig1\.([0-9a-f]{8})\.([A-Za-z0-9_-]{43})$/;
+
+/** O id do pedido que um `requestState` cita (sem conferir o segredo: só para dizer de que pedido se fala), ou undefined. */
+export function idDoEstadoDoFormulario(estado: unknown): string | undefined {
+  return typeof estado === "string" ? ESTADO_DO_FORMULARIO.exec(estado)?.[1] : undefined;
+}
 
 const sha256 = (texto: string): string => createHash("sha256").update(texto).digest("hex");
 
@@ -127,9 +186,17 @@ export class Pedidos {
     this.#agora = agora;
   }
 
-  criar<Corpo>(ferramenta: string, corpo: Corpo, previa: Previa, enviar: Enviar<Corpo>, edicao?: EdicaoDeTexto<Corpo>): { id: string; codigo: string; expiraEm: number } {
+  criar<Corpo>(
+    ferramenta: string,
+    corpo: Corpo,
+    previa: Previa,
+    enviar: Enviar<Corpo>,
+    edicao?: EdicaoDeTexto<Corpo>,
+    opcoes: OpcoesDoPedido = {},
+  ): { id: string; codigo: string; expiraEm: number; estadoDoFormulario?: string } {
     const id = randomBytes(4).toString("hex");
     const codigo = randomBytes(16).toString("hex");
+    const formulario = opcoes.formulario ? { argumentos: opcoes.formulario.argumentos, segredo: randomBytes(32).toString("base64url") } : undefined;
     const guardado = congelar(structuredClone(corpo));
     const expiraEm = this.#agora() + VALIDADE_MS;
     const pedido: Pedido = {
@@ -148,9 +215,10 @@ export class Pedidos {
       emAndamento: false,
       resultadoDoEnvio: undefined,
       envioFalhou: false,
+      formulario,
     };
     this.#pedidos.set(id, pedido);
-    return { id, codigo, expiraEm };
+    return { id, codigo, expiraEm, ...(formulario ? { estadoDoFormulario: `ig1.${id}.${formulario.segredo}` } : {}) };
   }
 
   estado(id: string): Estado | "inexistente" {
@@ -190,6 +258,10 @@ export class Pedidos {
   async #confirmarComCodigo(id: string, codigo: string, caminho: CaminhoDeConfirmacao, texto: string | undefined): Promise<Decisao> {
     const pedido = await this.#conferir(id, caminho);
     if ("ok" in pedido) return pedido;
+    // 0.5.0: o pedido do formulário só se confirma pela resposta do dono nele; código de cartão não vale (conta como erro).
+    if (pedido.formulario) {
+      return this.#recusarTentativa(pedido, caminho, codigo, "pedido do formulário confirmado por código", `O pedido ${id} se confirma no formulário do app, não por código. Nada foi enviado.`);
+    }
     const esperado = texto === undefined ? pedido.codigo : codigoDoTextoEditado(pedido.codigo, texto);
     if (texto !== undefined && !pedido.edicao) return this.#recusarTentativa(pedido, caminho, codigo, "este pedido não aceita texto novo", `O pedido ${id} não aceita texto novo (só o texto de respostas, comentários e legendas é editável).`);
     if (!codigosIguais(codigo, esperado)) return this.#recusarTentativa(pedido, caminho, codigo, "código errado");
@@ -212,16 +284,88 @@ export class Pedidos {
     return this.#enviar(pedido, caminho, pedido.codigo.slice(0, 4));
   }
 
+  /**
+   * 0.5.0: a volta do formulário (a segunda chamada da ferramenta, com a resposta e o `requestState`). Acha o pedido pelo
+   * `requestState` (id e segredo, comparado em tempo constante), confere a ferramenta, os argumentos (hash), uso único e
+   * validade, e só com o aceite envia o corpo guardado, uma vez. Recusar ou fechar cancela; nada é enviado.
+   * `conferirTexto` é a conferência da prévia sobre o texto final (a limpeza de segredos não pode mudar o que vai).
+   */
+  async responderFormulario(ferramenta: string, estado: string, argumentos: string, resposta: RespostaDoFormulario, conferirTexto: (texto: string) => void): Promise<Decisao> {
+    const achado = ESTADO_DO_FORMULARIO.exec(estado);
+    const pedido = achado ? this.#pedidos.get(achado[1]!) : undefined;
+    if (!achado || !pedido?.formulario || !codigosIguais(achado[2]!, pedido.formulario.segredo)) {
+      await this.#registro.gravar({ evento: "recusado", ferramenta, confirmacao: "formulario", motivo: "resposta de formulário desconhecida" });
+      return { ok: false, motivo: "Essa resposta de formulário não corresponde a nenhum pedido aberto aqui (inventada, de um pedido do cartão, ou o servidor reiniciou). Nada foi enviado." };
+    }
+    if (pedido.emAndamento) return { ok: false, id: pedido.id, motivo: `Pedido ${pedido.id} já está sendo confirmado. Nada foi enviado de novo.` };
+    pedido.emAndamento = true;
+    try {
+      return await this.#responderFormulario(pedido, ferramenta, argumentos, resposta, conferirTexto);
+    } finally {
+      pedido.emAndamento = false;
+    }
+  }
+
+  async #responderFormulario(pedido: Pedido, ferramenta: string, argumentos: string, resposta: RespostaDoFormulario, conferirTexto: (texto: string) => void): Promise<Decisao> {
+    const conferido = await this.#conferir(pedido.id, "formulario");
+    if ("ok" in conferido) return { ...conferido, id: pedido.id };
+    if (ferramenta !== pedido.ferramenta || !codigosIguais(argumentos, pedido.formulario!.argumentos)) {
+      return { ...(await this.#recusarTentativa(pedido, "formulario", "", "resposta para argumentos diferentes", `A resposta do formulário do pedido ${pedido.id} veio numa chamada com outros argumentos. Nada foi enviado.`)), id: pedido.id };
+    }
+    if (resposta.acao === "sem_resposta") {
+      return { ...(await this.#recusarTentativa(pedido, "formulario", "", "volta do formulário sem resposta", `A volta do formulário do pedido ${pedido.id} não trouxe a resposta do dono da conta. Nada foi enviado.`)), id: pedido.id };
+    }
+    if (resposta.acao !== "aceito") {
+      pedido.estado = "cancelado";
+      await this.#registrar(pedido, "cancelado", "formulario", { origem: resposta.acao === "recusado" ? "formulário recusado" : "formulário fechado" });
+      const quem = resposta.acao === "recusado" ? "recusou" : "fechou";
+      return { ok: false, id: pedido.id, peloDono: quem, motivo: `O dono da conta ${quem} o formulário do pedido ${pedido.id}. Nada foi enviado.` };
+    }
+    // Aceito. Um erro aqui é da resposta do próprio dono: o pedido acaba (ele pede de novo), nada é enviado.
+    const encerrar = async (motivoNoRegistro: string, frase: string): Promise<Decisao> => {
+      pedido.estado = "cancelado";
+      await this.#registrar(pedido, "recusado", "formulario", { motivo: motivoNoRegistro });
+      return { ok: false, id: pedido.id, motivo: `${frase} Nada foi enviado; peça de novo.` };
+    };
+    if (pedido.edicao) {
+      const texto = resposta.campos.texto;
+      if (typeof texto !== "string") return encerrar("formulário aceito sem o texto", "O formulário voltou sem o texto.");
+      try {
+        // As mesmas validações do texto editado no cartão (comTexto) e a conferência da prévia sobre o texto final.
+        const corpoNovo = pedido.edicao.comTexto(texto);
+        conferirTexto(texto);
+        const guardado = congelar(structuredClone(corpoNovo));
+        pedido.corpo = guardado;
+        pedido.hash = sha256(JSON.stringify(guardado));
+        const textoAntes = pedido.previa.texto;
+        pedido.previa = { ...pedido.previa, texto };
+        pedido.editado = texto !== textoAntes;
+      } catch (erro) {
+        return encerrar("texto do formulário recusado", erro instanceof Error ? erro.message : String(erro));
+      }
+    } else if (resposta.campos.confirmo === false) {
+      // O dono aceitou com a caixa desmarcada (é o padrão do apagar): é como recusar. Nada vai.
+      pedido.estado = "cancelado";
+      await this.#registrar(pedido, "cancelado", "formulario", { origem: "formulário sem nada marcado" });
+      return { ok: false, id: pedido.id, peloDono: "desmarcou", motivo: `O dono da conta aceitou o formulário do pedido ${pedido.id} sem marcar a caixa. Nada foi enviado.` };
+    } else if (resposta.campos.confirmo !== true) {
+      return encerrar("formulário aceito sem a caixa de confirmação", "O formulário voltou sem a caixa de confirmação.");
+    }
+    const r = await this.#enviar(pedido, "formulario", undefined);
+    return r.ok ? { ...r, editado: pedido.editado } : r;
+  }
+
   /** Erro de código ou de texto: conta tentativa; na terceira, cancela o pedido. O pedido segue pendente nas duas primeiras. */
   async #recusarTentativa(pedido: Pedido, caminho: CaminhoDeConfirmacao, codigo: string, motivoNoRegistro: string, frase?: string): Promise<Decisao> {
     pedido.erros++;
+    const codigo4 = codigo ? { codigo4: codigo.slice(0, 4) } : {};
     if (pedido.erros >= MAX_ERROS_DE_CODIGO) {
       pedido.estado = "cancelado";
-      await this.#registrar(pedido, "recusado", caminho, { motivo: `${motivoNoRegistro}; três erros: pedido cancelado`, codigo4: codigo.slice(0, 4) });
+      await this.#registrar(pedido, "recusado", caminho, { motivo: `${motivoNoRegistro}; três erros: pedido cancelado`, ...codigo4 });
       const final = `o pedido ${pedido.id} foi cancelado. Nada foi enviado.`;
       return { ok: false, motivo: frase ? `${frase} Foi a ${MAX_ERROS_DE_CODIGO}ª recusa: ${final}` : `Código errado pela ${MAX_ERROS_DE_CODIGO}ª vez: ${final}` };
     }
-    await this.#registrar(pedido, "recusado", caminho, { motivo: motivoNoRegistro, codigo4: codigo.slice(0, 4) });
+    await this.#registrar(pedido, "recusado", caminho, { motivo: motivoNoRegistro, ...codigo4 });
     return { ok: false, motivo: frase ? `${frase} Tentativa ${pedido.erros} de ${MAX_ERROS_DE_CODIGO}.` : `Código errado (${pedido.erros} de ${MAX_ERROS_DE_CODIGO}). Nada foi enviado.` };
   }
 
@@ -233,6 +377,7 @@ export class Pedidos {
     try {
       const pedido = await this.#conferir(id, "janela-mac");
       if ("ok" in pedido) return pedido;
+      if (pedido.formulario) return { ok: false, motivo: `O pedido ${id} se confirma no formulário do app, não pela janela. Nada foi enviado.` };
       return await this.#enviar(pedido, "janela-mac", undefined);
     } finally {
       if (antes) antes.emAndamento = false;
@@ -242,6 +387,7 @@ export class Pedidos {
   async cancelar(id: string, origem: string): Promise<{ ok: boolean; mensagem: string }> {
     const pedido = this.#pedidos.get(id);
     if (!pedido) return { ok: false, mensagem: `Pedido ${id} não existe (pode ter expirado ou o servidor reiniciou). Nada foi enviado.` };
+    if (pedido.formulario) return { ok: false, mensagem: `O pedido ${id} é do formulário do app: recusar ou fechar o formulário já cancela. Nada mudou.` };
     if (pedido.estado === "pendente") {
       pedido.estado = "cancelado";
       await this.#registrar(pedido, "cancelado", null, { origem });
@@ -301,7 +447,8 @@ export class Pedidos {
       pedido: pedido.id,
       ferramenta: pedido.ferramenta,
       alvo: pedido.previa.alvo,
-      ...(pedido.previa.texto !== undefined ? { texto: pedido.previa.texto } : {}),
+      // Pedido de formulário: nunca o texto, só o tamanho (e a marca de editado).
+      ...(pedido.previa.texto !== undefined ? (pedido.formulario ? { caracteres: [...pedido.previa.texto].length } : { texto: pedido.previa.texto }) : {}),
       ...(pedido.previa.registro !== undefined ? { descricao: pedido.previa.registro } : {}),
       ...(pedido.editado ? { editado: true } : {}),
       ...(caminho ? { confirmacao: caminho } : {}),

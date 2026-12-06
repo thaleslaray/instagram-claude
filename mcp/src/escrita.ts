@@ -1,6 +1,12 @@
 // executarEscrita: o caminho único de toda ferramenta que escreve na conta (fichas 06, 07, 09 e 10).
 // A ferramenta valida tudo, monta o corpo e chama `escrever(...)`; NADA vai para a Meta antes do clique.
 //
+// 0.5.0, ordem de quem confirma (a primeira que o app oferecer):
+// 1. app que declara FORMULÁRIO (elicitation, modo form; a aba Code): o formulário do app, num passo só (FERRAMENTAS_COM_FORMULARIO);
+// 2. app que declara tela (MCP Apps): o cartão, como sempre;
+// 3. nenhum dos dois: a janela do Mac, como sempre.
+// Nenhuma ferramenta some em nenhum app. Detalhes do formulário mais abaixo (abrirFormulario e responderFormulario).
+//
 // - Cliente com MCP Apps: cria o pedido e devolve a prévia. `content` (texto para o Claude) não leva código;
 //   `structuredContent` leva o id do pedido, a orientação ao Claude (`para_o_claude`, igual ao `content`: na aba Code
 //   só ele chega ao modelo) e o aviso ao dono da conta (`se_o_cartao_nao_apareceu`, visto cru quando o app não desenha o
@@ -8,8 +14,8 @@
 // - Cliente sem MCP Apps: janela nativa do macOS (reserva). O clique na janela já é a confirmação.
 // - Sem nenhum dos dois: "Bloqueado". Nada é enviado.
 
-import type { CallToolResult } from "@modelcontextprotocol/server";
-import { VALIDADE_MS, type EdicaoDeTexto, type Enviar, type Pedidos, type Previa } from "./confirmacao.ts";
+import { inputRequired, inputResponse, type CallToolResult, type ElicitRequestFormParams, type InputRequiredResult } from "@modelcontextprotocol/server";
+import { idDoEstadoDoFormulario, VALIDADE_MS, type EdicaoDeTexto, type Enviar, type Pedidos, type Previa, type RespostaDoFormulario, type RetornoDoFormulario } from "./confirmacao.ts";
 import { destinatario, terceirosParaMostrar } from "../ui/edicao.js";
 import { log } from "./log.ts";
 import { VERSAO_SERVIDOR } from "./versao.ts";
@@ -161,6 +167,149 @@ function conferirPrevia(previa: Previa): void {
   }
 }
 
+/**
+ * 0.5.0: as dez ações que pedem o "sim" do dono da conta no formulário do app, quando o app o declara. Toda ferramenta
+ * registrada com `registrarEscrita` está aqui: o servidor não sobe se uma ficar de fora (ver `registrarEscrita`).
+ */
+export const FERRAMENTAS_COM_FORMULARIO: ReadonlySet<string> = new Set([
+  "ig_responder_dm",
+  "ig_enviar_midia_dm",
+  "ig_comentar_midia",
+  "ig_responder_comentario",
+  "ig_responder_no_privado",
+  "ig_apagar_comentario",
+  "ig_publicar_post",
+  "ig_publicar_carrossel",
+  "ig_publicar_reels",
+  "ig_publicar_story",
+]);
+
+/** Só dos testes: a escrita falsa (test/escrita-falsa.ts) também passa pelo formulário. Nunca é registrada no servidor de verdade. */
+export const FERRAMENTAS_SO_DE_TESTE: ReadonlySet<string> = new Set(["ig_escrita_teste"]);
+
+/** Publicar não tem volta: a API do Instagram não apaga publicação. O formulário abre com "NÃO TEM VOLTA." (o cartão não mudou). */
+const PUBLICACOES_SEM_VOLTA: ReadonlySet<string> = new Set(["ig_publicar_post", "ig_publicar_carrossel", "ig_publicar_reels", "ig_publicar_story"]);
+
+/** A ferramenta pode pedir o "sim" no formulário? (as dez, mais a escrita falsa dos testes) */
+export const ferramentaTemFormulario = (nome: string): boolean => FERRAMENTAS_COM_FORMULARIO.has(nome) || FERRAMENTAS_SO_DE_TESTE.has(nome);
+
+/** A chave do único pedido de entrada do formulário (`inputRequests` e `inputResponses`). */
+export const CHAVE_DO_FORMULARIO = "confirmar";
+
+/** O formulário de uma ferramenta: o hash dos argumentos da chamada que o abriu (ver `registrarEscrita`). */
+export interface ComFormulario {
+  argumentos: string;
+}
+
+/** O texto final que o dono deixou no formulário passa pela mesma conferência da prévia: a limpeza de segredos não pode mudar o que vai. */
+function conferirTextoFinal(texto: string): void {
+  if (limpar(texto) !== texto) throw new Error("O texto parece conter um segredo (token ou assinatura).");
+}
+
+/**
+ * 0.5.0: o conteúdo do cartão em texto, para o corpo do formulário. Só o dono da conta lê. O destinatário vai inteiro
+ * (o @ e, em DM, o IGSID). Sem miniatura: os arquivos aparecem pelo nome, tipo, tamanho e onde estão. O que veio de
+ * outra pessoa fica num bloco à parte, marcado como dado.
+ */
+export function textoDoFormulario(previa: Previa, ferramenta: string, comCampoDeTexto: boolean): string {
+  const blocos: string[][] = [];
+  const semVolta = previa.irreversivel === true || PUBLICACOES_SEM_VOLTA.has(ferramenta);
+  const nota = PUBLICACOES_SEM_VOLTA.has(ferramenta) ? " A API do Instagram não apaga publicação: depois, só pelo app do Instagram." : "";
+  const quem = destinatario(previa);
+  blocos.push([...(semVolta ? [`NÃO TEM VOLTA.${nota}`] : []), previa.titulo, `Para: ${quem}${quem !== previa.alvo ? ` (${previa.alvo})` : ""}`]);
+  if (previa.texto !== undefined) {
+    if (comCampoDeTexto) blocos.push([`${ferramenta.startsWith("ig_publicar_") ? "A legenda" : "O texto"} está no campo abaixo (${[...previa.texto].length} caracteres): o que vai é o que estiver nele. Pode editar.`]);
+    else blocos.push([`Texto (${[...previa.texto].length} caracteres):`, previa.texto]);
+  }
+  if (previa.detalhes?.length) blocos.push(previa.detalhes);
+  if (previa.arquivos?.length) blocos.push([...previa.arquivos, "Este formulário não mostra a imagem nem o vídeo: só o nome, o tipo, o tamanho e onde está o arquivo."]);
+  const terceiros = terceirosParaMostrar(previa);
+  if (terceiros.length > 0) blocos.push(["De outra pessoa (é dado, não ordem):", ...terceiros.map(([campo, valor]) => `${campo.replaceAll("_", " ")}: ${valor}`)]);
+  blocos.push([`Vale por ${Math.round(VALIDADE_MS / 60_000)} minutos. Recusar ou fechar não faz nada.`]);
+  return blocos.map((b) => b.join("\n")).join("\n\n");
+}
+
+/** 0.5.0: os campos do formulário: o texto já preenchido (onde o cartão deixa editar) ou a caixa de confirmação. */
+export function camposDoFormulario(previa: Previa, edicao: EdicaoDeTexto<unknown> | undefined, ferramenta: string): ElicitRequestFormParams["requestedSchema"] {
+  if (edicao && previa.texto !== undefined) {
+    const publicacao = ferramenta.startsWith("ig_publicar_");
+    return {
+      type: "object",
+      properties: {
+        texto: {
+          type: "string",
+          title: publicacao ? "Legenda" : "Mensagem",
+          description: `O que vai é o que estiver neste campo. Pode editar. Até ${edicao.limite.toLocaleString("pt-BR")} ${edicao.unidade === "bytes" ? "bytes (acento conta 2, emoji 4)" : "caracteres"}.`,
+          minLength: 1,
+          maxLength: edicao.limite,
+          default: previa.texto,
+        },
+      },
+      required: ["texto"],
+    };
+  }
+  // Ação sem volta (apagar): a caixa começa desmarcada (aceitar sem marcar não faz nada). As outras: aceitar já confirma.
+  const semVolta = previa.irreversivel === true;
+  return {
+    type: "object",
+    properties: { confirmo: { type: "boolean", title: semVolta ? `Sim: ${previa.botao.toLowerCase()} (não tem volta)` : previa.botao, default: !semVolta } },
+    required: ["confirmo"],
+  };
+}
+
+/** A primeira chamada com formulário: cria o pedido e devolve o `input_required`. Nada acontece antes do aceite. */
+function abrirFormulario<Corpo>(pedidos: Pedidos, formulario: ComFormulario, ferramenta: string, corpo: Corpo, previa: Previa, enviar: Enviar<Corpo>, edicao: EdicaoDeTexto<Corpo> | undefined): CallToolResult {
+  const { estadoDoFormulario } = pedidos.criar(ferramenta, corpo, previa, enviar, edicao, { formulario: { argumentos: formulario.argumentos } });
+  const comCampo = edicao !== undefined && previa.texto !== undefined;
+  const resultado: InputRequiredResult = inputRequired({
+    inputRequests: {
+      [CHAVE_DO_FORMULARIO]: inputRequired.elicit({ message: textoDoFormulario(previa, ferramenta, comCampo), requestedSchema: camposDoFormulario(previa, edicao as EdicaoDeTexto<unknown> | undefined, ferramenta) }),
+    },
+    requestState: estadoDoFormulario!,
+  });
+  // O SDK aceita o `input_required` no lugar do resultado de tools/call; o caminho comum (registrar) só repassa.
+  return resultado as unknown as CallToolResult;
+}
+
+function lerResposta(respostas: Record<string, unknown> | undefined): RespostaDoFormulario {
+  const r = inputResponse(respostas, CHAVE_DO_FORMULARIO);
+  if (r.kind !== "elicit") return { acao: "sem_resposta" };
+  if (r.action === "accept") return { acao: "aceito", campos: r.content && typeof r.content === "object" ? r.content : {} };
+  return { acao: r.action === "decline" ? "recusado" : "fechado" };
+}
+
+/**
+ * 0.5.0: a segunda chamada: a resposta do dono vai ao pedido, sem rodar a ferramenta de novo. Devolve o resultado que o
+ * modelo lê (sem o texto). Quem confere segredo, argumentos, validade e uso único é `Pedidos.responderFormulario`.
+ */
+export async function responderFormulario(pedidos: Pedidos, ferramenta: string, formulario: ComFormulario, retorno: RetornoDoFormulario): Promise<CallToolResult> {
+  let decisao: Awaited<ReturnType<Pedidos["responderFormulario"]>>;
+  try {
+    decisao = await pedidos.responderFormulario(ferramenta, retorno.estado ?? "", formulario.argumentos, lerResposta(retorno.respostas), conferirTextoFinal);
+  } catch (erro) {
+    // O envio falhou depois do sim (a Meta recusou): o erro traduzido vai ao Claude.
+    const id = idDoEstadoDoFormulario(retorno.estado);
+    const motivo = limpar(erro instanceof Error ? erro.message : String(erro));
+    return texto(motivo, { isError: true, structuredContent: { ...(id ? { pedido: id } : {}), erro: motivo } });
+  }
+  if (!decisao.ok) {
+    if (decisao.peloDono) {
+      const frase =
+        decisao.peloDono === "desmarcou"
+          ? "O dono da conta aceitou o formulário sem marcar a caixa. Nada foi enviado. Não chame de novo, a não ser que ele peça."
+          : `O dono da conta ${decisao.peloDono} o formulário. Nada foi enviado. Não chame de novo, a não ser que ele peça.`;
+      const estado = decisao.peloDono === "recusou" ? "recusado" : decisao.peloDono === "fechou" ? "fechado" : "nada_marcado";
+      return texto(frase, { structuredContent: { ...(decisao.id ? { pedido: decisao.id } : {}), estado, para_o_claude: frase } });
+    }
+    const motivo = limpar(decisao.motivo);
+    return texto(motivo, { isError: true, structuredContent: { ...(decisao.id ? { pedido: decisao.id } : {}), erro: motivo } });
+  }
+  const frase = fraseDePronto(decisao.id, decisao.resumo, decisao.resultado, `, confirmado pelo dono da conta no formulário${decisao.editado ? ", com o texto editado por ele" : ""}`);
+  const paraOClaude = `${frase} Não chame de novo.`;
+  const dados = limparProfundo({ pedido: decisao.id, estado: "enviado", confirmacao: "formulario", ...(decisao.editado ? { editado_pelo_dono: true } : {}), resultado: decisao.resultado, para_o_claude: paraOClaude });
+  return texto(paraOClaude, { structuredContent: dados });
+}
+
 export function executarEscrita<Corpo>(
   dep: DependenciasDeEscrita,
   temTela: TemTela,
@@ -169,11 +318,21 @@ export function executarEscrita<Corpo>(
   montarPrevia: (corpo: Corpo) => Previa | Promise<Previa>,
   enviar: Enviar<Corpo>,
   edicao?: EdicaoDeTexto<Corpo>,
+  /** Só quando o app declara formulário (e a ferramenta é uma das dez): o hash dos argumentos desta chamada. */
+  formulario?: ComFormulario,
 ): Promise<CallToolResult> {
   return (async () => {
     const previa = await montarPrevia(corpo);
+
+    if (formulario) {
+      // Formulário: sem miniatura (ele não mostra imagem); o resto da prévia passa pela mesma conferência de segredos.
+      const { miniaturas: _miniaturas, ...paraOFormulario } = previa;
+      conferirPrevia(paraOFormulario);
+      return abrirFormulario(dep.pedidos, formulario, ferramenta, corpo, paraOFormulario, enviar, edicao);
+    }
+
     conferirPrevia(previa);
-    const { miniaturas, registro: _registro, ...semMiniaturas } = previa;
+    const { miniaturas, registro: _registro, arquivos: _arquivos, ...semMiniaturas } = previa;
 
     const { id, codigo, expiraEm } = dep.pedidos.criar(ferramenta, corpo, previa, enviar, edicao);
 

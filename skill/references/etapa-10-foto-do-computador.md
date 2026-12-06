@@ -30,12 +30,12 @@ Essa chave **não é segredo** (a própria tela diz que pode ficar visível). N�
 ## 10d. Testar
 
 1. Na conversa nova, peça: "faça a prévia de um post com a foto <caminho da foto no computador>".
-2. Espere o cartão aparecer. Confira a miniatura da foto.
-3. Para só testar, clique em **Cancelar**. Se quiser publicar de verdade, clique em **Publicar** **uma vez** e espere o "Pronto".
+2. Espere o cartão (conversa comum) ou o formulário (aba Code) aparecer. No cartão, confira a miniatura da foto; o formulário não mostra a foto, só o nome e o caminho dela.
+3. Para só testar, clique em **Cancelar** (ou recuse o formulário). Se quiser publicar de verdade, clique em **Publicar** (ou aceite o formulário) **uma vez** e espere o "Pronto" (ou o Claude contar o resultado).
 
 ## Como saber que deu certo
 
-O cartão aparece com a **miniatura da foto**, sem a recusa pedindo para colar a chave.
+O cartão aparece com a **miniatura da foto** (ou o formulário, com o caminho dela), sem a recusa pedindo para colar a chave.
 
 ## Se der erro
 
@@ -43,5 +43,5 @@ O cartão aparece com a **miniatura da foto**, sem a recusa pedindo para colar a
 |---|---|
 | Recusa pedindo para "colar a chave pública do Uploadcare (etapa 10)" | Três causas comuns: a chave não foi salva (volte ao 10c e confira o campo), você salvou mas não fez Cmd+Q, ou está numa conversa antiga. Cmd+Q, abra o Claude Desktop e use uma conversa nova. |
 | A recusa continua com a chave salva | Confira se colou a chave **pública** (20 letras e números, sem espaço) e não outra coisa. |
-| O cartão não desenha, só texto | Veja a tabela da etapa 9. |
+| O cartão (conversa comum) não desenha, só texto | Veja a tabela da etapa 9. |
 | O Uploadcare pede cartão | Pule o cartão. Não cadastre nenhum. |

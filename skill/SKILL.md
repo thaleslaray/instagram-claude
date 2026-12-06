@@ -53,9 +53,9 @@ Você conduz o aluno por 10 etapas, mais duas opcionais. A extensão do Instagra
 - **DM de quem a conta não segue cai em Solicitações ou Pedidos ocultos.** Enquanto o pedido não for aceito no app do Instagram, a conversa não aparece para o Claude (etapa 9).
 - **Pacote novo da extensão precisa de número de versão novo.** Se o Claude Desktop mostrar a tela de configuração antiga, desinstale a extensão e abra o arquivo de novo (etapa 9).
 - **Instalou, atualizou ou salvou a configuração da extensão? Cmd+Q no Claude Desktop, abra de novo e use uma conversa nova.** Conversa antiga continua com a versão velha, ou nem enxerga a extensão.
-- **Fique na conversa até o cartão aparecer e mostrar "Pronto".** Sair antes pode perder o cartão.
+- **Fique na conversa até a ação terminar.** Na aba Code, o formulário do app abre na hora e o Claude conta o resultado; na conversa comum, fique até o cartão mostrar "Pronto". Sair antes pode perder o formulário ou o cartão.
 - **Responder quem não é testador exige a etapa 11.** Sem a assinatura do webhook ligada, a Meta recusa com `(#10)`, mesmo dentro de 24 horas.
-- **Clique em Enviar UMA vez.** Se o cartão sumir e voltar, não clique de novo: ele mostra "Este pedido já foi enviado".
+- **Confirme UMA vez.** Na aba Code, aceite o formulário uma vez só. Na conversa comum, clique em Enviar uma vez: se o cartão sumir e voltar, não clique de novo, ele mostra "Este pedido já foi enviado".
 
 ## Se algo sair do roteiro
 

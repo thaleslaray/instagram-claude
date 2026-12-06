@@ -120,7 +120,7 @@ function regrasComuns(v: VersaoDoRoteiro): string {
   ];
   if (tem("ig_confirmar")) {
     linhas.push(
-      "- Publicar, responder (DM ou comentário) e apagar passam pelo cartão de confirmação: a ferramenta mostra a prévia e você PARA e espera o dono da conta clicar. Só chame ig_confirmar com um código que chegou numa mensagem dele.",
+      "- Publicar, responder (DM ou comentário) e apagar precisam do sim do dono da conta: no formulário do app (aba Code), onde a mesma chamada já devolve o resultado e você não usa ig_confirmar, ou, na conversa comum, no cartão de confirmação, onde você PARA e espera o clique dele. Só chame ig_confirmar com um código que chegou numa mensagem dele.",
     );
   }
   const semCartao = [tem("ig_esconder_comentario") ? "Esconder comentário" : "", tem("ig_reagir_dm") ? "reagir a uma DM" : ""].filter(Boolean).join(" e ");
@@ -190,7 +190,7 @@ Leia com ig_listar_comentarios (e ig_listar_respostas para as respostas; ig_ver_
 
 Entregue uma tabela por grupo (quem, trecho, ação sugerida) e rascunhos curtos de resposta na voz do dono da conta.${
       tem("ig_responder_comentario")
-        ? "\nPara agir, use ig_responder_comentario e ig_responder_no_privado (as duas passam pelo cartão de confirmação) e ig_esconder_comentario (vai direto, sem cartão: dá para desfazer)."
+        ? "\nPara agir, use ig_responder_comentario e ig_responder_no_privado (as duas pedem o sim do dono da conta, no formulário do app ou no cartão de confirmação) e ig_esconder_comentario (vai direto, sem cartão: dá para desfazer)."
         : "\nNeste perfil você só lê e propõe; não há ferramenta de escrita."
     }
 
@@ -213,7 +213,7 @@ Regras de resposta:
 
 Entregue: lista priorizada (urgente na janela, depois o resto) com um rascunho por conversa.${
       tem("ig_responder_dm")
-        ? "\nPara enviar use ig_responder_dm (texto) e ig_enviar_midia_dm (imagem, vídeo, áudio ou arquivo): as duas passam pelo cartão de confirmação. ig_reagir_dm reage a uma mensagem sem cartão (dá para desfazer)."
+        ? "\nPara enviar use ig_responder_dm (texto) e ig_enviar_midia_dm (imagem, vídeo, áudio ou arquivo): as duas pedem o sim do dono da conta, no formulário do app ou no cartão de confirmação. ig_reagir_dm reage a uma mensagem sem cartão (dá para desfazer)."
         : "\nNeste perfil você só lê e rascunha; não há ferramenta de resposta."
     }
 

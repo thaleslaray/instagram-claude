@@ -76,11 +76,14 @@ export function ehExtensao(env: Record<string, string | undefined> = process.env
 }
 
 /**
- * Qual era do protocolo MCP o servidor fala por stdio.
- * Padrão: a de 2025 (com `initialize`), igual às outras extensões do Claude Desktop. Motivo (10/11/2026):
- * falando a de 2026-07-28, o cartão de confirmação aparecia no chat do Desktop mas NÃO na aba Code,
- * enquanto extensões na era de 2025 (Hotmart) apareciam nos dois. `IG_PROTOCOLO=moderno` volta a servir as duas eras.
+ * Quais eras do protocolo MCP o servidor fala por stdio.
+ * 0.5.0: o padrão passa a ser servir as duas, a de 2026 e a de 2025 (o formulário do app, que pede o "sim" num passo só,
+ * foi provado na aba Code na de 2026). Até a 0.4.26 o padrão era só a de 2025: na de 2026 o cartão de confirmação
+ * aparecia no chat do Desktop mas NÃO na aba Code (10/11/2026). Agora a aba Code recebe o formulário, e o cartão continua
+ * para o app que declara tela e não declara formulário.
+ * `IG_PROTOCOLO=2025` volta a servir só a de 2025 (o jeito de voltar atrás, só variável de ambiente: sem campo na
+ * extensão); o antigo `moderno` continua valendo as duas.
  */
-export function protocoloModerno(env: Record<string, string | undefined> = process.env): boolean {
-  return lerCampo(env, "IG_PROTOCOLO").toLowerCase() === "moderno";
+export function servirAsDuasEras(env: Record<string, string | undefined> = process.env): boolean {
+  return lerCampo(env, "IG_PROTOCOLO").toLowerCase() !== "2025";
 }

@@ -2,7 +2,7 @@
 
 Servidor MCP local (stdio) para o Claude ler e operar **uma** conta profissional do Instagram pela Graph API oficial da Meta, com o token do login unificado. Testado no macOS. Para instalar sem mexer em código, veja o [README da raiz](../README.md).
 
-Regra de ouro: **publicar, responder e apagar nunca acontecem direto**. A ferramenta mostra uma prévia dentro da conversa (ou uma janela do macOS, de reserva) e só segue depois do seu clique. O token mora no Keychain (ou no campo seguro da extensão) e nunca passa pela conversa.
+Regra de ouro: **publicar, responder e apagar nunca acontecem direto**. Onde o app tem formulário (a aba Code do Claude Desktop), a ferramenta abre o formulário do app e só segue depois da sua resposta nele, num passo só. Na conversa comum, ela mostra uma prévia (um cartão); sem nenhum dos dois, uma janela do macOS de reserva. Em todos, só segue depois do seu sim. O token mora no Keychain (ou no campo seguro da extensão) e nunca passa pela conversa.
 
 ## O que faz
 
@@ -162,7 +162,8 @@ O token vai sempre em cabeçalho, nunca na URL nem no corpo: `Authorization: Bea
 
 - **Limpeza de segredos** (`src/segredos.ts`): tudo o que sai (erro devolvido à ferramenta, linha de log no stderr, registro de ações) passa por `limpar()`, que troca os valores do cofre e qualquer `EAA…` por `‹segredo›`. Logs: sempre `log()` de `src/log.ts`.
 - **Gravação no Keychain:** o `security add-generic-password -w` corta o valor em 128 caracteres (o token da Meta tem uns 250), por isso os scripts mandam o comando inteiro pela entrada padrão do `security -i` e conferem o que voltou.
-- **Confirmação:** o código de confirmação só chega ao Claude depois do clique real; o modelo não consegue chamar a segunda etapa sozinho.
+- **Confirmação:** no cartão, o código de confirmação só chega ao Claude depois do clique real; o modelo não consegue chamar a segunda etapa sozinho. No formulário, só a resposta do dono da conta a um pedido que o servidor abriu confirma: ela vem pelo protocolo (`requestState` no formato `ig1.<id>.<segredo de 256 bits>`, comparado em tempo constante), nunca pelos argumentos do modelo, e só vale para a mesma ferramenta e os mesmos argumentos (SHA-256), em 10 minutos, uma vez; três voltas erradas cancelam o pedido. Código de cartão não confirma pedido de formulário, e formulário não confirma pedido de cartão. O texto editado passa pelas mesmas validações e pela limpeza de segredos, e o registro de ações do formulário leva `confirmacao: "formulario"`, o tamanho e a marca de editado, sem o texto.
+- **Protocolo:** o servidor fala as duas eras do MCP (2026 e 2025) por padrão; `IG_PROTOCOLO=2025`, só variável de ambiente, volta a servir só a de 2025.
 
 ## Lançar uma versão
 

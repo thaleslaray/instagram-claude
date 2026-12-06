@@ -4,13 +4,14 @@
 
 **Não abra issue pública.** Use o botão **Report a vulnerability**, na aba [Security](https://github.com/thaleslaray/instagram-claude/security) deste repositório. A mensagem chega só para o mantenedor.
 
-Diga o que acontece, como reproduzir e qual versão você usa. A versão aparece no rodapé do cartão de prévia.
+Diga o que acontece, como reproduzir e qual versão você usa. A versão aparece em Configurações > Extensões > Instagram e no rodapé do cartão de prévia (conversa comum).
 
 **Nunca mande token, print com token ou dado de conta de outra pessoa.** Se o seu token vazou, gere outro no painel da Meta: o antigo para de valer.
 
 ## O que conta como falha
 
-- O Claude publicar, responder ou apagar sem o clique no cartão.
+- O Claude publicar, responder ou apagar sem o seu sim: o clique no cartão (conversa comum) ou a resposta no formulário do app (aba Code).
+- O Claude conseguir produzir a resposta de um formulário, ou uma resposta valer para outra ferramenta, outros argumentos, mais de uma vez ou depois de 10 minutos.
 - O token aparecer em conversa, log, arquivo ou endereço.
 - Texto de terceiro (DM, comentário, bio) conseguir dar ordem ao Claude.
 - Uma ferramenta de escrita aparecer no perfil `leitura`.

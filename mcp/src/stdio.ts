@@ -3,7 +3,7 @@
 
 import { serveStdio, StdioServerTransport } from "@modelcontextprotocol/server/stdio";
 import { escolherCofre } from "./cofre.ts";
-import { lerConfig, protocoloModerno } from "./config.ts";
+import { lerConfig, servirAsDuasEras } from "./config.ts";
 import { criarContexto, partida } from "./contexto.ts";
 import { ClienteGraph } from "./graph.ts";
 import { criarHospedagemDoAmbiente } from "./hospedagem.ts";
@@ -18,11 +18,11 @@ function iniciar(): void {
   const hospedagem = criarHospedagemDoAmbiente();
   const ctx = criarContexto(config, new ClienteGraph({ config, cofre }), cofre, hospedagem);
   const fabrica = fabricaDeServidor(ctx, [], { politica });
-  const moderno = protocoloModerno();
+  const moderno = servirAsDuasEras();
   if (moderno) {
     serveStdio(fabrica, { onerror: (erro) => log(`[${NOME_SERVIDOR}] ${erro.message}`) });
   } else {
-    // Era de 2025 (ver protocoloModerno): um servidor só, ligado direto ao transporte.
+    // Só a era de 2025 (IG_PROTOCOLO=2025, ver servirAsDuasEras): um servidor só, ligado direto ao transporte.
     const transporte = new StdioServerTransport();
     transporte.onerror = (erro) => log(`[${NOME_SERVIDOR}] ${erro.message}`);
     void fabrica().connect(transporte);

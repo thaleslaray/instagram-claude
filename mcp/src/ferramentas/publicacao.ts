@@ -382,6 +382,20 @@ function edicaoDaLegenda(corpo: CorpoDePublicacao): EdicaoDeTexto<CorpoDePublica
   };
 }
 
+/**
+ * Onde está um arquivo da publicação, para o formulário (que não mostra miniatura): o caminho inteiro, ou o link sem os
+ * parâmetros (eles podem levar assinatura). O cartão e a janela não leem esta linha.
+ */
+function ondeEsta(rotulo: string, item: ItemDePublicacao): string {
+  if (item.origem === "local") return `Caminho (${rotulo}): ${item.caminho ?? item.nome}`;
+  try {
+    const url = new URL(item.url ?? "");
+    return `Link (${rotulo}): ${url.origin}${url.pathname}${url.search ? " (com parâmetros, não mostrados)" : ""}`;
+  } catch {
+    return `Link (${rotulo})`;
+  }
+}
+
 const linhasDeAviso = (avisos: readonly string[]): string[] => avisos.map((aviso) => `Aviso: ${aviso}`);
 
 function detalhesDaLegenda(a: AnaliseDaLegenda, legenda: string | undefined): string[] {
@@ -399,7 +413,7 @@ export function registrarPublicacao(server: McpServer, ctx: Contexto): void {
     {
       title: "Publicar foto no feed",
       description:
-        "Publica UMA foto (JPEG) no feed da conta, com legenda, texto alternativo, marcações, local e colaboradores. A foto pode ser um arquivo do computador (exige a chave pública do Uploadcare, opcional na instalação; sem ela a ferramenta recusa antes da prévia) ou uma URL https. Valida a foto e a legenda no Mac, lê a cota de 24 h, mostra a prévia (foto, legenda inteira, janela do feed e cota) e espera o dono da conta clicar; só então envia e publica. " +
+        "Publica UMA foto (JPEG) no feed da conta, com legenda, texto alternativo, marcações, local e colaboradores. A foto pode ser um arquivo do computador (exige a chave pública do Uploadcare, opcional na instalação; sem ela a ferramenta recusa antes da prévia) ou uma URL https. Valida a foto e a legenda no Mac, lê a cota de 24 h, mostra a prévia (foto, legenda inteira, janela do feed e cota) e espera o sim do dono da conta (no formulário do app, na aba Code, com a legenda já preenchida para editar, ou no botão da prévia, na conversa comum); só então envia e publica. NÃO TEM VOLTA: a API não apaga publicação. " +
         "Se a resposta trouxer estado \"processando\", a Meta ainda está processando: o servidor publica sozinho quando ela terminar, e ig_status_publicacao mostra como está (use o trabalho_id).",
       inputSchema: EntradaPost,
     },
@@ -446,6 +460,7 @@ export function registrarPublicacao(server: McpServer, ctx: Contexto): void {
           ...(c.feito_com_ia ? ["Marcado como feito com IA"] : []),
           ...linhasDeAviso(preparado.avisos),
         ],
+        arquivos: c.itens.map((item) => ondeEsta("Imagem", item)),
         botao: "Publicar",
         ...(miniaturas.length > 0 ? { miniaturas } : {}),
       });
@@ -460,7 +475,7 @@ export function registrarPublicacao(server: McpServer, ctx: Contexto): void {
     {
       title: "Publicar carrossel no feed",
       description:
-        "Publica um carrossel de 2 a 20 itens (foto JPEG ou vídeo MP4/MOV, arquivo do computador ou URL https) no feed. Vídeo do computador sobe direto para a Meta; foto do computador exige a chave pública do Uploadcare (opcional na instalação). Valida tudo no Mac, lê a cota, mostra a prévia (miniaturas, legenda inteira, janela do feed e cota) e espera o dono da conta clicar. " +
+        "Publica um carrossel de 2 a 20 itens (foto JPEG ou vídeo MP4/MOV, arquivo do computador ou URL https) no feed. Vídeo do computador sobe direto para a Meta; foto do computador exige a chave pública do Uploadcare (opcional na instalação). Valida tudo no Mac, lê a cota, mostra a prévia (miniaturas, legenda inteira, janela do feed e cota) e espera o sim do dono da conta (formulário do app, na aba Code, ou botão da prévia, na conversa comum). NÃO TEM VOLTA: a API não apaga publicação. " +
         "O carrossel espera todos os itens ficarem prontos na Meta; com vídeo isso leva alguns minutos: a resposta traz estado \"processando\" e o trabalho_id, o servidor publica sozinho no fim, e ig_status_publicacao mostra como está.",
       inputSchema: EntradaCarrossel,
     },
@@ -509,6 +524,7 @@ export function registrarPublicacao(server: McpServer, ctx: Contexto): void {
           ...(temVideo ? ["Tem vídeo: a Meta leva alguns minutos para processar; o servidor publica sozinho quando ela terminar."] : []),
           ...preparados.flatMap((p) => linhasDeAviso(p.avisos)),
         ],
+        arquivos: c.itens.map((item, i) => ondeEsta(`Item ${i + 1}`, item)),
         botao: "Publicar",
         ...(miniaturas.length > 0 ? { miniaturas } : {}),
       });
@@ -523,7 +539,7 @@ export function registrarPublicacao(server: McpServer, ctx: Contexto): void {
     {
       title: "Publicar Reels",
       description:
-        "Publica um Reels (vídeo MP4 ou MOV de 3 s a 15 min, até 300 MB) com legenda, capa (JPEG ou instante do vídeo), áudio, marcações, local e colaboradores. O vídeo do computador sobe direto para a Meta, sem configurar nada; capa JPEG do computador exige a chave pública do Uploadcare (`capa_ms` dispensa). Valida o vídeo e a legenda no Mac (a duração, com o ffprobe, quando ele existe), lê a cota, mostra a prévia e espera o dono da conta clicar. " +
+        "Publica um Reels (vídeo MP4 ou MOV de 3 s a 15 min, até 300 MB) com legenda, capa (JPEG ou instante do vídeo), áudio, marcações, local e colaboradores. O vídeo do computador sobe direto para a Meta, sem configurar nada; capa JPEG do computador exige a chave pública do Uploadcare (`capa_ms` dispensa). Valida o vídeo e a legenda no Mac (a duração, com o ffprobe, quando ele existe), lê a cota, mostra a prévia e espera o sim do dono da conta (formulário do app, na aba Code, ou botão da prévia, na conversa comum). NÃO TEM VOLTA: a API não apaga publicação. " +
         "Vídeo sempre responde na hora com estado \"processando\" e o trabalho_id: o servidor segue sozinho, publica quando a Meta terminar (de 30 s a alguns minutos) e ig_status_publicacao mostra o andamento e, no fim, o ID e o link do Reels.",
       inputSchema: EntradaReels,
     },
@@ -576,6 +592,7 @@ export function registrarPublicacao(server: McpServer, ctx: Contexto): void {
           ...linhasDeAviso(video.avisos),
           ...linhasDeAviso(capa?.avisos ?? []),
         ],
+        arquivos: [...c.itens.map((item) => ondeEsta("Vídeo", item)), ...(c.capa ? [ondeEsta("Capa", c.capa)] : [])],
         botao: "Publicar",
         ...(miniaturas.length > 0 ? { miniaturas } : {}),
       });
@@ -590,7 +607,7 @@ export function registrarPublicacao(server: McpServer, ctx: Contexto): void {
     {
       title: "Publicar story",
       description:
-        "Publica um story (foto JPEG de até 8 MB, ou vídeo MP4/MOV de 3 a 60 s e até 100 MB), com marcações opcionais. Vídeo do computador sobe direto para a Meta; foto do computador exige a chave pública do Uploadcare (opcional na instalação). O story some depois de 24 h. Sem legenda, texto alternativo, colaboradores, figurinhas ou link: a API não tem. Valida no Mac, lê a cota, mostra a prévia e espera o dono da conta clicar. " +
+        "Publica um story (foto JPEG de até 8 MB, ou vídeo MP4/MOV de 3 a 60 s e até 100 MB), com marcações opcionais. Vídeo do computador sobe direto para a Meta; foto do computador exige a chave pública do Uploadcare (opcional na instalação). O story some depois de 24 h. Sem legenda, texto alternativo, colaboradores, figurinhas ou link: a API não tem. Valida no Mac, lê a cota, mostra a prévia e espera o sim do dono da conta (formulário do app, na aba Code, ou botão da prévia, na conversa comum). NÃO TEM VOLTA: a API não apaga publicação. " +
         "Foto sai na hora; vídeo responde com estado \"processando\" e o trabalho_id, o servidor publica sozinho no fim e ig_status_publicacao mostra o andamento.",
       inputSchema: EntradaStory,
     },
@@ -628,6 +645,7 @@ export function registrarPublicacao(server: McpServer, ctx: Contexto): void {
           ...(ehVideo ? ["A Meta leva alguns segundos para processar o vídeo; o servidor publica sozinho quando ela terminar."] : []),
           ...linhasDeAviso(midia.avisos),
         ],
+        arquivos: c.itens.map((item) => ondeEsta("Mídia", item)),
         botao: "Publicar",
         ...(miniaturas.length > 0 ? { miniaturas } : {}),
       });

@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import { CofreEmMemoria, CofreKeychain, CONTA_TOKEN, escolherCofre } from "../src/cofre.ts";
-import { BASE_PADRAO, ErroConfig, lerConfig, protocoloModerno, VERSAO_PADRAO } from "../src/config.ts";
+import { BASE_PADRAO, ErroConfig, lerConfig, servirAsDuasEras, VERSAO_PADRAO } from "../src/config.ts";
 import { esquecerSegredos, limpar, MARCA_SEGREDO, registrar } from "../src/segredos.ts";
 import type { Executor } from "../src/sistema.ts";
 
@@ -105,10 +105,13 @@ describe("token do campo seguro do Desktop (.mcpb): IG_TOKEN", () => {
 });
 
 describe("protocolo por stdio", () => {
-  it("o padrão é a era de 2025; IG_PROTOCOLO=moderno liga as duas", () => {
-    assert.equal(protocoloModerno({}), false);
-    assert.equal(protocoloModerno({ IG_PROTOCOLO: "${user_config.IG_PROTOCOLO}" }), false);
-    assert.equal(protocoloModerno({ IG_PROTOCOLO: "Moderno" }), true);
+  it("o padrão são as duas eras (0.5.0); IG_PROTOCOLO=2025 volta a só a de 2025; `moderno` continua valendo as duas", () => {
+    assert.equal(servirAsDuasEras({}), true);
+    assert.equal(servirAsDuasEras({ IG_PROTOCOLO: "" }), true);
+    assert.equal(servirAsDuasEras({ IG_PROTOCOLO: "${user_config.IG_PROTOCOLO}" }), true);
+    assert.equal(servirAsDuasEras({ IG_PROTOCOLO: "Moderno" }), true);
+    assert.equal(servirAsDuasEras({ IG_PROTOCOLO: "2025" }), false);
+    assert.equal(servirAsDuasEras({ IG_PROTOCOLO: " 2025 " }), false);
   });
 });
 

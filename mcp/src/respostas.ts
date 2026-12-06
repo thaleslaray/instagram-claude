@@ -6,8 +6,10 @@
 
 import { CLIENT_CAPABILITIES_META_KEY, type CallToolResult, type ClientCapabilities, type McpServer, type RegisteredTool, type ServerContext, type StandardSchemaWithJSON, type ToolAnnotations, type ToolCallback } from "@modelcontextprotocol/server";
 import { getUiCapability } from "@modelcontextprotocol/ext-apps/server";
+import { createHash } from "node:crypto";
+import type { RetornoDoFormulario } from "./confirmacao.ts";
 import type { Contexto } from "./contexto.ts";
-import { executarEscrita, URI_TELA, type Escrever } from "./escrita.ts";
+import { executarEscrita, ferramentaTemFormulario, responderFormulario, URI_TELA, type Escrever } from "./escrita.ts";
 import { limpar } from "./segredos.ts";
 import type { Pagina } from "./graph.ts";
 
@@ -92,6 +94,39 @@ export function clienteTemTela(server: McpServer, mcp: ServerContext): boolean {
   return ui !== undefined && (ui.mimeTypes === undefined || ui.mimeTypes.includes("text/html;profile=mcp-app"));
 }
 
+/**
+ * 0.5.0: o app do Claude declarou formulário (elicitation, modo form)? Mesmas fontes do `clienteTemTela`. Um
+ * `elicitation: {}` sem modos vale como formulário (a regra de antes dos modos, a mesma do SDK).
+ */
+export function clienteTemFormulario(server: McpServer, mcp: ServerContext): boolean {
+  try {
+    const doPedido = (mcp.mcpReq.envelope as Record<string, unknown> | undefined)?.[CLIENT_CAPABILITIES_META_KEY];
+    const capacidades = (doPedido as ClientCapabilities | undefined) ?? server.server.getClientCapabilities();
+    const el = capacidades?.elicitation as { form?: unknown; url?: unknown } | undefined;
+    return el !== undefined && el !== null && (el.form !== undefined || el.url === undefined);
+  } catch {
+    return false;
+  }
+}
+
+/** 0.5.0: a volta de um formulário nesta chamada (`requestState` e `inputResponses`), se houver. Vem do protocolo, nunca dos argumentos. */
+export function retornoDoFormulario(mcp: ServerContext): RetornoDoFormulario | undefined {
+  let estado: unknown;
+  try {
+    estado = mcp.mcpReq.requestState?.();
+  } catch {
+    estado = undefined;
+  }
+  const respostas = mcp.mcpReq.inputResponses;
+  if (typeof estado !== "string" && respostas === undefined) return undefined;
+  return { ...(typeof estado === "string" ? { estado } : {}), ...(respostas !== undefined ? { respostas } : {}) };
+}
+
+/** 0.5.0: o hash da chamada (ferramenta e argumentos já validados): a resposta de um formulário só vale para a mesma chamada. */
+function hashDaChamada(nome: string, args: unknown): string {
+  return createHash("sha256").update(JSON.stringify([nome, args])).digest("hex");
+}
+
 function registrar<Entrada extends StandardSchemaWithJSON, Saida extends StandardSchemaWithJSON>(
   server: McpServer,
   nome: string,
@@ -128,8 +163,11 @@ export function registrarLeitura<Entrada extends StandardSchemaWithJSON, Saida e
 
 /**
  * Ferramenta de escrita. O manipulador recebe, como 3º argumento, `escrever(ferramenta, corpo, montarPrevia, enviar)`:
- * ele cria o pedido, mostra a prévia (tela ou janela do Mac) e só envia depois do clique (ficha 03).
- * Toda ferramenta de escrita aponta para a tela de confirmação (`_meta.ui.resourceUri`).
+ * ele cria o pedido, mostra a prévia e só envia depois do sim do dono da conta (ficha 03).
+ * 0.5.0: o "sim" é pedido, nesta ordem, no formulário do app (se o app o declara), no cartão (se declara tela) ou na
+ * janela do Mac. A volta de um formulário (com `requestState`) não roda a ferramenta de novo: vai direto ao pedido.
+ * Toda ferramenta de escrita aponta para a tela de confirmação (`_meta.ui.resourceUri`), em qualquer app.
+ * O servidor não sobe se uma ferramenta que usa `escrever` ficar fora de FERRAMENTAS_COM_FORMULARIO.
  */
 export function registrarEscrita<Entrada extends StandardSchemaWithJSON, Saida extends StandardSchemaWithJSON>(
   server: McpServer,
@@ -138,6 +176,9 @@ export function registrarEscrita<Entrada extends StandardSchemaWithJSON, Saida e
   definicao: DefinicaoFerramenta<Entrada, Saida>,
   manipulador: (args: StandardSchemaWithJSON.InferOutput<Entrada>, ctx: ServerContext, escrever: Escrever) => Promise<CallToolResult>,
 ): RegisteredTool {
+  // Toda ação nova que pede o "sim" entra na lista do formulário: nenhuma fica num caminho esquecido.
+  // (Nome sem o prefixo ig_ cai na recusa de `registrar`, que vem primeiro nas mensagens.)
+  if (nome.startsWith("ig_") && !ferramentaTemFormulario(nome)) throw new Error(`Ferramenta ${nome} pede confirmação e não está em FERRAMENTAS_COM_FORMULARIO.`);
   return registrar(
     server,
     nome,
@@ -145,8 +186,13 @@ export function registrarEscrita<Entrada extends StandardSchemaWithJSON, Saida e
     anotacoesEscrita(tipo),
     (args, mcp) => {
       const ctx = contextoDe(server);
+      const formulario = { argumentos: hashDaChamada(nome, args) };
+      // A volta de um formulário não roda a ferramenta de novo: vai ao pedido guardado (a resposta nunca é argumento do modelo).
+      const retorno = retornoDoFormulario(mcp);
+      if (retorno?.estado !== undefined) return responderFormulario(ctx.pedidos, nome, formulario, retorno);
+      const temFormulario = clienteTemFormulario(server, mcp);
       const escrever: Escrever = (ferramenta, corpo, montarPrevia, enviar, edicao) =>
-        executarEscrita(ctx, () => clienteTemTela(server, mcp), ferramenta, corpo, montarPrevia, enviar, edicao);
+        executarEscrita(ctx, () => clienteTemTela(server, mcp), ferramenta, corpo, montarPrevia, enviar, edicao, temFormulario ? formulario : undefined);
       return manipulador(args, mcp, escrever);
     },
     metaDaTela(),

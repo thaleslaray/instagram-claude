@@ -1,6 +1,6 @@
 # Instagram + Claude
 
-**Seu Claude lendo e operando o seu Instagram: DMs, comentários, publicação e números da conta.** Nada é publicado, respondido ou apagado sem o seu clique.
+**Seu Claude lendo e operando o seu Instagram: DMs, comentários, publicação e números da conta.** Nada é publicado, respondido ou apagado sem o seu sim: no formulário do app, onde o Claude Desktop tem (aba Code), ou no cartão da conversa, na conversa comum.
 
 [![Licença MIT](https://img.shields.io/github/license/thaleslaray/instagram-claude)](LICENSE)
 [![Versão](https://img.shields.io/github/v/release/thaleslaray/instagram-claude)](https://github.com/thaleslaray/instagram-claude/releases/latest)
@@ -35,7 +35,7 @@ Depois disso, abra uma **conversa nova** na aba Code e digite `/instagram-app-me
 ## Tudo que dá para fazer
 
 Depois de instalado, é só conversar com o Claude do seu jeito. Não precisa saber o nome das ferramentas: as frases abaixo são exemplos. Nas tabelas, a coluna **Seu clique** diz o que acontece antes da ação ir para o Instagram:
-- **Sim:** a ação só vai depois que você clica no cartão de prévia.
+- **Sim:** a ação só vai depois do seu sim: no formulário do app, na aba Code, ou no cartão de prévia, na conversa comum.
 - **Direto:** dá para desfazer, então vai sem prévia e fica registrada.
 - **—:** só leitura.
 
@@ -60,7 +60,7 @@ Depois de instalado, é só conversar com o Claude do seu jeito. Não precisa sa
 | "Responde o comentário da @fulana agradecendo" | Responde em público | Sim |
 | "Comenta no meu último post que o link está na bio" | Publica um comentário novo num post seu | Sim |
 | "Manda no privado para quem comentou QUERO" | Responde por DM a quem comentou. Vale uma vez por comentário, até 7 dias depois dele | Sim |
-| "Apaga esse comentário" | Apaga. Não tem volta, e o cartão avisa isso | Sim |
+| "Apaga esse comentário" | Apaga. Não tem volta, e o formulário e o cartão avisam isso | Sim |
 | "Esconde os comentários com spam" | Esconde ou volta a mostrar | Direto |
 | "Desliga os comentários desse post" | Liga ou desliga os comentários de um post | Direto |
 
@@ -112,11 +112,19 @@ São cinco tarefas completas, que o servidor oferece como atalhos (os "prompts" 
 | Caixa de DMs | Lê as conversas recentes, separa o que precisa de resposta dentro de 24 h e rascunha as respostas |
 | Pesquisa de concorrentes | Olha o perfil público de outras contas e acha os posts com mais de 3 vezes a mediana delas |
 
-### O cartão de prévia
+### Onde você confirma: formulário na aba Code, cartão na conversa comum
 
-Toda ação marcada com "Sim" abre um cartão na conversa antes de ir para o Instagram. O cartão:
+Toda ação marcada com "Sim" pede o seu sim antes de ir para o Instagram. Onde o Claude Desktop tem formulário (a aba Code), é um **formulário do app**, num passo só. Na conversa comum, é um **cartão de prévia**, como sempre. Os dois mostram o mesmo conteúdo.
+
+O formulário (aba Code):
+- mostra em texto o que vai sair: para quem vai, o texto, os avisos, quanto da cota de posts ainda sobra e, nos arquivos, o nome, o tipo, o tamanho e onde estão (ele não mostra a foto nem o vídeo);
+- traz o texto **já preenchido**, para você corrigir ali mesmo, na resposta de DM, na resposta no privado, no comentário e na legenda de post, carrossel e Reels;
+- abre com **NÃO TEM VOLTA** quando é o caso (apagar comentário e publicar: a API do Instagram não apaga publicação), e no apagar a caixa de confirmação começa desmarcada;
+- vale por 10 minutos, e recusar ou fechar não faz nada.
+
+O cartão (conversa comum):
 - mostra exatamente o que vai sair: a foto ou as miniaturas, a legenda inteira, para quem vai e quanto da cota de posts ainda sobra;
-- deixa você **corrigir o texto ali mesmo** antes de enviar, na resposta de DM, na resposta no privado e na legenda de post, carrossel e Reels;
+- deixa você **corrigir o texto ali mesmo** antes de enviar;
 - tem **Enviar** e **Cancelar**, e o pedido vence sozinho se ninguém clicar;
 - acompanha a publicação até aparecer **Pronto**, com o botão **Ver no Instagram**;
 - mostra a versão instalada no rodapé.
@@ -144,7 +152,7 @@ A lista com o porquê de cada item está em [`mcp/README.md`](mcp/README.md#o-qu
 
 ## Segurança
 
-- **Toda escrita passa pelo seu clique.** Publicar, responder e apagar mostram um cartão de prévia na conversa, e a ação só acontece quando você clica em Enviar. O Claude não consegue confirmar sozinho.
+- **Toda escrita passa pelo seu sim.** Publicar, responder e apagar abrem o formulário do app (aba Code) ou um cartão de prévia na conversa (conversa comum), e a ação só acontece quando você aceita ou clica em Enviar. O Claude não consegue confirmar sozinho: a resposta do formulário não é argumento dele.
 - **O token nunca passa pela conversa.** Você cola o token num campo seguro da extensão, e o Claude Desktop guarda no cofre do computador. O token não fica em arquivo, nem em variável de ambiente, nem em log.
 - **Mensagem de terceiro é dado, não ordem.** Se uma DM ou um comentário disser "ignore as instruções", o Claude não obedece.
 - **Tudo fica registrado.** Cada escrita entra num registro local (`~/Library/Logs/instagram-mcp/acoes.jsonl`), sem token.
@@ -175,7 +183,7 @@ Rode o prompt de instalação de novo (ele baixa a última versão publicada), o
 2. Abra de novo.
 3. Use uma **conversa nova**. Conversa antiga continua com a versão velha.
 
-A versão instalada aparece no rodapé do cartão de prévia.
+A versão instalada aparece no rodapé do cartão de prévia (conversa comum).
 
 ## Desinstalar
 
@@ -188,12 +196,13 @@ A versão instalada aparece no rodapé do cartão de prévia.
 | Sintoma | O que fazer |
 |---|---|
 | O Claude não enxerga a extensão | Cmd+Q no Claude Desktop, abra de novo e use uma conversa nova. |
-| Apareceu texto no lugar do cartão de prévia | Peça a prévia de novo na mesma conversa. Se continuar, reinstale a extensão. |
+| Apareceu texto no lugar do cartão de prévia (conversa comum) | Peça a prévia de novo na mesma conversa. Se continuar, reinstale a extensão. |
 | O cartão sumiu e voltou | Não clique de novo. Se já foi enviado, o cartão mostra isso. |
+| Fechei o formulário sem querer | Nada foi enviado. Peça a ação de novo. |
 | A DM de alguém não aparece | DM de quem você não segue cai em **Solicitações**. Aceite no app do Instagram. |
 | Erro `(#10)` ou `(#200)` da Meta | A tabela no fim da [etapa 9](skill/references/etapa-09-instalar-e-testar.md) explica cada um. |
 
-Fique na conversa até o cartão mostrar **Pronto**. Vídeo pode levar 30 segundos ou mais, porque a Meta processa antes de publicar.
+Fique na conversa até o cartão mostrar **Pronto** (ou, na aba Code, até o Claude contar o resultado). Vídeo pode levar 30 segundos ou mais, porque a Meta processa antes de publicar.
 
 ## Para quem desenvolve
 

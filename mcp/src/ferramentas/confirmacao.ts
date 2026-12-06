@@ -1,4 +1,7 @@
 // Confirmação pela tela no chat (spec 5.3): a tela (resource ui://) e as ferramentas que a servem.
+// 0.5.0: isto é só o caminho do CARTÃO (app que declara tela e não declara formulário). Onde o app tem formulário (aba Code),
+// o "sim" é a resposta do dono no formulário, que volta para a própria ferramenta de escrita (ver escrita.ts): nenhuma
+// ferramenta daqui confirma ou cancela um pedido de formulário.
 // - ig_confirmar: visível ao modelo; só funciona com o código que chegou numa mensagem do dono da conta.
 // - ig_confirmar_tela, ig_cancelar_pedido e ig_estado_pedido_tela: visibility ["app"], chamadas direto pela tela (quando o app do Claude tem serverTools).
 // - ig_cancelar: o cancelamento por mensagem ("Cancelo o pedido <id>.").
@@ -65,6 +68,7 @@ export function registrarConfirmacao(server: McpServer, ctx: Contexto): void {
     {
       title: "Confirmar pedido do Instagram",
       description:
+        "Só para o cartão da conversa comum; onde o app tem formulário (aba Code), o dono da conta confirma no formulário e esta ferramenta não confirma nada. " +
         "Envia de verdade um pedido que já mostrou a prévia. SÓ chame depois que o dono da conta clicar no botão da prévia e uma mensagem dele trouxer o id e o código " +
         '("Confirmo o pedido <id>, código <codigo>."). Nunca peça o código a ele nem tente adivinhar. Envia exatamente o conteúdo da prévia. ' +
         "Se o dono da conta corrigiu o texto no cartão, a mensagem dele traz o código e o texto editado (\"Confirmo o pedido <id>, código <codigo>, com este texto:\" e o texto numa linha nova): " +
