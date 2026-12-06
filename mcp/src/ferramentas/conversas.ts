@@ -78,7 +78,7 @@ export function registrarConversas(server: McpServer, ctx: Contexto): void {
         limite: z.number().int().min(1).max(50).default(25).describe("Quantas conversas por página (padrão 25)"),
         depois: z.string().min(1).optional().describe("Cursor `proximo` da página anterior (não vale junto com `usuario`)"),
         usuario: z.string().min(1).max(100).optional().describe("IGSID ou @ da pessoa; filtra aqui no servidor porque a Meta ignora o filtro"),
-        sem_resposta: z.boolean().optional().describe("true: só as conversas em que a última mensagem é da outra pessoa e ainda dentro das 24 h (quem falta responder). Cada página da Meta é filtrada aqui, então a página pode vir com menos conversas, ou vazia, e ainda ter `proximo`: continue pelo cursor"),
+        sem_resposta: z.boolean().optional().describe("true: só as conversas em que a última mensagem é da outra pessoa e ainda dentro das 24 h (quem falta responder). Cada página da Meta é filtrada aqui, então a página pode vir com menos conversas, ou vazia, e ainda ter `proximo`: PAGINE até `proximo` vir nulo (são 50 por página, no máximo); depois responda em blocos com ig_responder_dms_autorizado. O servidor guarda, por 10 minutos, a conversa e a hora da última mensagem de cada pessoa listada, para o envio não precisar achá-la de novo"),
       }),
       outputSchema: z.object({
         conversas: z.array(
@@ -139,6 +139,12 @@ export function registrarConversas(server: McpServer, ctx: Contexto): void {
               }
               // A mesma conta da janela de 24 h de ig_ler_conversa: a última mensagem é da pessoa e ainda não passou o prazo.
               const janela = calcularJanela([ultima], ctx.config.contaId, agora);
+              // Guarda a conversa e a hora da última mensagem de quem escreveu: o envio autorizado usa isto no lugar da busca nas 100 mais recentes.
+              if (janela.ultima_da_pessoa !== null) {
+                for (const pessoa of c.participants?.data ?? []) {
+                  if (pessoa.id && pessoa.id !== ctx.config.contaId) ctx.conversasVistas.registrar(pessoa.id, { conversa_id: c.id, username: pessoa.username ?? null, ultima_da_pessoa_ms: Date.parse(janela.ultima_da_pessoa) });
+                }
+              }
               if (janela.aberta && janela.ultima_da_pessoa !== null && janela.ate !== null) conversas.push({ ...resumo(c), ultima_da_pessoa: janela.ultima_da_pessoa, responder_ate: janela.ate });
             }
             return { conversas, olhadas: pagina.itens.length, ...(semDado > 0 ? { sem_dado: semDado } : {}), proximo: pagina.proximo };

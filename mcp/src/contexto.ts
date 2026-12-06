@@ -3,7 +3,7 @@
 
 import type { Cofre } from "./cofre.ts";
 import type { Config } from "./config.ts";
-import { Autorizacoes } from "./autorizacao.ts";
+import { Autorizacoes, ConversasVistas } from "./autorizacao.ts";
 import { Pedidos } from "./confirmacao.ts";
 import { criarEspacador, type Espacador } from "./espacador.ts";
 import { ErroGraph } from "./erros.ts";
@@ -35,6 +35,8 @@ export interface Contexto {
   registro: RegistroAcoes;
   /** 0.6.0: a autorização em massa de respostas de DM (só em memória, uma ativa por vez). */
   autorizacoes: Autorizacoes;
+  /** 0.6.0: conversa e hora da última mensagem de quem a listagem `sem_resposta` já viu (só em memória). */
+  conversasVistas: ConversasVistas;
   /** Comentários já respondidos no privado (privados.json, ficha 07). */
   caminhoPrivados: string;
   /** Contagem local das publicações das últimas 24 h (publicacoes.json). */
@@ -74,6 +76,7 @@ export function criarContexto(
     pedidos: new Pedidos(registro, opcoes.agora),
     registro,
     autorizacoes: new Autorizacoes(registro, opcoes.agora),
+    conversasVistas: new ConversasVistas(opcoes.agora),
     caminhoPrivados: opcoes.caminhoPrivados ?? CAMINHO_PRIVADOS_PADRAO,
     caminhoPublicacoes: opcoes.caminhoPublicacoes ?? CAMINHO_PUBLICACOES_PADRAO,
     executar: opcoes.executar ?? executarReal,

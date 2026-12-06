@@ -200,3 +200,39 @@ export class Autorizacoes {
 
 /** O motivo do fim em português, para as frases. */
 export const fraseDoFim = (motivo: MotivoDoFim): string => FRASE_DO_FIM[motivo];
+
+/** Quanto tempo vale o que uma listagem viu (a última mensagem da pessoa e a conversa dela). */
+export const VALIDADE_DO_VISTO_MS = 10 * 60_000;
+
+export interface ConversaVista {
+  conversa_id: string;
+  username: string | null;
+  /** Quando a pessoa escreveu a última mensagem (ms). */
+  ultima_da_pessoa_ms: number;
+  /** Quando a listagem viu isto (ms, no relógio do servidor). */
+  visto_em: number;
+}
+
+/**
+ * 0.6.0: o que `ig_listar_conversas` com `sem_resposta` viu de cada pessoa (IGSID): a conversa e a hora da última mensagem dela.
+ * Só em memória. O envio autorizado usa isto no lugar da busca nas 100 conversas mais recentes, se o dado tiver até 10 minutos.
+ * A janela de 24 h continua sendo conferida com este dado: só muda de onde ele vem.
+ */
+export class ConversasVistas {
+  readonly #mapa = new Map<string, ConversaVista>();
+  readonly #agora: () => number;
+
+  constructor(agora: () => number = Date.now) {
+    this.#agora = agora;
+  }
+
+  registrar(usuarioId: string, dados: { conversa_id: string; username: string | null; ultima_da_pessoa_ms: number }): void {
+    this.#mapa.set(usuarioId, { ...dados, visto_em: this.#agora() });
+  }
+
+  /** O que foi visto desta pessoa; `fresca` diz se ainda vale (até 10 minutos). */
+  obter(usuarioId: string): { vista: ConversaVista; fresca: boolean } | undefined {
+    const vista = this.#mapa.get(usuarioId);
+    return vista ? { vista, fresca: this.#agora() - vista.visto_em <= VALIDADE_DO_VISTO_MS } : undefined;
+  }
+}

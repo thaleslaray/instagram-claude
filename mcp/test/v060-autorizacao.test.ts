@@ -488,6 +488,167 @@ describe("autorização em massa: um sim só, depois responde sem formulário", 
     });
   });
 
+  describe("curso grande: 150 conversas, envio sem a busca nas 100 mais recentes", () => {
+    const N = 150;
+    const quem = (n: number) => `1784141${String(n).padStart(8, "0")}`;
+    const convGrande = (n: number, horasAtras = 2) => ({
+      id: `big${n}`,
+      updated_time: data(Date.now()),
+      participants: { data: [{ id: quem(n), username: `p${n}` }, { id: IG, username: CONTA_TESTE.username }] },
+      messages: { data: [{ id: `mb${n}`, created_time: data(Date.now() - horasAtras * H), from: { id: quem(n) } }] },
+    });
+    let horasDe: Record<number, number>;
+    let esperas: number;
+
+    beforeEach(() => {
+      horasDe = {};
+      esperas = 0;
+      const g = m.graphFalsa;
+      // A lista pagina pelo cursor `after` (o deslocamento) e só traz a última mensagem se o pedido a pedir.
+      g.rota("GET", `/${IG}/conversations`, (pedido) => {
+        const de = Number(pedido.query.after ?? 0);
+        const limite = Number(pedido.query.limit ?? 25);
+        const fatia = Array.from({ length: Math.min(limite, N - de) }, (_, i) => {
+          const c = convGrande(de + i + 1, horasDe[de + i + 1] ?? 2);
+          return pedido.query.fields?.includes("messages") ? c : { id: c.id, updated_time: c.updated_time, participants: c.participants };
+        });
+        const proximo = de + limite < N ? { paging: { cursors: { after: String(de + limite) }, next: "https://x/next" } } : {};
+        return { corpo: { data: fatia, ...proximo } };
+      });
+      for (let n = 1; n <= N; n++) g.rota("GET", `/big${n}`, () => ({ corpo: { messages: { data: [{ id: `mb${n}`, created_time: data(Date.now() - (horasDe[n] ?? 2) * H), from: { id: quem(n) } }] } } }));
+      const original = m.ctx.espacador.esperar.bind(m.ctx.espacador);
+      m.ctx.espacador = { esperar: (signal) => { esperas++; return original(signal); } };
+    });
+
+    const listarTudo = async (c: Cliente): Promise<{ conversas: any[]; paginas: number }> => {
+      const conversas: any[] = [];
+      let depois: string | null = null;
+      let paginas = 0;
+      do {
+        const r: Resultado = await chamar(c, "ig_listar_conversas", { sem_resposta: true, limite: 50, ...(depois ? { depois } : {}) });
+        assert.equal(r.isError, undefined, textoDe(r));
+        conversas.push(...resultadoDe(r).conversas);
+        depois = resultadoDe(r).proximo;
+        paginas++;
+      } while (depois !== null);
+      return { conversas, paginas };
+    };
+    const chamadasDe = (metodo: string) => m.graphFalsa.pedidos.filter((p) => p.metodo === metodo);
+
+    it("o Claude pagina sem_resposta até proximo vir nulo e cobre as 150 conversas, uma chamada por página", async () => {
+      horasDe[7] = 30; // fora da janela: não entra
+      const c = await cliente();
+      m.graphFalsa.limparPedidos();
+      const { conversas, paginas } = await listarTudo(c);
+      assert.equal(paginas, 3);
+      assert.equal(conversas.length, N - 1);
+      assert.ok(conversas.some((x) => x.id === "big150"));
+      assert.equal(m.graphFalsa.pedidos.length, 3, "só as 3 chamadas de lista, sem ler conversa por conversa");
+    });
+
+    it("alguém fora das 100 mais recentes recebe a resposta sem a busca: UMA chamada à Graph por item (o envio) e uma espera do espaçador", async () => {
+      const c = await cliente();
+      await autorizar(c);
+      await listarTudo(c);
+      m.graphFalsa.limparPedidos();
+      esperas = 0;
+      const r = await chamar(c, EM_MASSA, { itens: [140, 141, 142, 143, 144].map((n) => ({ usuario_id: quem(n), texto: `Oi ${n}` })) });
+      assert.equal(r.isError, undefined, textoDe(r));
+      assert.deepEqual(resultadoDe(r).itens.map((i: any) => i.estado), ["enviado", "enviado", "enviado", "enviado", "enviado"]);
+      assert.equal(m.graphFalsa.pedidos.length, 5, "5 itens, 5 chamadas: só os envios");
+      assert.ok(m.graphFalsa.pedidos.every((p) => p.metodo === "POST" && p.caminho === `/${IG}/messages`));
+      assert.equal(esperas, 5, "uma espera do espaçador por item");
+      assert.deepEqual(registro().filter((l) => l.evento === "enviado" && l.confirmacao === "autorizacao").map((l) => l.alvo), [140, 141, 142, 143, 144].map((n) => `IGSID ${quem(n)}`));
+    });
+
+    it("um bloco de 40 itens com o dado guardado faz 40 chamadas à Graph e 40 esperas (com 500 ms, cerca de 20 s)", async () => {
+      const c = await cliente();
+      await autorizar(c);
+      await listarTudo(c);
+      m.graphFalsa.limparPedidos();
+      esperas = 0;
+      const r = await chamar(c, EM_MASSA, { itens: Array.from({ length: 40 }, (_, i) => ({ usuario_id: quem(100 + i), texto: "Oi" })) });
+      assert.equal(resultadoDe(r).enviados, 40);
+      assert.equal(m.graphFalsa.pedidos.length, 40);
+      assert.equal(esperas, 40);
+    });
+
+    it("sem o dado, quem está nas 25 primeiras custa 3 chamadas (lista, conversa, envio); quem está além das 100 dá o erro que manda listar com sem_resposta", async () => {
+      const c = await cliente();
+      await autorizar(c);
+      m.graphFalsa.limparPedidos();
+      const dentro = await chamar(c, EM_MASSA, { itens: [{ usuario_id: quem(2), texto: "Oi" }] });
+      assert.equal(resultadoDe(dentro).enviados, 1);
+      assert.deepEqual(m.graphFalsa.pedidos.map((p) => `${p.metodo} ${p.caminho}`), [`GET /${IG}/conversations`, "GET /big2", `POST /${IG}/messages`]);
+
+      m.graphFalsa.limparPedidos();
+      const fora = await chamar(c, EM_MASSA, { itens: [{ usuario_id: quem(140), texto: "Oi" }] });
+      const it = resultadoDe(fora).itens[0];
+      assert.equal(it.estado, "erro");
+      assert.match(it.erro, /rode ig_listar_conversas com sem_resposta para eu achar esta pessoa/);
+      assert.equal(chamadasDe("POST").length, 0);
+      assert.equal(resultadoDe(await chamar(c, ESTADO)).usadas, 1, "o erro não gasta a autorização");
+      // Depois de listar, a mesma pessoa vai.
+      await listarTudo(c);
+      assert.equal(resultadoDe(await chamar(c, EM_MASSA, { itens: [{ usuario_id: quem(140), texto: "Oi" }] })).enviados, 1);
+    });
+
+    it("o dado velho (mais de 10 minutos) cai na busca de sempre", async () => {
+      const c = await cliente();
+      await autorizar(c);
+      await listarTudo(c);
+      agora += 11 * 60_000;
+      m.graphFalsa.limparPedidos();
+      const perto = await chamar(c, EM_MASSA, { itens: [{ usuario_id: quem(3), texto: "Oi" }] });
+      assert.equal(resultadoDe(perto).enviados, 1);
+      assert.deepEqual(m.graphFalsa.pedidos.map((p) => `${p.metodo} ${p.caminho}`), [`GET /${IG}/conversations`, "GET /big3", `POST /${IG}/messages`], "buscou de novo");
+      const longe = await chamar(c, EM_MASSA, { itens: [{ usuario_id: quem(145), texto: "Oi" }] });
+      assert.match(resultadoDe(longe).itens[0].erro, /rode ig_listar_conversas com sem_resposta/);
+    });
+
+    it("com o dado guardado a janela de 24 h continua conferida: quem escreveu há mais de 24 h dá erro, sem nenhuma chamada", async () => {
+      horasDe[50] = 30;
+      const c = await cliente();
+      await autorizar(c);
+      await listarTudo(c);
+      m.graphFalsa.limparPedidos();
+      const r = await chamar(c, EM_MASSA, { itens: [{ usuario_id: quem(50), texto: "Oi" }, { usuario_id: quem(51), texto: "Oi" }] });
+      assert.deepEqual(resultadoDe(r).itens.map((i: any) => i.estado), ["erro", "enviado"]);
+      assert.match(resultadoDe(r).itens[0].erro, /Fora da janela de 24 h/);
+      assert.equal(m.graphFalsa.pedidos.length, 1, "só o envio do 51");
+    });
+
+    it("conversa_id: o certo vale; o que não é da pessoa, ou sem listagem, vira erro daquele item", async () => {
+      const c = await cliente();
+      await autorizar(c);
+      m.graphFalsa.limparPedidos();
+      const semListar = await chamar(c, EM_MASSA, { itens: [{ usuario_id: quem(120), conversa_id: "big120", texto: "Oi" }] });
+      assert.match(resultadoDe(semListar).itens[0].erro, /O conversa_id não é a conversa dessa pessoa/);
+      assert.equal(m.graphFalsa.pedidos.length, 0);
+      await listarTudo(c);
+      m.graphFalsa.limparPedidos();
+      const r = await chamar(c, EM_MASSA, {
+        itens: [
+          { usuario_id: quem(120), conversa_id: "big121", texto: "Oi" },
+          { usuario_id: quem(121), conversa_id: "big121", texto: "Oi" },
+        ],
+      });
+      assert.deepEqual(resultadoDe(r).itens.map((i: any) => i.estado), ["erro", "enviado"]);
+      assert.match(resultadoDe(r).itens[0].erro, /O conversa_id não é a conversa dessa pessoa/);
+      assert.equal(m.graphFalsa.pedidos.length, 1);
+    });
+
+    it("ig_responder_dm com autorização também usa o dado guardado (uma chamada)", async () => {
+      const c = await cliente();
+      await autorizar(c);
+      await listarTudo(c);
+      m.graphFalsa.limparPedidos();
+      const r = await chamar(c, "ig_responder_dm", { usuario_id: quem(149), texto: "Oi" });
+      assert.equal(resultadoDe(r).estado, "enviado");
+      assert.equal(m.graphFalsa.pedidos.length, 1);
+    });
+  });
+
   describe("o roteiro da caixa de DMs", () => {
     it("propõe a autorização quando há muitas conversas, só se as ferramentas existem", async () => {
       const c = await cliente();

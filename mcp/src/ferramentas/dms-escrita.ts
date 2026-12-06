@@ -15,7 +15,8 @@ import { executarEscritaDireta } from "../escrita-direta.ts";
 import { IdSchema, IgsidSchema, expandirCaminho, nomeDaConta, semNada } from "./comum.ts";
 import type { Preparo, Previa } from "../confirmacao.ts";
 import type { Contexto } from "../contexto.ts";
-import { janelaDoUsuario, type Janela } from "../janela.ts";
+import { calcularJanela, janelaDoUsuario, type Janela } from "../janela.ts";
+import type { ConversaVista } from "../autorizacao.ts";
 import { conferirExtensaoDaUrl, validarArquivoDeDm, type TipoDeAnexo } from "../midia-dm.ts";
 import { sha256DoArquivo } from "../publicacao.ts";
 import { conferirPrevia } from "../escrita.ts";
@@ -46,10 +47,24 @@ interface JanelaAberta {
 }
 
 /** Acha a conversa e confere a janela de 24 h. Recusa sem nada enviado e sem abrir confirmação. */
-export async function exigirJanelaAberta(ctx: Contexto, usuarioId: string, signal: AbortSignal): Promise<JanelaAberta> {
-  const achada = await janelaDoUsuario(ctx, usuarioId, { signal });
+export async function exigirJanelaAberta(ctx: Contexto, usuarioId: string, signal: AbortSignal, opcoes: { vista?: ConversaVista; dicaDaListagem?: boolean } = {}): Promise<JanelaAberta> {
+  // 0.6.0: com o que a listagem `sem_resposta` viu (até 10 minutos), a janela sai daquele dado, sem buscar nas 100 conversas.
+  // A regra é a mesma (`calcularJanela`, 24 h da última mensagem da pessoa): só muda de onde o dado vem.
+  const achada = opcoes.vista
+    ? ({
+        encontrada: true,
+        conversa_id: opcoes.vista.conversa_id,
+        usuario_id: usuarioId,
+        username: opcoes.vista.username,
+        janela: calcularJanela([{ from: { id: usuarioId }, created_time: new Date(opcoes.vista.ultima_da_pessoa_ms).toISOString() }], ctx.config.contaId, Date.now()),
+      } as const)
+    : await janelaDoUsuario(ctx, usuarioId, { signal });
   if (!achada.encontrada) {
-    throw new Error("Não achei conversa com essa pessoa nas 100 mais recentes. A Meta só deixa responder quem já escreveu para a conta. Nada foi enviado.");
+    throw new Error(
+      opcoes.dicaDaListagem
+        ? "Não achei conversa com essa pessoa nas 100 mais recentes: rode ig_listar_conversas com sem_resposta para eu achar esta pessoa. A Meta só deixa responder quem já escreveu para a conta. Nada foi enviado."
+        : "Não achei conversa com essa pessoa nas 100 mais recentes. A Meta só deixa responder quem já escreveu para a conta. Nada foi enviado.",
+    );
   }
   const nome = achada.username ? `@${achada.username}` : `IGSID ${achada.usuario_id}`;
   const { janela } = achada;
@@ -117,10 +132,18 @@ function urlHttpsValida(bruta: string): URL {
  * Valida e monta tudo de `ig_responder_dm` (a ferramenta e o lote usam esta mesma função): o texto, a conversa e a janela de
  * 24 h (fechada: recusa), e a prévia. `reconferir` (só o lote usa) olha a janela de novo logo antes de enviar o item.
  */
-export async function prepararRespostaDeDm(ctx: Contexto, args: { usuario_id: string; texto: string }, signal: AbortSignal): Promise<Preparo<CorpoDeDm>> {
+export async function prepararRespostaDeDm(ctx: Contexto, args: { usuario_id: string; texto: string }, signal: AbortSignal, autorizado?: { conversa_id?: string }): Promise<Preparo<CorpoDeDm>> {
   conferirTextoDeDm(args.texto);
 
-  const alvo = await exigirJanelaAberta(ctx, args.usuario_id, signal);
+  // 0.6.0 (só com autorização): usa o que a listagem `sem_resposta` viu da pessoa, se tiver até 10 minutos; senão, a busca de sempre.
+  let vista: { vista: ConversaVista; fresca: boolean } | undefined;
+  if (autorizado) {
+    vista = ctx.conversasVistas.obter(args.usuario_id);
+    if (autorizado.conversa_id !== undefined && vista?.vista.conversa_id !== autorizado.conversa_id) {
+      throw new Error("O conversa_id não é a conversa dessa pessoa (ou ela não apareceu na listagem): rode ig_listar_conversas com sem_resposta e use o `id` da conversa dela. Nada foi enviado.");
+    }
+  }
+  const alvo = await exigirJanelaAberta(ctx, args.usuario_id, signal, autorizado ? { ...(vista?.fresca ? { vista: vista.vista } : {}), dicaDaListagem: true } : {});
   const corpo: CorpoDeDm = { recipient: { id: alvo.usuario_id }, message: { text: args.texto } };
   return {
     corpo,
@@ -172,7 +195,7 @@ export interface ResultadoAutorizado {
  * e conta na autorização só se o envio deu certo. Nunca lança: o item vira "pulado" ou "erro" e quem chama segue.
  * O registro leva `confirmacao: "autorizacao"`, o id da autorização, o IGSID e o tamanho do texto, nunca o texto.
  */
-export async function enviarDmAutorizado(ctx: Contexto, autorizacao: string, args: { usuario_id: string; texto: string }, signal: AbortSignal, via: string): Promise<ResultadoAutorizado> {
+export async function enviarDmAutorizado(ctx: Contexto, autorizacao: string, args: { usuario_id: string; texto: string; conversa_id?: string }, signal: AbortSignal, via: string): Promise<ResultadoAutorizado> {
   const quem = `IGSID ${args.usuario_id}`;
   const pulado = (motivo: string): ResultadoAutorizado => ({ usuario_id: args.usuario_id, estado: "pulado", motivo, frase: `${quem}: pulado, ${motivo}.` });
   const noRegistro = { ferramenta: "ig_responder_dm", via, autorizacao, alvo: quem, confirmacao: "autorizacao", caracteres: [...args.texto].length };
@@ -180,7 +203,7 @@ export async function enviarDmAutorizado(ctx: Contexto, autorizacao: string, arg
   if (!antes.ok) return pulado(antes.motivo);
   let reservado: string | undefined;
   try {
-    const p = await prepararRespostaDeDm(ctx, args, signal);
+    const p = await prepararRespostaDeDm(ctx, args, signal, { ...(args.conversa_id !== undefined ? { conversa_id: args.conversa_id } : {}) });
     const previa = p.previa(p.corpo);
     conferirPrevia(previa);
     const idReal = p.corpo.recipient.id;
