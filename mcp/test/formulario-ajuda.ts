@@ -41,7 +41,7 @@ export interface OpcoesClienteComFormulario {
   so2025?: boolean;
   extras?: readonly RegistroExtra[];
   /**
-   * 0.5.1: mantém as onze ações na lista e rodando sem formulário (o cartão e a janela do Mac), a trava só dos testes
+   * 0.5.0: mantém as onze ações na lista e rodando sem formulário (o cartão e a janela do Mac), a trava só dos testes
    * (`OpcoesServidor.cartaoSemFormulario`). Padrão: não (como o servidor de verdade: elas somem e respondem "Bloqueado").
    */
   cartaoSemFormulario?: boolean;

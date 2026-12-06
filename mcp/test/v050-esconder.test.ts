@@ -1,4 +1,4 @@
-// 0.5.1 (porte da 0.28.1 do WhatsApp): num app que não declara formulário, as onze ações de confirmação (as dez de
+// 0.5.0 (porte da 0.28.1 do WhatsApp): num app que não declara formulário, as onze ações de confirmação (as dez de
 // FERRAMENTAS_COM_FORMULARIO e o ig_responder_lote) NÃO aparecem em `tools/list`, nas duas eras do protocolo, e chamar uma
 // delas direto responde "Bloqueado" com a orientação (confirmar pela aba Code; o comando para ligar), sem criar pedido, sem
 // ler nem escrever na Graph, sem cartão e sem a janela do Mac. Sem rede: servidor em memória contra a Graph falsa.

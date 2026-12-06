@@ -68,7 +68,7 @@ export function registrarConfirmacao(server: McpServer, ctx: Contexto): void {
     {
       title: "Confirmar pedido do Instagram",
       description:
-        "Caminho de reserva do cartão: desde a 0.5.1 nenhuma ação de escrita chega a ele (publicar, responder e apagar só existem na aba Code, com formulário), então quase nunca há o que confirmar aqui. Onde o app tem formulário, o dono da conta confirma no formulário e esta ferramenta não confirma nada. " +
+        "Caminho de reserva do cartão: desde a 0.5.0 nenhuma ação de escrita chega a ele (publicar, responder e apagar só existem na aba Code, com formulário), então quase nunca há o que confirmar aqui. Onde o app tem formulário, o dono da conta confirma no formulário e esta ferramenta não confirma nada. " +
         "Envia de verdade um pedido que já mostrou a prévia. SÓ chame depois que o dono da conta clicar no botão da prévia e uma mensagem dele trouxer o id e o código " +
         '("Confirmo o pedido <id>, código <codigo>."). Nunca peça o código a ele nem tente adivinhar. Envia exatamente o conteúdo da prévia. ' +
         "Se o dono da conta corrigiu o texto no cartão, a mensagem dele traz o código e o texto editado (\"Confirmo o pedido <id>, código <codigo>, com este texto:\" e o texto numa linha nova): " +

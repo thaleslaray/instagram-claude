@@ -80,7 +80,7 @@ export function vincularContexto(server: McpServer, ctx: Contexto): void {
   contextos.set(server, ctx);
 }
 
-// 0.5.1: servidores em que as onze ações aparecem e rodam mesmo sem formulário (o cartão e a janela do Mac). Só os testes ligam
+// 0.5.0: servidores em que as onze ações aparecem e rodam mesmo sem formulário (o cartão e a janela do Mac). Só os testes ligam
 // (OpcoesServidor.cartaoSemFormulario); `stdio.ts` nunca liga, então o servidor de verdade nunca chega ao cartão por padrão.
 const comCartaoSemFormulario = new WeakSet<McpServer>();
 
@@ -121,7 +121,7 @@ export function clienteTemFormulario(server: McpServer, mcp: ServerContext): boo
 type HandlerDaLista = (pedido: unknown, mcp: ServerContext) => Promise<{ tools: Array<{ name: string }> } & Record<string, unknown>>;
 
 /**
- * 0.5.1 (porte da 0.28.1 do WhatsApp): num app que não oferece formulário, as onze ações de FERRAMENTAS_ESCONDIDAS_SEM_FORMULARIO
+ * 0.5.0 (porte da 0.28.1 do WhatsApp): num app que não oferece formulário, as onze ações de FERRAMENTAS_ESCONDIDAS_SEM_FORMULARIO
  * (as dez de confirmação e o lote) não aparecem em `tools/list`. Assim, na aba Code, que enxerga a cópia aberta pelo Claude
  * Desktop (sem formulário) e a aberta pelo Claude Code (com formulário), o Claude só vê as ações na cópia que consegue
  * confirmar. Leitura, as ações diretas, `ig_estado_do_token`, `ig_status_publicacao` e o resto aparecem sempre, e o caminho
@@ -230,7 +230,7 @@ export function registrarEscrita<Entrada extends StandardSchemaWithJSON, Saida e
       const retorno = retornoDoFormulario(mcp);
       if (retorno?.estado !== undefined) return responderFormulario(ctx.pedidos, nome, formulario, retorno);
       const temFormulario = clienteTemFormulario(server, mcp);
-      // 0.5.1: as onze ações não rodam num app sem formulário (nem a leitura que a prévia faria): "Bloqueado", sem pedido, cartão nem janela.
+      // 0.5.0: as onze ações não rodam num app sem formulário (nem a leitura que a prévia faria): "Bloqueado", sem pedido, cartão nem janela.
       if (!temFormulario && FERRAMENTAS_ESCONDIDAS_SEM_FORMULARIO.has(nome) && !comCartaoSemFormulario.has(server)) return Promise.resolve(respostaErro(mensagemSemFormulario(nome, ctx.config.contaId)));
       const escrever: Escrever = (ferramenta, corpo, montarPrevia, enviar, edicao) =>
         executarEscrita(ctx, () => clienteTemTela(server, mcp), ferramenta, corpo, montarPrevia, enviar, edicao, temFormulario ? formulario : undefined);

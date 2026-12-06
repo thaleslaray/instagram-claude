@@ -73,7 +73,7 @@ try {
     passo("instruções do servidor presentes");
 
     const { tools } = await cliente.listTools();
-    // 0.5.1: este cliente não declara formulário (nem tela): as onze ações de confirmação NÃO aparecem na lista; o resto sim.
+    // 0.5.0: este cliente não declara formulário (nem tela): as onze ações de confirmação NÃO aparecem na lista; o resto sim.
     // (Nunca chame uma delas aqui: o processo de verdade, num cliente sem formulário, só responderia "Bloqueado", mas a janela do Mac é real.)
     const ONZE = ["ig_responder_dm", "ig_enviar_midia_dm", "ig_comentar_midia", "ig_responder_comentario", "ig_responder_no_privado", "ig_apagar_comentario", "ig_publicar_post", "ig_publicar_carrossel", "ig_publicar_reels", "ig_publicar_story", "ig_responder_lote"];
     for (const nome of ["ig_conta", "ig_listar_midias", "ig_ver_midia", "ig_listar_stories", "ig_listar_marcacoes", "ig_perfil_publico", "ig_insights_conta", "ig_insights_midia", "ig_listar_conversas", "ig_ler_conversa", "ig_ver_mensagem", "ig_perfil_contato", "ig_listar_comentarios", "ig_ver_comentario", "ig_listar_respostas", "ig_esconder_comentario", "ig_ligar_comentarios", "ig_reagir_dm", "ig_estado_do_token", "ig_limite_publicacao", "ig_status_publicacao"]) assert.ok(tools.some((t) => t.name === nome), `falta ${nome}`);

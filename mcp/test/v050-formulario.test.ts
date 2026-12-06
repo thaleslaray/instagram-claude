@@ -575,11 +575,11 @@ describe("formulário no lugar do cartão", () => {
   describe("as ferramentas", () => {
     it("as instruções e as descrições dizem: formulário onde o app tem (aba Code), cartão na conversa comum", async () => {
       const { INSTRUCOES } = await import("../src/servidor.ts");
-      // 0.5.1: a escrita só existe na aba Code, com o formulário; o cartão virou reserva que nenhuma ação alcança.
+      // 0.5.0: a escrita só existe na aba Code, com o formulário; o cartão virou reserva que nenhuma ação alcança.
       assert.match(INSTRUCOES, /só existem na aba Code, com a cópia `instagram` do Claude Code: a ferramenta abre o formulário do app/);
       assert.match(INSTRUCOES, /você nunca escreve a resposta do formulário/);
       assert.match(INSTRUCOES, /Na conversa comum do Claude Desktop \(um app que não abre formulário\) essas ações nem aparecem na lista: ali você só lê e propõe, não publica nem responde/);
-      assert.match(INSTRUCOES, /Reserva do cartão \(desde a 0\.5\.1 nenhuma ação chega a ele por padrão\)/);
+      assert.match(INSTRUCOES, /Reserva do cartão \(desde a 0\.5\.0 nenhuma ação chega a ele por padrão\)/);
       assert.match(INSTRUCOES, /Depois de uma prévia, pare e espere/);
       const { cliente: c, fechar } = await conectarComFormulario(m.ctx);
       try {

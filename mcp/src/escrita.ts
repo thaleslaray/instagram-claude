@@ -200,7 +200,7 @@ const PUBLICACOES_SEM_VOLTA: ReadonlySet<string> = new Set(["ig_publicar_post", 
 export const FERRAMENTAS_SO_COM_FORMULARIO: ReadonlySet<string> = new Set(["ig_responder_lote"]);
 
 /**
- * 0.5.1 (porte da 0.28.1 do WhatsApp): as onze ações que precisam do formulário (as dez e o lote) NÃO aparecem em `tools/list`
+ * 0.5.0 (porte da 0.28.1 do WhatsApp): as onze ações que precisam do formulário (as dez e o lote) NÃO aparecem em `tools/list`
  * num app que não declara formulário (a conversa comum do Claude Desktop), e chamar uma delas direto responde "Bloqueado".
  * Motivo medido: na aba Code o Claude enxerga a cópia aberta pelo Claude Desktop (sem formulário) e a aberta pelo Claude Code
  * (com formulário); com o cartão na primeira, o dono via o cartão em vez do formulário.

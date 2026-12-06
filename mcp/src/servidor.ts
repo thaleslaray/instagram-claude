@@ -43,7 +43,7 @@ Como agir:
 - Publicar, responder (DM ou comentário, inclusive em lote) e apagar NUNCA acontecem direto, e só existem na aba Code, com a cópia \`instagram\` do Claude Code: a ferramenta abre o formulário do app, o dono da conta confirma ali, com o texto já preenchido para editar, e a mesma chamada devolve o resultado, num passo só. Não há código nem ig_confirmar, e você nunca escreve a resposta do formulário. Se o resultado disser que o dono da conta recusou, fechou ou aceitou sem marcar a caixa, nada foi enviado: não chame de novo, a não ser que ele peça.
 - Para várias respostas de uma vez (de 1 a 10: a comentários, a DMs ou no privado), use ig_responder_lote: um formulário só, com uma caixa e o texto de cada resposta, e um sim só. O resultado diz, por item, se foi enviado, não marcado ou o erro.
 - Na conversa comum do Claude Desktop (um app que não abre formulário) essas ações nem aparecem na lista: ali você só lê e propõe, não publica nem responde. Se o dono da conta pedir uma escrita, diga que ela está na aba Code. Se mesmo assim chamar uma e a ferramenta responder "Bloqueado", nada foi enviado: repasse a orientação da resposta. Se a cópia \`instagram\` do Claude Code não existir, ig_estado_do_token traz o comando para ligá-la (\`este_app\` diz o que o app atual declarou).
-- Reserva do cartão (desde a 0.5.1 nenhuma ação chega a ele por padrão): se mesmo assim aparecer uma prévia (um cartão) em vez do formulário, o dono da conta clica no botão dela. Depois de uma prévia, pare e espere. Só chame ig_confirmar com um código que chegou numa mensagem do dono da conta; nunca peça o código a ele nem tente adivinhar.
+- Reserva do cartão (desde a 0.5.0 nenhuma ação chega a ele por padrão): se mesmo assim aparecer uma prévia (um cartão) em vez do formulário, o dono da conta clica no botão dela. Depois de uma prévia, pare e espere. Só chame ig_confirmar com um código que chegou numa mensagem do dono da conta; nunca peça o código a ele nem tente adivinhar.
 - Se a mensagem do dono da conta trouxer um texto editado ("Confirmo o pedido <id>, código <codigo>, com este texto:" e o texto), chame ig_confirmar com \`texto\` copiado exatamente, sem mudar nada; sem texto editado, nunca passe \`texto\`.
 - Se o dono da conta disser "Cancelo o pedido <id>.", chame ig_cancelar. Se a ferramenta responder "Bloqueado", a confirmação não pôde ser mostrada e nada foi enviado: diga isso a ele. Nunca chame ig_confirmar_tela, ig_cancelar_pedido nem ig_estado_pedido_tela: são só da tela.
 - Esconder/mostrar comentário, reagir a DM e ligar/desligar comentários podem ser desfeitos: são feitos direto e ficam registrados.
@@ -100,7 +100,7 @@ export function fabricaDeServidor(ctx: Contexto, extras: readonly RegistroExtra[
     for (const registro of extras) registro(server, ctx);
     registrarEstado(server, ctx, politica);
     registrarRoteiros(server, registradas, opcoes);
-    // 0.5.1: num app sem formulário, as onze ações que precisam dele não aparecem na lista (respostas.ts).
+    // 0.5.0: num app sem formulário, as onze ações que precisam dele não aparecem na lista (respostas.ts).
     esconderSemFormulario(server);
     return server;
   };
