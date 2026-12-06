@@ -14,6 +14,8 @@
 // - Cliente sem MCP Apps: janela nativa do macOS (reserva). O clique na janela já é a confirmação.
 // - Sem nenhum dos dois: "Bloqueado". Nada é enviado.
 
+import { homedir } from "node:os";
+import { basename } from "node:path";
 import { inputRequired, inputResponse, type CallToolResult, type ElicitRequestFormParams, type InputRequiredResult } from "@modelcontextprotocol/server";
 import { idDoEstadoDoFormulario, VALIDADE_MS, type EdicaoDeTexto, type Enviar, type Pedidos, type Previa, type RespostaDoFormulario, type RetornoDoFormulario } from "./confirmacao.ts";
 import { destinatario, terceirosParaMostrar } from "../ui/edicao.js";
@@ -192,14 +194,47 @@ const PUBLICACOES_SEM_VOLTA: ReadonlySet<string> = new Set(["ig_publicar_post", 
 
 /**
  * 0.5.0, ticket 02: ferramentas que SÓ existem onde o app declara formulário (não têm cartão nem janela do Mac). Hoje, o
- * lote de respostas. Em app sem formulário respondem "Bloqueado" (ver `MENSAGEM_LOTE_SEM_FORMULARIO`), sem criar pedido.
+ * lote de respostas. Em app sem formulário respondem "Bloqueado" (ver `mensagemSemFormulario`), sem criar pedido.
  * Ficam fora de FERRAMENTAS_COM_FORMULARIO (as dez ações de confirmação com cartão) e não apontam para a tela.
  */
 export const FERRAMENTAS_SO_COM_FORMULARIO: ReadonlySet<string> = new Set(["ig_responder_lote"]);
 
-export const MENSAGEM_LOTE_SEM_FORMULARIO =
-  "Bloqueado: ig_responder_lote só existe onde o app abre formulário (a aba Code do Claude Desktop), e este app não abre. Nada foi enviado. " +
-  "Responda uma por uma (ig_responder_comentario, ig_responder_dm ou ig_responder_no_privado, que mostram a prévia na conversa) ou use a aba Code.";
+/**
+ * 0.5.1 (porte da 0.28.1 do WhatsApp): as onze ações que precisam do formulário (as dez e o lote) NÃO aparecem em `tools/list`
+ * num app que não declara formulário (a conversa comum do Claude Desktop), e chamar uma delas direto responde "Bloqueado".
+ * Motivo medido: na aba Code o Claude enxerga a cópia aberta pelo Claude Desktop (sem formulário) e a aberta pelo Claude Code
+ * (com formulário); com o cartão na primeira, o dono via o cartão em vez do formulário.
+ */
+export const FERRAMENTAS_ESCONDIDAS_SEM_FORMULARIO: ReadonlySet<string> = new Set([...FERRAMENTAS_COM_FORMULARIO, ...FERRAMENTAS_SO_COM_FORMULARIO]);
+
+/** Pasta padrão da extensão no Mac, a partir da pasta do usuário. */
+export const PASTA_DA_EXTENSAO_NO_MAC = "Library/Application Support/Claude/Claude Extensions/local.mcpb.thales-laray.instagram-mcp";
+
+/** Entre aspas simples para o shell (aspa simples dentro vira `'\''`). */
+const paraOShell = (texto: string): string => `'${texto.replaceAll("'", "'\\''")}'`;
+
+/**
+ * O comando que liga o servidor no Claude Code, na configuração geral (`--scope user`), com o nome `instagram`. Roda o MESMO
+ * `server/index.mjs` da extensão, mas sem `IG_INSTALACAO=extensao`: o token vem do Keychain (serviço `instagram-mcp`, conta
+ * `token-suat`, gravado por `npm run guardar-token`), não do campo da extensão. Com `entrada` (o arquivo que está rodando) o
+ * caminho é o desta cópia; sem ele, a pasta padrão da extensão no Mac. Sem `contaId`, o marcador `<IG ID>`.
+ */
+export function comandoParaLigarNoClaudeCode(contaId?: string, entrada?: string, casa = homedir()): string {
+  const arquivo = entrada !== undefined && basename(entrada) === "index.mjs" ? entrada : `${casa}/${PASTA_DA_EXTENSAO_NO_MAC}/server/index.mjs`;
+  const config = JSON.stringify({ type: "stdio", command: "node", args: [arquivo], env: { IG_ACCOUNT_ID: contaId ?? "<IG ID>" } });
+  return `claude mcp add-json --scope user instagram ${paraOShell(config)}`;
+}
+
+/** "Bloqueado" de uma ação que precisa do formulário, num app que não o abre. Não abre cartão nem janela e não cria pedido. */
+export function mensagemSemFormulario(ferramenta: string, contaId?: string, entrada: string | undefined = process.argv[1]): string {
+  const lote = FERRAMENTAS_SO_COM_FORMULARIO.has(ferramenta);
+  return (
+    `Bloqueado: ${ferramenta} precisa do formulário do app para o dono da conta confirmar, e este app (a conversa comum do Claude Desktop) não abre formulário. Nada foi enviado, e nenhum cartão nem janela foi aberto. ` +
+    `Aqui a conversa só lê: ${lote ? "responder em lote, " : ""}publicar, responder e apagar só pela aba Code, com a cópia \`instagram\` do Claude Code. ` +
+    "Diga ao dono da conta para pedir de novo na aba Code. Se a cópia \`instagram\` não existir lá, mostre a ele este comando para rodar no Terminal, uma vez (precisa do token no Keychain, gravado por `npm run guardar-token` na pasta mcp do projeto; depois, abrir uma sessão nova na aba Code): " +
+    comandoParaLigarNoClaudeCode(contaId, entrada)
+  );
+}
 
 /** A ferramenta pode pedir o "sim" no formulário? (as dez, o lote, mais a escrita falsa dos testes) */
 export const ferramentaTemFormulario = (nome: string): boolean => FERRAMENTAS_COM_FORMULARIO.has(nome) || FERRAMENTAS_SO_COM_FORMULARIO.has(nome) || FERRAMENTAS_SO_DE_TESTE.has(nome);
@@ -363,8 +398,9 @@ export function executarEscrita<Corpo>(
   formulario?: ComFormulario,
 ): Promise<CallToolResult> {
   return (async () => {
-    // Ticket 02: o lote só existe com formulário; sem ele não há cartão nem janela, e nenhum pedido é criado.
-    if (!formulario && FERRAMENTAS_SO_COM_FORMULARIO.has(ferramenta)) return texto(MENSAGEM_LOTE_SEM_FORMULARIO, { isError: true });
+    // O lote só existe com formulário; sem ele não há cartão nem janela, e nenhum pedido é criado. (Nas outras dez, quem
+    // recusa um app sem formulário é `registrarEscrita`, antes de a ferramenta ler qualquer coisa.)
+    if (!formulario && FERRAMENTAS_SO_COM_FORMULARIO.has(ferramenta)) return texto(mensagemSemFormulario(ferramenta), { isError: true });
 
     const previa = await montarPrevia(corpo);
 

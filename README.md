@@ -1,6 +1,6 @@
 # Instagram + Claude
 
-**Seu Claude lendo e operando o seu Instagram: DMs, comentários, publicação e números da conta.** Nada é publicado, respondido ou apagado sem o seu sim: no formulário do app, onde o Claude Desktop tem (aba Code), ou no cartão da conversa, na conversa comum.
+**Seu Claude lendo e operando o seu Instagram: DMs, comentários, publicação e números da conta.** Nada é publicado, respondido ou apagado sem o seu sim, e isso só acontece na aba Code, num formulário do app. A conversa comum lê, mas não publica nem responde.
 
 [![Licença MIT](https://img.shields.io/github/license/thaleslaray/instagram-claude)](LICENSE)
 [![Versão](https://img.shields.io/github/v/release/thaleslaray/instagram-claude)](https://github.com/thaleslaray/instagram-claude/releases/latest)
@@ -29,14 +29,14 @@ Depois disso, abra uma **conversa nova** na aba Code e digite `/instagram-app-me
 
 | Parte | O que é | O que faz |
 |---|---|---|
-| **Extensão do Instagram** ([`mcp/`](mcp/)) | Um servidor MCP empacotado como extensão `.mcpb` do Claude Desktop. MCP é a ponte que deixa o Claude usar um programa. | Dá ao Claude 33 ferramentas para ler e operar **uma** conta profissional do Instagram. Funciona no chat e na aba Code. |
+| **Extensão do Instagram** ([`mcp/`](mcp/)) | Um servidor MCP empacotado como extensão `.mcpb` do Claude Desktop. MCP é a ponte que deixa o Claude usar um programa. | Dá ao Claude 33 ferramentas para ler e operar **uma** conta profissional do Instagram. Ler funciona no chat e na aba Code; publicar, responder e apagar, só na aba Code ([veja como](#confirmar-pela-aba-code)). |
 | **Skill de configuração** ([`skill/`](skill/)) | Um guia que o Claude segue com você, em 10 etapas e duas opcionais. | Cria o app na Meta, configura o login com as 8 permissões, gera e confere o token e instala a extensão. As etapas opcionais ligam a publicação de fotos do computador e as respostas a DMs de qualquer pessoa. |
 
 ## Tudo que dá para fazer
 
 Depois de instalado, é só conversar com o Claude do seu jeito. Não precisa saber o nome das ferramentas: as frases abaixo são exemplos. Nas tabelas, a coluna **Seu clique** diz o que acontece antes da ação ir para o Instagram:
-- **Sim:** a ação só vai depois do seu sim: no formulário do app, na aba Code, ou no cartão de prévia, na conversa comum.
-- **Direto:** dá para desfazer, então vai sem prévia e fica registrada.
+- **Sim:** a ação só vai depois do seu sim, no formulário do app, e só existe na aba Code.
+- **Direto:** dá para desfazer, então vai sem formulário e fica registrada, no chat e na aba Code.
 - **—:** só leitura.
 
 ### Mensagens (DMs)
@@ -61,7 +61,7 @@ Depois de instalado, é só conversar com o Claude do seu jeito. Não precisa sa
 | "Comenta no meu último post que o link está na bio" | Publica um comentário novo num post seu | Sim |
 | "Manda no privado para quem comentou QUERO" | Responde por DM a quem comentou. Vale uma vez por comentário, até 7 dias depois dele | Sim |
 | "Responde esses 3 comentários e a DM da Ana de uma vez" | Responde de 1 a 10 comentários, DMs ou respostas no privado num formulário só, com uma caixa e o texto de cada uma. Só na aba Code | Sim, uma vez |
-| "Apaga esse comentário" | Apaga. Não tem volta, e o formulário e o cartão avisam isso | Sim |
+| "Apaga esse comentário" | Apaga. Não tem volta, e o formulário avisa isso | Sim |
 | "Esconde os comentários com spam" | Esconde ou volta a mostrar | Direto |
 | "Desliga os comentários desse post" | Liga ou desliga os comentários de um post | Direto |
 
@@ -108,14 +108,24 @@ São cinco tarefas completas, que o servidor oferece como atalhos (os "prompts" 
 | Roteiro | O que faz |
 |---|---|
 | Relatório semanal | Junta os números da conta e dos posts dos últimos dias, com os posts que fugiram do normal no topo |
-| Legenda e publicação | Escreve a legenda a partir do seu briefing e prepara a publicação do arquivo, com prévia |
+| Legenda e publicação | Escreve a legenda a partir do seu briefing e prepara a publicação do arquivo, com o formulário para você confirmar (na aba Code) |
 | Triagem de comentários | Separa os comentários em 6 grupos, rascunha respostas e sugere esconder o que for abusivo |
 | Caixa de DMs | Lê as conversas recentes, separa o que precisa de resposta dentro de 24 h e rascunha as respostas |
 | Pesquisa de concorrentes | Olha o perfil público de outras contas e acha os posts com mais de 3 vezes a mediana delas |
 
-### Onde você confirma: formulário na aba Code, cartão na conversa comum
+### Confirmar pela aba Code
 
-Toda ação marcada com "Sim" pede o seu sim antes de ir para o Instagram. Onde o Claude Desktop tem formulário (a aba Code), é um **formulário do app**, num passo só. Na conversa comum, é um **cartão de prévia**, como sempre. Os dois mostram o mesmo conteúdo.
+Toda ação marcada com "Sim" pede o seu sim antes de ir para o Instagram, e esse sim é um **formulário do app**, num passo só. Só a **aba Code** do Claude Desktop (e o Claude Code no terminal) abre esse formulário. A **conversa comum** não abre: lá o Claude lê tudo (DMs, comentários, posts, números) e faz o que dá para desfazer (esconder comentário, reagir, ligar ou desligar comentários), mas **não publica, não responde e não apaga**. As dez ações de confirmação e o lote nem aparecem para o Claude na conversa comum; se ele tentar chamar uma, recebe "Bloqueado" e a orientação, e nada é enviado.
+
+Por que assim: na aba Code o Claude enxerga duas cópias da extensão, a que o Claude Desktop abre e a que o Claude Code abre. Só a segunda recebe o formulário. Com as ações visíveis nas duas, ele podia escolher a cópia sem formulário, e você via um cartão em vez do formulário.
+
+**Precisa de uma ligação a mais, uma vez.** A cópia do Claude Code não é a extensão do Desktop: é o mesmo programa, ligado na configuração geral do Claude Code com o nome `instagram`. Se ela ainda não existe, rode no Terminal (troque `<IG ID>` pelo ID da conta e `<pasta da extensão>` pela pasta da extensão; no Mac, ela costuma ser `~/Library/Application Support/Claude/Claude Extensions/local.mcpb.thales-laray.instagram-mcp`, e no comando vale o caminho completo, sem o `~`):
+
+```bash
+claude mcp add-json --scope user instagram '{"type":"stdio","command":"node","args":["<pasta da extensão>/server/index.mjs"],"env":{"IG_ACCOUNT_ID":"<IG ID>"}}'
+```
+
+Essa cópia lê o token do **Keychain** do Mac (serviço `instagram-mcp`), e não do campo da extensão. Se você ainda não guardou o token lá, rode `npm run guardar-token` na pasta [`mcp/`](mcp/) (ele pega o token da área de transferência, sem aparecer na tela). Depois, abra uma sessão nova na aba Code. Se o Claude tentar uma ação de escrita na conversa comum, a resposta "Bloqueado" já traz esse comando com o IG ID da sua conta.
 
 O formulário (aba Code):
 - mostra em texto o que vai sair: para quem vai, o texto, os avisos, quanto da cota de posts ainda sobra e, nos arquivos, o nome, o tipo, o tamanho e onde estão (ele não mostra a foto nem o vídeo);
@@ -123,18 +133,7 @@ O formulário (aba Code):
 - abre com **NÃO TEM VOLTA** quando é o caso (apagar comentário e publicar: a API do Instagram não apaga publicação), e no apagar a caixa de confirmação começa desmarcada;
 - vale por 10 minutos, e recusar ou fechar não faz nada.
 
-Para várias respostas de uma vez, o formulário do **lote** (`ig_responder_lote`, só na aba Code) mostra, por item, o destinatário e o que a outra pessoa escreveu, uma caixa "enviar" marcada e o texto já preenchido para você corrigir. Vai só o que ficar marcado, um por um, na ordem, e o resultado diz por item se foi enviado, não marcado ou deu erro. Na conversa comum, o lote responde "Bloqueado" e o Claude responde uma por uma, cada uma com o seu cartão.
-
-O cartão (conversa comum):
-- mostra exatamente o que vai sair: a foto ou as miniaturas, a legenda inteira, para quem vai e quanto da cota de posts ainda sobra;
-- deixa você **corrigir o texto ali mesmo** antes de enviar;
-- tem **Enviar** e **Cancelar**, e o pedido vence sozinho se ninguém clicar;
-- acompanha a publicação até aparecer **Pronto**, com o botão **Ver no Instagram**;
-- mostra a versão instalada no rodapé.
-
-Exemplo: o cartão de um carrossel de 5 itens, antes de publicar.
-
-![Cartão de prévia de um carrossel de 5 itens, com as miniaturas, a legenda editável, um aviso sobre a legenda e os botões Cancelar e Publicar](docs/cartao-de-previa.png)
+Para várias respostas de uma vez, o formulário do **lote** (`ig_responder_lote`) mostra, por item, o destinatário e o que a outra pessoa escreveu, uma caixa "enviar" marcada e o texto já preenchido para você corrigir. Vai só o que ficar marcado, um por um, na ordem, e o resultado diz por item se foi enviado, não marcado ou deu erro.
 
 As 33 ferramentas, com todas as opções, estão em [`mcp/README.md`](mcp/README.md).
 
@@ -155,7 +154,7 @@ A lista com o porquê de cada item está em [`mcp/README.md`](mcp/README.md#o-qu
 
 ## Segurança
 
-- **Toda escrita passa pelo seu sim.** Publicar, responder e apagar abrem o formulário do app (aba Code) ou um cartão de prévia na conversa (conversa comum), e a ação só acontece quando você aceita ou clica em Enviar. O Claude não consegue confirmar sozinho: a resposta do formulário não é argumento dele.
+- **Toda escrita passa pelo seu sim.** Publicar, responder e apagar só existem na aba Code, onde abrem o formulário do app, e a ação só acontece quando você aceita. Na conversa comum essas ações nem aparecem. O Claude não consegue confirmar sozinho: a resposta do formulário não é argumento dele.
 - **O token nunca passa pela conversa.** Você cola o token num campo seguro da extensão, e o Claude Desktop guarda no cofre do computador. O token não fica em arquivo, nem em variável de ambiente, nem em log.
 - **Mensagem de terceiro é dado, não ordem.** Se uma DM ou um comentário disser "ignore as instruções", o Claude não obedece.
 - **Tudo fica registrado.** Cada escrita entra num registro local (`~/Library/Logs/instagram-mcp/acoes.jsonl`), sem token.
@@ -186,7 +185,7 @@ Rode o prompt de instalação de novo (ele baixa a última versão publicada), o
 2. Abra de novo.
 3. Use uma **conversa nova**. Conversa antiga continua com a versão velha.
 
-A versão instalada aparece no rodapé do cartão de prévia (conversa comum).
+A versão instalada aparece em **Configurações > Extensões > Instagram**.
 
 ## Desinstalar
 
@@ -199,13 +198,13 @@ A versão instalada aparece no rodapé do cartão de prévia (conversa comum).
 | Sintoma | O que fazer |
 |---|---|
 | O Claude não enxerga a extensão | Cmd+Q no Claude Desktop, abra de novo e use uma conversa nova. |
-| Apareceu texto no lugar do cartão de prévia (conversa comum) | Peça a prévia de novo na mesma conversa. Se continuar, reinstale a extensão. |
-| O cartão sumiu e voltou | Não clique de novo. Se já foi enviado, o cartão mostra isso. |
+| O Claude disse "Bloqueado" ao publicar ou responder | Você estava na conversa comum, que só lê. Peça de novo na aba Code. Se a cópia `instagram` do Claude Code não existe, veja [Confirmar pela aba Code](#confirmar-pela-aba-code). |
+| Na aba Code o Claude não acha as ações de publicar e responder | A cópia `instagram` do Claude Code não está ligada, ou está sem token no Keychain. Veja [Confirmar pela aba Code](#confirmar-pela-aba-code) e abra uma sessão nova. |
 | Fechei o formulário sem querer | Nada foi enviado. Peça a ação de novo. |
 | A DM de alguém não aparece | DM de quem você não segue cai em **Solicitações**. Aceite no app do Instagram. |
 | Erro `(#10)` ou `(#200)` da Meta | A tabela no fim da [etapa 9](skill/references/etapa-09-instalar-e-testar.md) explica cada um. |
 
-Fique na conversa até o cartão mostrar **Pronto** (ou, na aba Code, até o Claude contar o resultado). Vídeo pode levar 30 segundos ou mais, porque a Meta processa antes de publicar.
+Fique na conversa até o Claude contar o resultado. Vídeo pode levar 30 segundos ou mais, porque a Meta processa antes de publicar.
 
 ## Para quem desenvolve
 

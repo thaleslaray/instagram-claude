@@ -391,9 +391,9 @@ describe("ig_responder_lote: várias respostas, um formulário, um sim", () => {
         const { c } = await cliente({ comFormulario: false, comTela, moderno: false, manual: false });
         const r = await chamar(c, LOTE, ARGS);
         assert.equal(r.isError, true, `comTela ${comTela}`);
-        assert.match(textoDe(r), /^Bloqueado: ig_responder_lote só existe onde o app abre formulário \(a aba Code do Claude Desktop\)/);
-        assert.match(textoDe(r), /Responda uma por uma .*ou use a aba Code\./);
-        assert.match(textoDe(r), /Nada foi enviado\./);
+        assert.match(textoDe(r), /^Bloqueado: ig_responder_lote precisa do formulário do app .* não abre formulário\. Nada foi enviado, e nenhum cartão nem janela foi aberto\./);
+        assert.match(textoDe(r), /só pela aba Code, com a cópia `instagram` do Claude Code/);
+        assert.match(textoDe(r), /claude mcp add-json --scope user instagram '/);
         assert.equal(r.structuredContent, undefined, "sem cartão: não há pedido, id nem código");
         assert.equal(r._meta, undefined);
       }

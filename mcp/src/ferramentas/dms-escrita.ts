@@ -160,7 +160,7 @@ export function registrarDmsEscrita(server: McpServer, ctx: Contexto): void {
       title: "Responder DM",
       description:
         "Responde com texto uma DM de quem escreveu para a conta (até 1.000 bytes em UTF-8). Só dá para responder até 24 h depois da última mensagem da pessoa: fora disso a ferramenta recusa e não abre prévia. " +
-        "Pede o sim do dono da conta e SÓ envia depois dele: no formulário do app (aba Code), com o texto já preenchido para editar, ou, na conversa comum, numa prévia com botão (depois da prévia, pare e espere). " +
+        "Pede o sim do dono da conta e SÓ envia depois dele: no formulário do app (aba Code), com o texto já preenchido para editar. Só existe na aba Code: na conversa comum não aparece e responde \"Bloqueado\". " +
         'Exemplos: "responde o @fulano com o link do material", "manda um obrigado para quem escreveu agora".',
       inputSchema: z.strictObject({
         usuario_id: IgsidSchema.describe("IGSID da pessoa (o `id` do participante em ig_listar_conversas)"),
@@ -183,7 +183,7 @@ export function registrarDmsEscrita(server: McpServer, ctx: Contexto): void {
         "Manda uma imagem, vídeo, áudio ou arquivo por DM para quem escreveu para a conta, a partir de um `arquivo` local ou de uma `url` https. " +
         "Formatos: imagem png ou jpeg até 8 MB; vídeo mp4, ogg, avi, mov ou webm até 25 MB; áudio aac, m4a, wav ou mp4 até 25 MB; arquivo só pdf até 25 MB. " +
         "Só dá para mandar até 24 h depois da última mensagem da pessoa: fora disso recusa e não abre prévia. " +
-        "O arquivo local só sai do computador depois do sim do dono da conta, e sobe direto para a Meta (não precisa de configuração nenhuma). Pede o sim no formulário do app (aba Code) ou, na conversa comum, numa prévia com botão, e SÓ envia depois dele.",
+        "O arquivo local só sai do computador depois do sim do dono da conta, e sobe direto para a Meta (não precisa de configuração nenhuma). Pede o sim no formulário do app (aba Code) e SÓ envia depois dele. Só existe na aba Code: na conversa comum não aparece e responde \"Bloqueado\".",
       inputSchema: z.strictObject({
         usuario_id: IgsidSchema.describe("IGSID da pessoa"),
         tipo: z.enum(["image", "video", "audio", "file"]).describe("Tipo do anexo"),

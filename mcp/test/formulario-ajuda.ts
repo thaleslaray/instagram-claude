@@ -40,6 +40,11 @@ export interface OpcoesClienteComFormulario {
   /** Serve só a era de 2025 (um servidor ligado direto ao transporte: `IG_PROTOCOLO=2025`). */
   so2025?: boolean;
   extras?: readonly RegistroExtra[];
+  /**
+   * 0.5.1: mantém as onze ações na lista e rodando sem formulário (o cartão e a janela do Mac), a trava só dos testes
+   * (`OpcoesServidor.cartaoSemFormulario`). Padrão: não (como o servidor de verdade: elas somem e respondem "Bloqueado").
+   */
+  cartaoSemFormulario?: boolean;
 }
 
 /** Os valores que o formulário já traz preenchidos (o `default` de cada campo). */
@@ -55,7 +60,7 @@ export async function conectarComFormulario(
   ctx: Contexto,
   opcoes: OpcoesClienteComFormulario = {},
 ): Promise<{ cliente: Client; formularios: FormularioPedido[]; fechar(): Promise<void> }> {
-  const fabrica = fabricaDeServidor(ctx, opcoes.extras, { pastaDoPerfil: join(tmpdir(), "ig-mcp-sem-perfil") });
+  const fabrica = fabricaDeServidor(ctx, opcoes.extras, { pastaDoPerfil: join(tmpdir(), "ig-mcp-sem-perfil"), ...(opcoes.cartaoSemFormulario ? { cartaoSemFormulario: true } : {}) });
   const [doCliente, doServidor] = InMemoryTransport.createLinkedPair();
   let alca: { close(): Promise<void> } | undefined;
   let servidor: { close(): Promise<void> } | undefined;

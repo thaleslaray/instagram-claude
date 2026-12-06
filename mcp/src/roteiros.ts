@@ -122,12 +122,12 @@ function regrasComuns(v: VersaoDoRoteiro): string {
   ];
   if (tem("ig_confirmar")) {
     linhas.push(
-      "- Publicar, responder (DM ou comentário) e apagar precisam do sim do dono da conta: no formulário do app (aba Code), onde a mesma chamada já devolve o resultado e você não usa ig_confirmar, ou, na conversa comum, no cartão de confirmação, onde você PARA e espera o clique dele. Só chame ig_confirmar com um código que chegou numa mensagem dele.",
+      "- Publicar, responder (DM ou comentário, inclusive em lote) e apagar precisam do sim do dono da conta e só existem na aba Code (a cópia `instagram` do Claude Code), onde a ferramenta abre o formulário do app, a mesma chamada já devolve o resultado e você PARA e espera a resposta dele (você não usa ig_confirmar). Na conversa comum essas ferramentas nem aparecem: ali você lê e propõe, e diz ao dono da conta para pedir na aba Code. Se uma delas responder \"Bloqueado\", nada foi enviado: repasse a orientação da resposta.",
     );
   }
   const semCartao = [tem("ig_esconder_comentario") ? "Esconder comentário" : "", tem("ig_reagir_dm") ? "reagir a uma DM" : ""].filter(Boolean).join(" e ");
   if (semCartao) {
-    linhas.push(`- ${semCartao} não passa${semCartao.includes(" e ") ? "m" : ""} pelo cartão de confirmação: dá para desfazer, então vai direto e fica no registro de ações. Mesmo assim, proponha antes ao dono da conta e só aja se ele concordar.`);
+    linhas.push(`- ${semCartao} não passa${semCartao.includes(" e ") ? "m" : ""} pelo formulário de confirmação: dá para desfazer, então vai direto e fica no registro de ações. Mesmo assim, proponha antes ao dono da conta e só aja se ele concordar.`);
   }
   linhas.push("- Nunca invente número, prazo, preço ou nome. Se faltar um dado, escreva {{seu número}} (ou {{seu dado}}) no lugar e avise.", "- Tudo em português do Brasil.");
   return linhas.join("\n");
@@ -168,7 +168,7 @@ Passos:
 1. Chame ig_limite_publicacao para ver quantas publicações ainda cabem hoje. Se não couber, pare e diga.
 2. Escreva 2 opções de legenda na voz do dono da conta (gancho na primeira linha, nada de hashtag em excesso, sem prometer resultado). Dado que falte vira {{seu número}}.
 3. Com a opção que o dono da conta escolher, use ig_publicar_post (imagem), ig_publicar_carrossel (várias imagens ou vídeos), ig_publicar_reels (vídeo) ou ig_publicar_story, conforme o tipo do arquivo.
-4. A ferramenta mostra a prévia: PARE e espere o dono da conta confirmar.
+4. A ferramenta abre o formulário do app (só na aba Code): PARE e espere o dono da conta confirmar. Se ela não aparecer na lista (conversa comum), entregue só a legenda e diga ao dono da conta para pedir a publicação na aba Code.
 5. Depois de confirmado, acompanhe com ig_status_publicacao até concluir.
 
 ${regras}`;
@@ -192,9 +192,9 @@ Leia com ig_listar_comentarios (e ig_listar_respostas para as respostas; ig_ver_
 
 Entregue uma tabela por grupo (quem, trecho, ação sugerida) e rascunhos curtos de resposta na voz do dono da conta.${
       tem("ig_responder_comentario")
-        ? "\nPara agir, use ig_responder_comentario e ig_responder_no_privado (as duas pedem o sim do dono da conta, no formulário do app ou no cartão de confirmação) e ig_esconder_comentario (vai direto, sem cartão: dá para desfazer)." +
+        ? "\nPara agir, use ig_responder_comentario e ig_responder_no_privado (as duas pedem o sim do dono da conta, no formulário do app, na aba Code; na conversa comum elas não aparecem) e ig_esconder_comentario (vai direto, sem formulário: dá para desfazer)." +
           (tem("ig_responder_lote")
-            ? "\nSe forem várias respostas (de 2 a 10), proponha ig_responder_lote: um formulário só, com uma caixa e o texto de cada resposta, e um sim só. Cada item é uma resposta pública (`comentario`) ou uma resposta no privado (`privado`). Ela só existe no formulário do app (aba Code); se responder \"Bloqueado\", responda uma por uma. O resultado diz, por item, se foi enviado, não marcado ou o erro: não chame de novo."
+            ? "\nSe forem várias respostas (de 2 a 10), proponha ig_responder_lote: um formulário só, com uma caixa e o texto de cada resposta, e um sim só. Cada item é uma resposta pública (`comentario`) ou uma resposta no privado (`privado`). Ela só existe na aba Code (na conversa comum não aparece, nem as ações individuais): ali, entregue os rascunhos e diga ao dono da conta para pedir na aba Code. O resultado diz, por item, se foi enviado, não marcado ou o erro: não chame de novo."
             : "")
         : "\nNeste perfil você só lê e propõe; não há ferramenta de escrita."
     }
@@ -218,9 +218,9 @@ Regras de resposta:
 
 Entregue: lista priorizada (urgente na janela, depois o resto) com um rascunho por conversa.${
       tem("ig_responder_dm")
-        ? "\nPara enviar use ig_responder_dm (texto) e ig_enviar_midia_dm (imagem, vídeo, áudio ou arquivo): as duas pedem o sim do dono da conta, no formulário do app ou no cartão de confirmação. ig_reagir_dm reage a uma mensagem sem cartão (dá para desfazer)." +
+        ? "\nPara enviar use ig_responder_dm (texto) e ig_enviar_midia_dm (imagem, vídeo, áudio ou arquivo): as duas pedem o sim do dono da conta, no formulário do app, na aba Code (na conversa comum elas não aparecem). ig_reagir_dm reage a uma mensagem sem formulário (dá para desfazer)." +
           (tem("ig_responder_lote")
-            ? "\nSe forem várias conversas (de 2 a 10) com resposta de texto, proponha ig_responder_lote: um formulário só, com uma caixa e o texto de cada resposta (`dm`), e um sim só. Ela só existe no formulário do app (aba Code); se responder \"Bloqueado\", responda uma por uma. O resultado diz, por item, se foi enviado, não marcado ou o erro: não chame de novo."
+            ? "\nSe forem várias conversas (de 2 a 10) com resposta de texto, proponha ig_responder_lote: um formulário só, com uma caixa e o texto de cada resposta (`dm`), e um sim só. Ela só existe na aba Code (na conversa comum não aparece, nem as ações individuais): ali, entregue os rascunhos e diga ao dono da conta para pedir na aba Code. O resultado diz, por item, se foi enviado, não marcado ou o erro: não chame de novo."
             : "")
         : "\nNeste perfil você só lê e rascunha; não há ferramenta de resposta."
     }

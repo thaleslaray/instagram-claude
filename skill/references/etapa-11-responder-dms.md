@@ -66,11 +66,11 @@ Publicar **não** é a análise do app (App Review). É só uma chave no painel.
 ## 11d. Testar com uma DM nova
 
 1. Alguém que **não é testador** do app manda uma DM **nova** para a conta. Mensagem que chegou antes de ligar a assinatura continua bloqueada para sempre: não adianta testar com ela.
-2. Peça ao Claude: "liste minhas conversas do Instagram" e responda essa DM, como na etapa 9e.
+2. Peça ao Claude: "liste minhas conversas do Instagram" e responda essa DM, como na etapa 9f.
 
 ## Como saber que deu certo
 
-A resposta enviada (pelo formulário ou pelo cartão) chega no celular de uma pessoa que não é testadora do app.
+A resposta enviada pelo formulário (aba Code) chega no celular de uma pessoa que não é testadora do app.
 
 ## Se der erro
 

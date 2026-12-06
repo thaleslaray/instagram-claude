@@ -22,7 +22,7 @@ Você conduz o aluno por 10 etapas, mais duas opcionais. A extensão do Instagra
 
 - **O token NUNCA é colado no chat.** Nem em print, nem digitado, nem lido da tela por você. Se o aluno colar um token, diga para ele gerar outro (o antigo fica exposto) e não repita o valor.
 - Você nunca abre a aba onde o token aparece. O aluno gera e copia o token numa aba normal, aberta por ele.
-- O token só passa pela área de transferência e pelo **campo da extensão** na tela do Claude Desktop, que o guarda no cofre do computador. Nunca por variável de ambiente, arquivo ou chat.
+- O token só passa pela área de transferência e pelo **campo da extensão** na tela do Claude Desktop, que o guarda no cofre do computador (e, para a cópia da aba Code, pelo Keychain, gravado por `npm run guardar-token`, que também lê da área de transferência). Nunca por variável de ambiente, arquivo ou chat.
 - **Ação que não tem volta na Meta** (aceitar termos, ligar o app ao portfólio, adicionar caso de uso, adicionar conta ao portfólio) só acontece depois que você explicar o que muda e o aluno disser "pode" por escrito.
 - Mexer só no que é do aluno. Nunca escolher uma conta real por engano quando a lista mostrar várias.
 
@@ -39,7 +39,7 @@ Você conduz o aluno por 10 etapas, mais duas opcionais. A extensão do Instagra
 | 6 | Pôr a conta no portfólio | `references/etapa-06-conta-no-portfolio.md` | Business Suite |
 | 7 | Testador do Instagram e aceite do convite | `references/etapa-07-testador.md` | Painel + Instagram |
 | 8 | Gerar o token e conferir | `references/etapa-08-gerar-e-conferir-token.md` | Painel + Claude |
-| 9 | Instalar a extensão do Instagram e testar | `references/etapa-09-instalar-e-testar.md` | Claude Desktop |
+| 9 | Instalar a extensão do Instagram e testar | `references/etapa-09-instalar-e-testar.md` | Claude Desktop + Terminal |
 | 10 | **Opcional:** publicar foto que está no computador (Uploadcare) | `references/etapa-10-foto-do-computador.md` | Uploadcare + Claude Desktop |
 | 11 | **Opcional:** responder DMs de qualquer pessoa (webhook) | `references/etapa-11-responder-dms.md` | Cloudflare + Meta |
 
@@ -53,9 +53,9 @@ Você conduz o aluno por 10 etapas, mais duas opcionais. A extensão do Instagra
 - **DM de quem a conta não segue cai em Solicitações ou Pedidos ocultos.** Enquanto o pedido não for aceito no app do Instagram, a conversa não aparece para o Claude (etapa 9).
 - **Pacote novo da extensão precisa de número de versão novo.** Se o Claude Desktop mostrar a tela de configuração antiga, desinstale a extensão e abra o arquivo de novo (etapa 9).
 - **Instalou, atualizou ou salvou a configuração da extensão? Cmd+Q no Claude Desktop, abra de novo e use uma conversa nova.** Conversa antiga continua com a versão velha, ou nem enxerga a extensão.
-- **Fique na conversa até a ação terminar.** Na aba Code, o formulário do app abre na hora e o Claude conta o resultado; na conversa comum, fique até o cartão mostrar "Pronto". Sair antes pode perder o formulário ou o cartão.
+- **Fique na conversa até a ação terminar.** O formulário do app abre na hora, só na aba Code, e o Claude conta o resultado. Sair antes pode perder o formulário.
 - **Responder quem não é testador exige a etapa 11.** Sem a assinatura do webhook ligada, a Meta recusa com `(#10)`, mesmo dentro de 24 horas.
-- **Confirme UMA vez.** Na aba Code, aceite o formulário uma vez só. Na conversa comum, clique em Enviar uma vez: se o cartão sumir e voltar, não clique de novo, ele mostra "Este pedido já foi enviado".
+- **Confirme UMA vez.** Aceite o formulário (aba Code) uma vez só.
 
 ## Se algo sair do roteiro
 

@@ -1,7 +1,7 @@
 // 0.5.0, ticket 01: a ordem de quem confirma (formulário, depois cartão, depois janela do Mac) e as duas eras do protocolo.
 // - o formulário nas duas eras e no servidor só de 2025;
-// - app com tela e sem formulário continua no cartão; app sem nenhum dos dois continua na janela do Mac;
-// - nenhuma ferramenta some em nenhum app;
+// - o caminho do cartão e o da janela do Mac continuam no código e passam, SÓ com a trava de teste `cartaoSemFormulario`
+//   (0.5.1: por padrão, num app sem formulário as onze ações somem e respondem "Bloqueado"; ver v050-esconder.test.ts);
 // - o servidor de verdade (src/stdio.ts num processo filho, Graph falsa em 127.0.0.1): chamada, formulário, resposta, um envio.
 
 import assert from "node:assert/strict";
@@ -86,8 +86,8 @@ describe("a ordem de quem confirma", () => {
     });
   }
 
-  it("app que declara tela e não declara formulário continua no cartão, exatamente como antes", async () => {
-    const { cliente, formularios } = await ligar({ comTela: true, comFormulario: false, moderno: false, manual: false });
+  it("com a trava de teste, app que declara tela e não declara formulário ainda chega ao cartão, exatamente como antes (0.5.1: o servidor de verdade não chega)", async () => {
+    const { cliente, formularios } = await ligar({ comTela: true, comFormulario: false, moderno: false, manual: false, cartaoSemFormulario: true });
     const previa = await chamar(cliente, "ig_responder_dm", ARGS);
     assert.equal(previa.isError, undefined, textoDe(previa));
     assert.equal(previa.resultType, undefined, "não é um formulário");
@@ -104,8 +104,8 @@ describe("a ordem de quem confirma", () => {
     assert.equal(JSON.parse(readFileSync(m.caminhoRegistro, "utf8").trim().split("\n").at(-1)!).confirmacao, "ig_confirmar");
   });
 
-  it("app sem tela e sem formulário continua na janela do Mac: aceitar envia, cancelar não envia", async () => {
-    const { cliente } = await ligar({ comTela: false, comFormulario: false, moderno: false, manual: false });
+  it("com a trava de teste, app sem tela e sem formulário ainda chega à janela do Mac: aceitar envia, cancelar não envia (0.5.1: o servidor de verdade não chega)", async () => {
+    const { cliente } = await ligar({ comTela: false, comFormulario: false, moderno: false, manual: false, cartaoSemFormulario: true });
     const r = await chamar(cliente, "ig_responder_dm", ARGS);
     assert.equal(r.isError, undefined, textoDe(r));
     assert.equal(janela.chamadas.length, 1);
@@ -117,7 +117,7 @@ describe("a ordem de quem confirma", () => {
     assert.equal(envios().length, 1);
   });
 
-  it("nenhuma ferramenta é escondida: a lista é a mesma com formulário, com tela e sem nenhum dos dois", async () => {
+  it("com a trava de teste nenhuma ferramenta é escondida: a lista é a mesma com formulário, com tela e sem nenhum dos dois", async () => {
     const listas: string[][] = [];
     for (const opcoes of [
       { comFormulario: true, comTela: true },
@@ -125,7 +125,7 @@ describe("a ordem de quem confirma", () => {
       { comFormulario: false, comTela: true, moderno: false, manual: false },
       { comFormulario: false, comTela: false, moderno: false, manual: false },
     ] as OpcoesClienteComFormulario[]) {
-      const { cliente } = await ligar(opcoes);
+      const { cliente } = await ligar({ ...opcoes, cartaoSemFormulario: true });
       listas.push((await cliente.listTools()).tools.map((t) => t.name).sort());
     }
     for (const lista of listas) assert.deepEqual(lista, listas[0]);

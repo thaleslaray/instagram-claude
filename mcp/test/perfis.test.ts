@@ -232,7 +232,8 @@ describe("perfis de ferramentas", () => {
         const legenda = await texto("ig_legenda_e_publicacao", { briefing: "lançamento", arquivo: "/tmp/a.jpg" });
         assert.match(legenda, /lançamento/);
         assert.match(legenda, /ig_limite_publicacao/);
-        assert.match(legenda, /cartão de confirmação/);
+        assert.match(legenda, /formulário do app \(só na aba Code\)/);
+        assert.match(legenda, /só existem na aba Code/);
       } finally {
         await fechar();
       }

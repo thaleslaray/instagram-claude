@@ -88,7 +88,7 @@ export interface OpcoesCliente {
 
 /** Conecta um cliente MCP de verdade ao servidor, em memória. */
 export async function conectarCliente(ctx: Contexto, opcoes: OpcoesCliente = {}): Promise<{ cliente: Client; fechar(): Promise<void> }> {
-  const server = fabricaDeServidor(ctx, opcoes.extras, { pastaDoPerfil: join(tmpdir(), "ig-mcp-sem-perfil"), ...opcoes.servidor })();
+  const server = fabricaDeServidor(ctx, opcoes.extras, { pastaDoPerfil: join(tmpdir(), "ig-mcp-sem-perfil"), cartaoSemFormulario: true, ...opcoes.servidor })();
   const [doCliente, doServidor] = InMemoryTransport.createLinkedPair();
   await server.connect(doServidor);
   const cliente = new Client(

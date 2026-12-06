@@ -5,7 +5,8 @@ import * as z from "zod/v4";
 import type { Contexto } from "../contexto.ts";
 import { verificarEstado } from "../estado.ts";
 import type { Politica } from "../perfis.ts";
-import { registrarLeitura, respostaJson } from "../respostas.ts";
+import { clienteTemFormulario, clienteTemTela, registrarLeitura, respostaJson } from "../respostas.ts";
+import { comandoParaLigarNoClaudeCode } from "../escrita.ts";
 
 const EstadoSchema = z.object({
   saudavel: z.boolean(),
@@ -16,7 +17,24 @@ const EstadoSchema = z.object({
   perfil: z.string().describe("Perfil de ferramentas ativo (IG_PERFIL)"),
   grupos_so_leitura: z.array(z.string()),
   problemas: z.array(z.string()),
+  este_app: z
+    .object({
+      formulario: z.boolean().describe("Este app abre formulário (a aba Code)? Só onde abre, as ações de escrita aparecem e rodam"),
+      cartao: z.boolean().describe("Este app declara tela (cartão de prévia, MCP Apps)? Sozinho, não libera as ações de escrita"),
+    })
+    .describe("O que o app que está conversando com este servidor declarou"),
+  para_o_claude: z.string().optional().describe("Só quando o app não abre formulário: onde estão as ações de escrita e o que mostrar ao dono da conta"),
 });
+
+/** Para o Claude: neste app a conversa só lê; as ações de escrita estão na cópia `instagram` do Claude Code (aba Code). */
+function fraseSemFormulario(contaId: string): string {
+  return (
+    "Este app não abre formulário, então publicar, responder (inclusive em lote) e apagar não aparecem aqui: a conversa só lê. " +
+    "Essas ações estão na cópia `instagram` do Claude Code, na aba Code, onde o dono da conta confirma num formulário. " +
+    "Se essa cópia não existir, mostre a ele este comando para rodar no Terminal, uma vez (precisa do token no Keychain, gravado por `npm run guardar-token` na pasta mcp do projeto; depois, abrir uma sessão nova na aba Code): " +
+    comandoParaLigarNoClaudeCode(contaId, process.argv[1])
+  );
+}
 
 export function registrarEstado(server: McpServer, ctx: Contexto, politica: Politica): void {
   registrarLeitura(
@@ -27,10 +45,21 @@ export function registrarEstado(server: McpServer, ctx: Contexto, politica: Poli
       description:
         "Confere se o token está cadastrado no Keychain, qual conta ele abre, quais permissões a Meta concedeu, a versão da Graph e o perfil de ferramentas ativo. " +
         "Nunca mostra o token. Use quando uma ferramenta falhar por permissão ou token, ou para saber o que este servidor pode fazer. " +
+        "Traz também `este_app` ({formulario, cartao}: o que o app que está conversando declarou) e, num app sem formulário, uma frase dizendo que as ações de escrita estão na cópia `instagram` do Claude Code (aba Code) e o comando para ligá-la. " +
         'Exemplos: "o token está valendo?", "que permissões eu tenho?".',
       inputSchema: z.strictObject({}),
       outputSchema: EstadoSchema,
     },
-    async (_args, mcp) => respostaJson(EstadoSchema.parse(await verificarEstado(ctx, politica, mcp.mcpReq.signal))),
+    async (_args, mcp) => {
+      const formulario = clienteTemFormulario(server, mcp);
+      const estado = await verificarEstado(ctx, politica, mcp.mcpReq.signal);
+      return respostaJson(
+        EstadoSchema.parse({
+          ...estado,
+          este_app: { formulario, cartao: clienteTemTela(server, mcp) },
+          ...(formulario ? {} : { para_o_claude: fraseSemFormulario(ctx.config.contaId) }),
+        }),
+      );
+    },
   );
 }

@@ -9,7 +9,7 @@ import { getUiCapability } from "@modelcontextprotocol/ext-apps/server";
 import { createHash } from "node:crypto";
 import type { RetornoDoFormulario } from "./confirmacao.ts";
 import type { Contexto } from "./contexto.ts";
-import { executarEscrita, FERRAMENTAS_SO_COM_FORMULARIO, ferramentaTemFormulario, responderFormulario, URI_TELA, type Escrever } from "./escrita.ts";
+import { executarEscrita, FERRAMENTAS_ESCONDIDAS_SEM_FORMULARIO, FERRAMENTAS_SO_COM_FORMULARIO, ferramentaTemFormulario, mensagemSemFormulario, responderFormulario, URI_TELA, type Escrever } from "./escrita.ts";
 import { limpar } from "./segredos.ts";
 import type { Pagina } from "./graph.ts";
 
@@ -80,6 +80,14 @@ export function vincularContexto(server: McpServer, ctx: Contexto): void {
   contextos.set(server, ctx);
 }
 
+// 0.5.1: servidores em que as onze ações aparecem e rodam mesmo sem formulário (o cartão e a janela do Mac). Só os testes ligam
+// (OpcoesServidor.cartaoSemFormulario); `stdio.ts` nunca liga, então o servidor de verdade nunca chega ao cartão por padrão.
+const comCartaoSemFormulario = new WeakSet<McpServer>();
+
+export function liberarCartaoSemFormulario(server: McpServer): void {
+  comCartaoSemFormulario.add(server);
+}
+
 function contextoDe(server: McpServer): Contexto {
   const ctx = contextos.get(server);
   if (!ctx) throw new Error("Servidor sem Contexto: chame vincularContexto(server, ctx) em fabricaDeServidor.");
@@ -107,6 +115,36 @@ export function clienteTemFormulario(server: McpServer, mcp: ServerContext): boo
   } catch {
     return false;
   }
+}
+
+/** O handler de `tools/list` que o McpServer do SDK guardou (o método é protegido no SDK 2.4.0; ver `esconderSemFormulario`). */
+type HandlerDaLista = (pedido: unknown, mcp: ServerContext) => Promise<{ tools: Array<{ name: string }> } & Record<string, unknown>>;
+
+/**
+ * 0.5.1 (porte da 0.28.1 do WhatsApp): num app que não oferece formulário, as onze ações de FERRAMENTAS_ESCONDIDAS_SEM_FORMULARIO
+ * (as dez de confirmação e o lote) não aparecem em `tools/list`. Assim, na aba Code, que enxerga a cópia aberta pelo Claude
+ * Desktop (sem formulário) e a aberta pelo Claude Code (com formulário), o Claude só vê as ações na cópia que consegue
+ * confirmar. Leitura, as ações diretas, `ig_estado_do_token`, `ig_status_publicacao` e o resto aparecem sempre, e o caminho
+ * do cartão (`ig_confirmar`, `ig_cancelar`, as ferramentas só da tela, `ui://`) continua listado. Chamar uma ação escondida
+ * responde "Bloqueado" (ver `registrarEscrita`).
+ *
+ * Onde filtra: no handler de `tools/list`, por pedido, com a mesma leitura de capacidades do `clienteTemFormulario` (era de
+ * 2025: as do `initialize` da conexão; era de 2026: as que vêm em cada pedido, no envelope). Registrar depois de conhecer o
+ * cliente não serviria: na era de 2025 a fábrica cria o servidor antes do `initialize`. Nada é ligado ou desligado no
+ * registro, então o SDK não manda `notifications/tools/list_changed`.
+ *
+ * Mecanismo: o SDK não tem filtro de lista; o handler que ele montou é pego pelo `_getRequestHandler` (protegido) e
+ * embrulhado. Se o SDK mudar e o método sumir, o servidor não sobe (o autoteste e a suíte pegam).
+ */
+export function esconderSemFormulario(server: McpServer): void {
+  const protocolo = server.server as unknown as { _getRequestHandler?: (metodo: string) => HandlerDaLista | undefined };
+  const original = protocolo._getRequestHandler?.call(server.server, "tools/list");
+  if (typeof original !== "function") throw new Error("O SDK do MCP não expôs o handler de tools/list: não dá para esconder as ações num app sem formulário.");
+  server.server.setRequestHandler("tools/list", async (pedido, mcp) => {
+    const lista = await original(pedido, mcp);
+    if (comCartaoSemFormulario.has(server) || clienteTemFormulario(server, mcp)) return lista as never;
+    return { ...lista, tools: lista.tools.filter((t) => !FERRAMENTAS_ESCONDIDAS_SEM_FORMULARIO.has(t.name)) } as never;
+  });
 }
 
 /** 0.5.0: a volta de um formulário nesta chamada (`requestState` e `inputResponses`), se houver. Vem do protocolo, nunca dos argumentos. */
@@ -192,6 +230,8 @@ export function registrarEscrita<Entrada extends StandardSchemaWithJSON, Saida e
       const retorno = retornoDoFormulario(mcp);
       if (retorno?.estado !== undefined) return responderFormulario(ctx.pedidos, nome, formulario, retorno);
       const temFormulario = clienteTemFormulario(server, mcp);
+      // 0.5.1: as onze ações não rodam num app sem formulário (nem a leitura que a prévia faria): "Bloqueado", sem pedido, cartão nem janela.
+      if (!temFormulario && FERRAMENTAS_ESCONDIDAS_SEM_FORMULARIO.has(nome) && !comCartaoSemFormulario.has(server)) return Promise.resolve(respostaErro(mensagemSemFormulario(nome, ctx.config.contaId)));
       const escrever: Escrever = (ferramenta, corpo, montarPrevia, enviar, edicao) =>
         executarEscrita(ctx, () => clienteTemTela(server, mcp), ferramenta, corpo, montarPrevia, enviar, edicao, temFormulario ? formulario : undefined);
       return manipulador(args, mcp, escrever);

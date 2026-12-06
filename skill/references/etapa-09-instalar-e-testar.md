@@ -1,6 +1,6 @@
 # Etapa 9: instalar a extensão do Instagram e testar
 
-A extensão do Instagram é a ponte que deixa o Claude ler e operar a conta. Ela se instala no **Claude Desktop** e vale no chat e na aba Code. O token é colado num campo seguro da tela da extensão, e o Claude Desktop o guarda no cofre do computador. Daqui em diante não tem terminal nem arquivo de configuração no caminho.
+A extensão do Instagram é a ponte que deixa o Claude ler e operar a conta. Ela se instala no **Claude Desktop**. No chat e na aba Code ela **lê**; publicar, responder e apagar só funcionam na **aba Code**, com o formulário do app (passo 9e). O token é colado num campo seguro da tela da extensão, e o Claude Desktop o guarda no cofre do computador. Daqui em diante não tem terminal nem arquivo de configuração no caminho.
 
 ## 9a. Conseguir a extensão
 
@@ -19,9 +19,9 @@ Se não estiver lá, ele baixa o `instagram-mcp.mcpb` da última versão em http
 4. Salvar.
 5. **Feche o Claude Desktop por completo** (Cmd+Q) e abra de novo. Só fechar a janela não basta. Depois, use sempre uma **conversa nova**: conversa antiga continua com a versão velha da extensão (ou nem enxerga a extensão).
 
-**Atualizar a extensão:** abra o arquivo novo por cima, depois Cmd+Q e conversa nova, como acima. O número da versão aparece no rodapé do cartão, embaixo à direita (por exemplo, v0.4.10). Se a tela de configuração vier com campos diferentes dos três acima, é a configuração de uma versão antiga: cancelar, desinstalar o Instagram em **Configurações > Extensões** e abrir o arquivo de novo.
+**Atualizar a extensão:** abra o arquivo novo por cima, depois Cmd+Q e conversa nova, como acima. O número da versão aparece em **Configurações > Extensões > Instagram**. Se a tela de configuração vier com campos diferentes dos três acima, é a configuração de uma versão antiga: cancelar, desinstalar o Instagram em **Configurações > Extensões** e abrir o arquivo de novo.
 
-**Nome repetido:** não pode existir outro servidor chamado `instagram` na mesma sessão (por exemplo, um antigo instalado à mão pelo professor). Com dois, os dois perdem o cartão de confirmação. Se o aluno nunca instalou nada do Instagram, isso não se aplica.
+**Nome repetido:** além da cópia da aba Code (passo 9e), que é de propósito, não pode existir outro servidor chamado `instagram` na mesma sessão (por exemplo, um antigo instalado à mão pelo professor). Com dois iguais, as ações podem ir para a cópia errada. Se o aluno nunca instalou nada do Instagram, isso não se aplica.
 
 ## 9c. Conferir a conta
 
@@ -33,17 +33,31 @@ Peça ao aluno para abrir uma **conversa nova** (chat ou aba Code), depois do Cm
 2. Peça: "liste minhas conversas do Instagram". Esperado: a conversa nova com a mensagem.
 3. Se vier **lista vazia**: a mensagem caiu em **Solicitações** ou **Pedidos ocultos**, porque a conta não segue o outro perfil, e a API não lista a conversa enquanto ela está lá. O aluno abre o Direct da conta no celular, olha **Solicitações** e **Pedidos ocultos**, aceita o pedido e você pede a lista de novo. (Seguir o perfil de teste antes de ele mandar a mensagem também evita isso.)
 
-## 9e. Responder pelo Claude
+## 9e. Ligar a aba Code (para publicar e responder)
 
-Peça: "responda a DM do @fulano com: Oi, funcionou!" (troque pelo @ do outro perfil). Na aba Code, abre o **formulário** do app: "Para: @fulano", o texto já preenchido num campo que **o aluno pode editar**, e o aluno aceita ou recusa. Na conversa comum, aparece o **cartão** de confirmação, com o texto numa caixa editável, o contador de tamanho e os botões **Cancelar** e **Enviar**.
+Só a **aba Code** abre o formulário em que o aluno confirma. A extensão que o Claude Desktop abre **não** recebe o formulário, então na conversa comum as ações de publicar, responder e apagar nem aparecem (o Claude só lê). A aba Code usa uma segunda cópia do mesmo programa, ligada ao Claude Code com o nome `instagram`.
 
-O aluno **fica na conversa até o formulário (ou o cartão) aparecer e até o resultado voltar**. No formulário, aceita **uma vez**. No cartão, clica em **Enviar uma vez** e espera o "Pronto": se o cartão sumir e voltar, **não clica de novo**, ele mostra "Este pedido já foi enviado". Você nunca confirma por ele, e nunca pede o código de confirmação a ele. A resposta chega no celular do outro perfil.
+1. Veja se ela já existe: `claude mcp list`. Se `instagram` aparecer conectado, pule para o 9f.
+2. Se não existir, rode no Terminal (troque `<IG ID>` pelo número da etapa 8 e `<pasta da extensão>` pela pasta da extensão; no Mac é `~/Library/Application Support/Claude/Claude Extensions/local.mcpb.thales-laray.instagram-mcp`, e no comando vale o caminho completo, sem o `~`):
+
+```bash
+claude mcp add-json --scope user instagram '{"type":"stdio","command":"node","args":["<pasta da extensão>/server/index.mjs"],"env":{"IG_ACCOUNT_ID":"<IG ID>"}}'
+```
+
+3. Essa cópia lê o token do **Keychain** do Mac (serviço `instagram-mcp`), não do campo da extensão. Se o token ainda não está lá, ele é gravado por `npm run guardar-token`, na pasta `mcp/` do projeto: o comando pega o token da área de transferência, sem aparecer na tela. Você nunca pede, lê nem repete o token.
+4. Abra uma **sessão nova** na aba Code. Se o Claude disser "Bloqueado" ao tentar publicar ou responder, a própria resposta traz esse comando com o IG ID da conta.
+
+## 9f. Responder pelo Claude
+
+Peça: "responda a DM do @fulano com: Oi, funcionou!" (troque pelo @ do outro perfil). Na **aba Code**, abre o **formulário** do app: "Para: @fulano", o texto já preenchido num campo que **o aluno pode editar**, e o aluno aceita ou recusa. Na conversa comum não abre nada: a ação não aparece e o Claude diz que ela está na aba Code.
+
+O aluno **fica na conversa até o formulário aparecer e até o resultado voltar**, e aceita **uma vez**. Você nunca confirma por ele. A resposta chega no celular do outro perfil.
 
 A Meta só deixa responder depois da primeira mensagem da pessoa, e dentro de 24 horas dela. Para responder quem não é testador do app, faça a etapa 11 (opcional).
 
 ## Como saber que deu certo
 
-A resposta enviada (pelo formulário ou pelo cartão) chega no outro perfil, no celular.
+A resposta enviada pelo formulário chega no outro perfil, no celular.
 
 ## Se der erro
 
@@ -51,10 +65,9 @@ A resposta enviada (pelo formulário ou pelo cartão) chega no outro perfil, no 
 |---|---|
 | `(#10)` "Essa mensagem foi enviada fora do período permitido" (código 10, subcódigo 2534022) | Se a pessoa escreveu há mais de 24 horas, peça uma mensagem nova dela e tente de novo. Se a pessoa **não é testadora** do app, é a etapa 11 (assinatura do webhook e modo Live). Se o erro vem segundos depois da mensagem e a pessoa é testadora, é o bloqueio de conta descrito na etapa 0: teste com outra conta. |
 | A conversa não aparece na lista | Está em Solicitações ou Pedidos ocultos (passo 9d.3). |
-| O cartão (conversa comum) não aparece, só texto | Versão antiga da extensão (desinstalar e abrir o arquivo de novo, passo 9b) ou dois servidores com o mesmo nome `instagram` (passo 9b). |
-| "Não foi possível carregar este widget" | Cmd+Q no Claude Desktop, abrir de novo e usar uma conversa nova. |
-| O cartão (conversa comum) vira texto cru, com o campo `se_o_cartao_nao_apareceu` | Nada foi enviado. Peça a prévia de novo. Se repetir, Cmd+Q e conversa nova. |
-| O cartão mostra "Este pedido já foi enviado" | Já foi enviado. Não clique de novo. Confira no celular. |
+| O Claude diz "Bloqueado" ou não acha a ação de responder | Está na conversa comum, que só lê, ou a cópia `instagram` da aba Code não está ligada. Peça na aba Code e, se preciso, faça o passo 9e. |
+| Na aba Code, a cópia `instagram` aparece mas dá "Token não cadastrado" | O token ainda não está no Keychain (passo 9e, item 3). |
+| Dois servidores `instagram` na mesma sessão | Veja "Nome repetido" no passo 9b. |
 | `(#10)` "account type is not business or creator" | A conta é pessoal. Converter para profissional nas configurações do Instagram. |
 | `(#200)` "owner has disabled access to Instagram Direct Messaging Outside of Instagram App" | Ligar **Permitir acesso às mensagens** (etapa 0, item 3). |
 | `(#10)` "App is missing the instagram_manage_messages permission" | A configuração do app está sem a permissão. Voltar à etapa 5 e gerar token novo na etapa 8; depois colar o token novo na tela de configuração da extensão. |

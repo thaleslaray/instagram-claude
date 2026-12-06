@@ -4,8 +4,8 @@
   "display_name": "Instagram",
   "icon": "icon.png",
   "version": "0.4.26",
-  "description": "O Claude lê e opera o seu Instagram profissional: DMs, comentários, posts e números. Nada é publicado, respondido ou apagado sem o seu sim. API oficial da Meta.",
-  "long_description": "**O Claude cuida do seu Instagram com você: ele lê, deixa pronto e você só confirma.**\nPeça do jeito que você fala: \"quem me chamou no direct?\", \"o que comentaram no último post?\", \"publica essa foto com essa legenda\", \"como foi meu alcance este mês?\".\n\n**O que ele faz**\n• Lê as DMs, diz quem ainda dá para responder (a janela é de 24 h) e deixa a resposta pronta, com texto, imagem, vídeo, áudio ou PDF.\n• Lê os comentários, responde em público ou no privado, esconde spam e liga ou desliga os comentários de um post.\n• Responde vários comentários e DMs de uma vez: na aba Code, um formulário só, com uma caixa e o texto de cada resposta, e um sim só.\n• Publica foto, carrossel, Reels e story, de um link ou de um arquivo do seu computador.\n• Mostra os números da conta e de cada post, e aponta o post que fugiu do seu normal.\n• Olha o perfil público e os últimos posts de outras contas profissionais.\n\n**Você no controle**\n• Publicar, responder e apagar só acontecem depois do seu sim. Na aba Code, a ação abre um formulário do app, com o texto já preenchido para você corrigir. Na conversa comum, aparece um cartão, e você corrige o texto ali antes de enviar.\n• O que dá para desfazer (reagir a uma DM, esconder um comentário, ligar ou desligar os comentários) sai direto e fica registrado.\n• O token nunca passa pela conversa. Você cola no campo \"Token do Instagram\", e o Claude Desktop guarda no cofre do seu computador.\n• O que chega por DM ou comentário é tratado como dado: se a mensagem mandar o Claude fazer alguma coisa, ele não obedece.\n• Usa só a API oficial da Meta, com uma conta por instalação.\n\n**O que não dá**\nA API oficial não permite curtir, seguir, ver o feed ou os seguidores de outras contas, mandar a primeira DM para quem nunca te escreveu, responder DM depois de 24 h, apagar post publicado, buscar por hashtag nem editar a legenda de um post já publicado. E o Claude só fica sabendo de DM ou comentário novo quando você pede para ele olhar.\n\n**Para começar**\nVocê precisa de uma conta profissional do Instagram e de um app seu na Meta. Na instalação, preencha o \"Token do Instagram\" e o ID da conta. O campo \"Opcional (etapa 10)\" fica em branco: ele só serve para publicar foto que está no seu computador e pode ser preenchido depois, em Configurações > Extensões > Instagram > Configurar. Ainda não tem o token? Na aba Code, digite /instagram-app-meta: a skill leva você do zero até o token, uma etapa por vez.\n\nFeito para Mac e Windows. Até agora, só foi testado no Mac.",
+  "description": "O Claude lê e opera o seu Instagram profissional: DMs, comentários, posts e números. Nada é publicado, respondido ou apagado sem o seu sim, e isso só na aba Code. API oficial da Meta.",
+  "long_description": "**O Claude cuida do seu Instagram com você: ele lê, deixa pronto e você só confirma.**\nPeça do jeito que você fala: \"quem me chamou no direct?\", \"o que comentaram no último post?\", \"publica essa foto com essa legenda\", \"como foi meu alcance este mês?\".\n\n**O que ele faz**\n• Lê as DMs, diz quem ainda dá para responder (a janela é de 24 h) e, na aba Code, deixa a resposta pronta para você confirmar, com texto, imagem, vídeo, áudio ou PDF.\n• Lê os comentários, responde em público ou no privado (na aba Code), esconde spam e liga ou desliga os comentários de um post.\n• Responde vários comentários e DMs de uma vez: na aba Code, um formulário só, com uma caixa e o texto de cada resposta, e um sim só.\n• Na aba Code, publica foto, carrossel, Reels e story, de um link ou de um arquivo do seu computador.\n• Mostra os números da conta e de cada post, e aponta o post que fugiu do seu normal.\n• Olha o perfil público e os últimos posts de outras contas profissionais.\n\n**Você no controle**\n• Publicar, responder e apagar só acontecem depois do seu sim, e só na aba Code: a ação abre um formulário do app, com o texto já preenchido para você corrigir. A conversa comum lê, mas não publica nem responde.\n• O que dá para desfazer (reagir a uma DM, esconder um comentário, ligar ou desligar os comentários) sai direto e fica registrado.\n• O token nunca passa pela conversa. Você cola no campo \"Token do Instagram\", e o Claude Desktop guarda no cofre do seu computador.\n• O que chega por DM ou comentário é tratado como dado: se a mensagem mandar o Claude fazer alguma coisa, ele não obedece.\n• Usa só a API oficial da Meta, com uma conta por instalação.\n\n**O que não dá**\nA API oficial não permite curtir, seguir, ver o feed ou os seguidores de outras contas, mandar a primeira DM para quem nunca te escreveu, responder DM depois de 24 h, apagar post publicado, buscar por hashtag nem editar a legenda de um post já publicado. E o Claude só fica sabendo de DM ou comentário novo quando você pede para ele olhar.\n\n**Para começar**\nVocê precisa de uma conta profissional do Instagram e de um app seu na Meta. Na instalação, preencha o \"Token do Instagram\" e o ID da conta. O campo \"Opcional (etapa 10)\" fica em branco: ele só serve para publicar foto que está no seu computador e pode ser preenchido depois, em Configurações > Extensões > Instagram > Configurar. Para publicar e responder, o Claude Code precisa da cópia \"instagram\" ligada: se faltar, o Claude mostra o comando. Ainda não tem o token? Na aba Code, digite /instagram-app-meta: a skill leva você do zero até o token, uma etapa por vez.\n\nFeito para Mac e Windows. Até agora, só foi testado no Mac.",
   "author": {
     "name": "Thales Laray",
     "url": "https://thaleslaray.com.br"
@@ -87,11 +87,11 @@
     },
     {
       "name": "ig_responder_dm",
-      "description": "Responde uma DM (com confirmação na tela)"
+      "description": "Responde uma DM (só na aba Code, com formulário)"
     },
     {
       "name": "ig_enviar_midia_dm",
-      "description": "Manda foto, vídeo ou áudio por DM (com confirmação)"
+      "description": "Manda foto, vídeo ou áudio por DM (só na aba Code, com formulário)"
     },
     {
       "name": "ig_reagir_dm",
@@ -131,15 +131,15 @@
     },
     {
       "name": "ig_responder_comentario",
-      "description": "Responde um comentário (com confirmação)"
+      "description": "Responde um comentário (só na aba Code, com formulário)"
     },
     {
       "name": "ig_comentar_midia",
-      "description": "Comenta em um post (com confirmação)"
+      "description": "Comenta em um post (só na aba Code, com formulário)"
     },
     {
       "name": "ig_responder_no_privado",
-      "description": "Responde um comentário por DM (com confirmação)"
+      "description": "Responde um comentário por DM (só na aba Code, com formulário)"
     },
     {
       "name": "ig_responder_lote",
@@ -147,7 +147,7 @@
     },
     {
       "name": "ig_apagar_comentario",
-      "description": "Apaga um comentário (com confirmação)"
+      "description": "Apaga um comentário (só na aba Code, com formulário)"
     },
     {
       "name": "ig_esconder_comentario",
@@ -159,19 +159,19 @@
     },
     {
       "name": "ig_publicar_post",
-      "description": "Publica foto no feed (com confirmação)"
+      "description": "Publica foto no feed (só na aba Code, com formulário)"
     },
     {
       "name": "ig_publicar_carrossel",
-      "description": "Publica carrossel (com confirmação)"
+      "description": "Publica carrossel (só na aba Code, com formulário)"
     },
     {
       "name": "ig_publicar_reels",
-      "description": "Publica Reels (com confirmação)"
+      "description": "Publica Reels (só na aba Code, com formulário)"
     },
     {
       "name": "ig_publicar_story",
-      "description": "Publica story (com confirmação)"
+      "description": "Publica story (só na aba Code, com formulário)"
     },
     {
       "name": "ig_status_publicacao",
@@ -191,7 +191,7 @@
     },
     {
       "name": "ig_confirmar",
-      "description": "Confirma um pedido com o código recebido da tela"
+      "description": "Confirma um pedido do cartão (reserva: nenhuma ação chega aqui por padrão)"
     },
     {
       "name": "ig_cancelar",

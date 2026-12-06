@@ -2,7 +2,7 @@
 
 Servidor MCP local (stdio) para o Claude ler e operar **uma** conta profissional do Instagram pela Graph API oficial da Meta, com o token do login unificado. Testado no macOS. Para instalar sem mexer em código, veja o [README da raiz](../README.md).
 
-Regra de ouro: **publicar, responder e apagar nunca acontecem direto**. Onde o app tem formulário (a aba Code do Claude Desktop), a ferramenta abre o formulário do app e só segue depois da sua resposta nele, num passo só. Na conversa comum, ela mostra uma prévia (um cartão); sem nenhum dos dois, uma janela do macOS de reserva. Em todos, só segue depois do seu sim. O token mora no Keychain (ou no campo seguro da extensão) e nunca passa pela conversa.
+Regra de ouro: **publicar, responder e apagar nunca acontecem direto, e só existem na aba Code**. Onde o app tem formulário (a aba Code do Claude Desktop, com a cópia `instagram` do Claude Code), a ferramenta abre o formulário do app e só segue depois da sua resposta nele, num passo só. Num app que não abre formulário (a conversa comum do Claude Desktop), as dez ações de confirmação e o `ig_responder_lote` **nem aparecem** em `tools/list` e, se alguém as chamar, respondem "Bloqueado" com a orientação; a conversa comum lê, mas não publica nem responde. O cartão de prévia e a janela do macOS de reserva continuam no código, mas nenhuma ação chega a eles por padrão (veja "Confirmar pela aba Code" abaixo). O token mora no Keychain (ou no campo seguro da extensão) e nunca passa pela conversa.
 
 ## O que faz
 
@@ -10,11 +10,11 @@ Regra de ouro: **publicar, responder e apagar nunca acontecem direto**. Onde o a
 |---|---|
 | Conta | `ig_conta`, `ig_estado_do_token` |
 | DMs | `ig_listar_conversas`, `ig_ler_conversa` (com a janela de 24 h), `ig_ver_mensagem`, `ig_perfil_contato`; escrita: `ig_responder_dm`, `ig_enviar_midia_dm`, `ig_reagir_dm` |
-| Comentários | `ig_listar_comentarios`, `ig_ver_comentario`, `ig_listar_respostas`; escrita: `ig_responder_comentario`, `ig_comentar_midia`, `ig_responder_no_privado`, `ig_responder_lote` (de 1 a 10 respostas num formulário só, só na aba Code), `ig_apagar_comentario`, `ig_esconder_comentario`, `ig_ligar_comentarios` |
+| Comentários | `ig_listar_comentarios`, `ig_ver_comentario`, `ig_listar_respostas`; escrita: `ig_responder_comentario`, `ig_comentar_midia`, `ig_responder_no_privado`, `ig_responder_lote` (de 1 a 10 respostas num formulário só), `ig_apagar_comentario`, `ig_esconder_comentario`, `ig_ligar_comentarios` |
 | Mídias | `ig_listar_midias`, `ig_ver_midia`, `ig_listar_stories`, `ig_listar_marcacoes`, `ig_perfil_publico` (outra conta comercial) |
 | Publicação | `ig_publicar_post`, `ig_publicar_carrossel`, `ig_publicar_reels`, `ig_publicar_story`, `ig_status_publicacao`, `ig_limite_publicacao` (vídeo do computador sobe direto para a Meta; foto do computador sobe pelo Uploadcare, com a chave pública opcional) |
 | Insights | `ig_insights_conta`, `ig_insights_midia` (com métricas derivadas) |
-| Confirmação | `ig_confirmar`, `ig_cancelar` (a tela usa duas ferramentas escondidas do modelo) |
+| Confirmação | `ig_confirmar`, `ig_cancelar` (restos do caminho do cartão: hoje nenhuma ação chega a eles; a tela usa três ferramentas escondidas do modelo) |
 | Roteiros prontos | `ig_relatorio_semanal`, `ig_legenda_e_publicacao`, `ig_triagem_de_comentarios`, `ig_caixa_de_dms`, `ig_pesquisa_concorrentes` |
 
 Cada escrita fica no registro local `~/Library/Logs/instagram-mcp/acoes.jsonl` (sem token e sem URL assinada). Texto de DM, comentário, legenda alheia e bio de outras contas volta dentro de `conteudo_de_terceiros`: é dado, não ordem.
@@ -63,7 +63,7 @@ Vídeo do computador (Reels, story, item de carrossel) e mídia de DM do computa
 2. Copie a **chave pública** (Public key) do projeto. Ela não é segredo.
 3. Passe como `IG_UPLOADCARE_PUBLIC_KEY` (no `.mcpb`, campo "Opcional (etapa 10)"; no Claude Code, variável da entrada do servidor).
 
-A foto sobe só **depois do seu clique de confirmação**, sem ser guardada (`UPLOADCARE_STORE=0`): o arquivo some sozinho do Uploadcare em 24 horas. O endereço público se calcula a partir da chave (`https://<prefixo>.ucarecd.net/<id>/foto.jpg`, prefixo = 10 primeiros caracteres do SHA-256 da chave em base 36). Sem a chave, o pedido com foto do computador é recusado antes da prévia; URL `https` e vídeo do computador funcionam normalmente.
+A foto sobe só **depois do seu sim no formulário**, sem ser guardada (`UPLOADCARE_STORE=0`): o arquivo some sozinho do Uploadcare em 24 horas. O endereço público se calcula a partir da chave (`https://<prefixo>.ucarecd.net/<id>/foto.jpg`, prefixo = 10 primeiros caracteres do SHA-256 da chave em base 36). Sem a chave, o pedido com foto do computador é recusado antes da prévia; URL `https` e vídeo do computador funcionam normalmente.
 
 ## Instalar no Claude Code (editando `~/.claude.json`)
 
@@ -102,6 +102,18 @@ claude mcp list   # "instagram" tem que aparecer conectado
 ```
 
 Se algo der errado, volte o backup (`cp ~/.claude.json.bak-… ~/.claude.json`). Depois de mudar variáveis ou rebuildar, abra uma sessão nova do Claude Code.
+
+## Confirmar pela aba Code
+
+Só a aba Code abre o formulário do app, então é só nela que as onze ações de confirmação (as dez de `FERRAMENTAS_COM_FORMULARIO` e o `ig_responder_lote`) existem. Medido: a extensão aberta pelo Claude Desktop **não** recebe formulário (o Desktop declara MCP Apps, não `elicitation`); a mesma extensão aberta pelo Claude Code (configuração geral, nome `instagram`) recebe. Na aba Code o Claude enxerga as duas cópias, então as ações somem da cópia sem formulário (`esconderSemFormulario`, em `src/respostas.ts`, no handler de `tools/list`, nas duas eras do protocolo, pela mesma leitura de capacidades do formulário) e uma chamada direta a elas responde "Bloqueado". Leitura, as ações diretas (esconder comentário, reagir, ligar ou desligar comentários), `ig_estado_do_token` e `ig_status_publicacao` aparecem sempre. `ig_estado_do_token` traz `este_app: {formulario, cartao}` e, sem formulário, a frase para o Claude com o comando abaixo.
+
+Para ligar a cópia do Claude Code (uma vez, na configuração geral, sem `IG_INSTALACAO=extensao`):
+
+```bash
+claude mcp add-json --scope user instagram '{"type":"stdio","command":"node","args":["<pasta da extensão>/server/index.mjs"],"env":{"IG_ACCOUNT_ID":"<IG ID>"}}'
+```
+
+No Mac, a pasta padrão da extensão é `~/Library/Application Support/Claude/Claude Extensions/local.mcpb.thales-laray.instagram-mcp` (no comando, o caminho completo). Essa cópia lê o token do **Keychain** (serviço `instagram-mcp`, conta `token-suat`), gravado por `npm run guardar-token`; o campo seguro da extensão (`IG_TOKEN`) só chega à cópia que o Claude Desktop abre. A trava de teste `cartaoSemFormulario` (opção de `fabricaDeServidor`) mantém as onze ações e o cartão nos testes; o `stdio.ts` nunca a liga.
 
 ## Instalar no Claude Desktop (`.mcpb`)
 
@@ -162,7 +174,7 @@ O token vai sempre em cabeçalho, nunca na URL nem no corpo: `Authorization: Bea
 
 - **Limpeza de segredos** (`src/segredos.ts`): tudo o que sai (erro devolvido à ferramenta, linha de log no stderr, registro de ações) passa por `limpar()`, que troca os valores do cofre e qualquer `EAA…` por `‹segredo›`. Logs: sempre `log()` de `src/log.ts`.
 - **Gravação no Keychain:** o `security add-generic-password -w` corta o valor em 128 caracteres (o token da Meta tem uns 250), por isso os scripts mandam o comando inteiro pela entrada padrão do `security -i` e conferem o que voltou.
-- **Confirmação:** no cartão, o código de confirmação só chega ao Claude depois do clique real; o modelo não consegue chamar a segunda etapa sozinho. No formulário, só a resposta do dono da conta a um pedido que o servidor abriu confirma: ela vem pelo protocolo (`requestState` no formato `ig1.<id>.<segredo de 256 bits>`, comparado em tempo constante), nunca pelos argumentos do modelo, e só vale para a mesma ferramenta e os mesmos argumentos (SHA-256), em 10 minutos, uma vez; três voltas erradas cancelam o pedido. Código de cartão não confirma pedido de formulário, e formulário não confirma pedido de cartão. O texto editado passa pelas mesmas validações e pela limpeza de segredos, e o registro de ações do formulário leva `confirmacao: "formulario"`, o tamanho e a marca de editado, sem o texto. O lote (`ig_responder_lote`) só existe com formulário (sem ele responde "Bloqueado", sem criar pedido) e segue as mesmas regras: um sim só, uma vez, e cada item enviado entra no registro como uma ação, também sem o texto.
+- **Confirmação:** o cartão (reserva, que nenhuma ação alcança por padrão desde a 0.5.1): o código de confirmação só chega ao Claude depois do clique real; o modelo não consegue chamar a segunda etapa sozinho. No formulário, só a resposta do dono da conta a um pedido que o servidor abriu confirma: ela vem pelo protocolo (`requestState` no formato `ig1.<id>.<segredo de 256 bits>`, comparado em tempo constante), nunca pelos argumentos do modelo, e só vale para a mesma ferramenta e os mesmos argumentos (SHA-256), em 10 minutos, uma vez; três voltas erradas cancelam o pedido. Código de cartão não confirma pedido de formulário, e formulário não confirma pedido de cartão. O texto editado passa pelas mesmas validações e pela limpeza de segredos, e o registro de ações do formulário leva `confirmacao: "formulario"`, o tamanho e a marca de editado, sem o texto. O lote (`ig_responder_lote`) só existe com formulário (sem ele responde "Bloqueado", sem criar pedido) e segue as mesmas regras: um sim só, uma vez, e cada item enviado entra no registro como uma ação, também sem o texto.
 - **Protocolo:** o servidor fala as duas eras do MCP (2026 e 2025) por padrão; `IG_PROTOCOLO=2025`, só variável de ambiente, volta a servir só a de 2025.
 
 ## Lançar uma versão
