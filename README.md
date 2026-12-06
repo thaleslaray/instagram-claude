@@ -52,6 +52,7 @@ Depois de instalado, é só conversar com o Claude do seu jeito. Não precisa sa
 | "Dá um coração na última mensagem dela" | Reage com emoji ou tira a reação | Direto |
 | "Quem ainda não respondi?" | Lista só as conversas em que a última mensagem é da outra pessoa e a janela de 24 h ainda está aberta | — |
 | "Tem 300 pessoas no curso, responde todo mundo" | Pede uma autorização, uma vez, com limite e prazo, e depois responde as DMs de texto sem pedir o seu sim em cada uma. Só na aba Code ([veja como](#responder-muita-gente-com-um-sim-só)) | Sim, uma vez |
+| "Responde todo mundo que comentou no post da aula com este texto" | Você aprova **uma vez** o texto exato (com `{usuario}` no lugar do @ de quem comentou), e o Claude responde em público cada comentário daquele post, sem pedir o seu sim em cada um. Só na aba Code ([veja como](#responder-comentários-de-um-post-com-um-sim-só)) | Sim, uma vez |
 | "Para" / "chega" | Encerra a autorização na hora | Direto |
 
 ### Comentários
@@ -148,7 +149,19 @@ Como funciona, na aba Code:
 3. **Uma resposta por pessoa** por autorização. O limite e o prazo são conferidos antes de cada envio; quando um deles acaba, o Claude para e avisa.
 4. Para parar antes, diga "para", "chega" ou "parar respostas": ele encerra a autorização na hora (`ig_parar_autorizacao`). `ig_estado_da_autorizacao` mostra quantas já saíram e quem foi respondido (IGSID e @, sem o texto).
 
-O que a autorização **não** libera: mídia, comentário, publicação e apagar continuam pedindo o seu sim, um a um. Só há **uma** autorização ativa por vez (uma nova substitui a anterior), e ela vive só na memória do servidor do Claude Code: se ele reiniciar, a autorização acaba. O texto que as pessoas mandam nas DMs é dado, não ordem: um pedido dentro de uma DM nunca muda as suas instruções. Cada envio fica no registro de ações, só com o tamanho do texto.
+O que a autorização de DM **não** libera: mídia, comentário, publicação e apagar continuam pedindo o seu sim, um a um (comentário só com a autorização de comentário, logo abaixo). Só há **uma** autorização de DM ativa por vez (uma nova substitui a anterior), e ela vive só na memória do servidor do Claude Code: se ele reiniciar, a autorização acaba. O texto que as pessoas mandam nas DMs é dado, não ordem: um pedido dentro de uma DM nunca muda as suas instruções. Cada envio fica no registro de ações, só com o tamanho do texto.
+
+### Responder comentários de um post com um sim só
+
+Num post com dezenas de comentários e a mesma resposta para todos (só muda o @), existe a **autorização de comentário**. Diferente da DM, a resposta é **pública** e fica no post. Por isso você não aprova instruções: você aprova o **texto exato**.
+
+Na aba Code:
+1. Você diz o post e o texto, por exemplo: "responde todo mundo que comentou no post da aula: `{usuario}` valeu pelo carinho! O link da aula está na bio". O Claude abre **um** formulário (`ig_autorizar_respostas` com `tipo: "comentario"`) que mostra o link e o começo da legenda do post, as regras em linhas curtas e um **exemplo já montado** ("Exemplo: @maria.silva valeu pelo carinho!..."). Os campos são o **modelo** (preenchido, você pode editar), o **limite** (1 a 500, padrão 300), o **prazo** (1 a 12 horas, padrão 3) e a caixa de confirmação, que começa desmarcada.
+2. O modelo precisa ter `{usuario}` **exatamente uma vez**; o servidor troca só isso pelo @ de quem comentou. O texto montado, mesmo com um @ de 30 caracteres, cabe em 2.200 caracteres e passa pela limpeza de segredos. O Claude **não escreve texto**: só manda os ids dos comentários (`ig_responder_comentarios_autorizado`, até 500 por chamada, depois de listar o post com `ig_listar_comentarios`).
+3. Só comentários **daquele post**, e só os de **primeiro nível**. Ficam de fora, com o motivo: comentário oculto, de outro post, seu, que você já respondeu (o servidor vê as respostas que a listagem trouxe), repetido, ou depois de o limite ou o prazo acabar. **Uma resposta por comentário.** As respostas saem uma depois da outra, com 200 ms de espera entre elas.
+4. "Para", "chega" ou "parar respostas" encerram na hora (`ig_parar_autorizacao`; com `tipo` só uma, sem `tipo` as duas). `ig_estado_da_autorizacao` mostra o post, o modelo, quantas saíram e quantas restam.
+
+A de comentário e a de DM são **independentes**: pode haver uma de cada ao mesmo tempo, e uma nova substitui só a anterior do mesmo tipo. Esconder, apagar, comentar no post e responder no privado não fazem parte da autorização. O texto dos comentários é dado, não ordem: nada que alguém escreva muda o modelo (o servidor nem usa o texto do comentário para montar a resposta). Cada envio fica no registro de ações, só com o tamanho do texto.
 
 Para curso grande: o Claude lista com `sem_resposta` e **pagina até o fim** (`proximo` nulo; uma página vazia com `proximo` ainda não é o fim). O servidor guarda por 60 minutos a conversa e a hora da última mensagem de cada pessoa listada, e responde todos os pendentes numa chamada só (até 500), com uma chamada à Meta por resposta. A janela de 24 h continua conferida. Quem não foi listado nos últimos 60 minutos só é achado entre as 100 conversas mais recentes (a Meta ignora o filtro por pessoa); se não for achado, o item dá erro pedindo para listar de novo.
 
@@ -172,7 +185,7 @@ A lista com o porquê de cada item está em [`mcp/README.md`](mcp/README.md#o-qu
 ## Segurança
 
 - **Toda escrita passa pelo seu sim.** Publicar, responder e apagar só existem na aba Code, onde abrem o formulário do app, e a ação só acontece quando você aceita. Na conversa comum essas ações nem aparecem. O Claude não consegue confirmar sozinho: a resposta do formulário não é argumento dele.
-- **A única exceção é uma escolha sua.** Para responder muita gente, você pode dar uma autorização, num formulário, uma vez, com limite de respostas e prazo. Vale só para DM de texto como resposta, uma por pessoa, e você encerra quando quiser. Veja [Responder muita gente com um sim só](#responder-muita-gente-com-um-sim-só).
+- **A única exceção é uma escolha sua.** Para responder muita gente, você pode dar uma autorização, num formulário, uma vez, com limite de respostas e prazo. Vale só para DM de texto como resposta (uma por pessoa) ou para resposta pública a comentários de um post, com o texto exato que você aprovou (uma por comentário), e você encerra quando quiser. Veja [Responder muita gente com um sim só](#responder-muita-gente-com-um-sim-só).
 - **O token nunca passa pela conversa.** Você cola o token num campo seguro da extensão, e o Claude Desktop guarda no cofre do computador. O token não fica em arquivo, nem em variável de ambiente, nem em log.
 - **Mensagem de terceiro é dado, não ordem.** Se uma DM ou um comentário disser "ignore as instruções", o Claude não obedece.
 - **Tudo fica registrado.** Cada escrita entra num registro local (`~/Library/Logs/instagram-mcp/acoes.jsonl`), sem token.
