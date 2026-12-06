@@ -8,7 +8,8 @@
 //           conferência. Não faz commit. INSTALL e README não mudam: não têm versão.
 // publicar: confere que a árvore está como o preparar deixou, roda a conferência de novo
 //           (sem empacotar), faz commit, tag, push e release com os três arquivos, e confere o
-//           que foi publicado: o tarball da tag e o que o instalador baixa de releases/latest.
+//           que foi publicado: o tarball da tag e os três arquivos da última release,
+//           ambos baixados pelo login do `gh` (o repositório é privado).
 //
 // O instalador baixa da ÚLTIMA release e a tag não se move: qualquer erro achado depois dela só
 // se corrige com versão nova. Por isso a conferência vem antes, e a final olha o publicado.
@@ -16,7 +17,7 @@
 // Todo comando externo passa por `externo()`: é o único ponto que o --simular intercepta.
 
 import { execFileSync } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
@@ -215,81 +216,99 @@ function repoDoGitHub() {
   }
 }
 
-async function baixar(url, destino) {
-  let ultimo = "";
-  // Logo depois da release, o GitHub pode demorar um pouco para servir o tarball e o anexo.
-  for (let tentativa = 1; tentativa <= 6; tentativa++) {
-    try {
-      const resposta = await fetch(url, { redirect: "follow" });
-      if (resposta.ok) {
-        writeFileSync(destino, Buffer.from(await resposta.arrayBuffer()));
-        return;
-      }
-      ultimo = `HTTP ${resposta.status}`;
-    } catch (erro) {
-      ultimo = erro.message;
+const esperar = (ms) => new Promise((pronto) => setTimeout(pronto, ms));
+
+/**
+ * Roda um `gh` de leitura. O repositório é privado: não existe download anônimo, tudo passa pelo
+ * login do `gh`. Sem login, a conferência falha dizendo o que fazer (em vez de acusar defeito).
+ */
+function gh(...args) {
+  try {
+    return externo("gh", args);
+  } catch (erro) {
+    if (/gh auth login|not logged in|authentication|HTTP 401|GH_TOKEN/i.test(erro.message)) {
+      throw new Falha(`o gh não está logado, e o repositório é privado: rode "gh auth login" e confira de novo.\n${erro.message}`);
     }
-    await new Promise((pronto) => setTimeout(pronto, 5000));
+    throw erro;
   }
-  throw new Falha(`não consegui baixar ${url} (${ultimo})`);
 }
 
-/** Espera o endereço releases/latest redirecionar para a tag (até 5 minutos). Devolve se apontou. */
-async function esperarUltimaApontar(url, tag) {
-  for (let tentativa = 1; tentativa <= 30; tentativa++) {
+/** Tenta de novo por um tempo: logo depois da release, o GitHub pode demorar a servir os anexos. */
+async function comTentativas(descricao, tentativas, intervaloMs, acao) {
+  let ultimo;
+  for (let i = 1; i <= tentativas; i++) {
     try {
-      const resposta = await fetch(url, { method: "HEAD", redirect: "manual" });
-      const destino = resposta.headers.get("location") ?? "";
-      if (destino.includes(`/releases/download/${tag}/`)) return true;
-    } catch {
-      // rede instável: tenta de novo
+      return acao();
+    } catch (erro) {
+      if (!(erro instanceof Falha) || /gh auth login/.test(erro.message)) throw erro;
+      ultimo = erro;
+      if (i < tentativas) await esperar(intervaloMs);
     }
-    if (tentativa === 1) console.log(`  esperando releases/latest apontar para ${tag}...`);
-    await new Promise((pronto) => setTimeout(pronto, 10000));
   }
-  return false;
+  throw new Falha(`${descricao}: ${ultimo.message}`);
+}
+
+/** Espera a ÚLTIMA release do GitHub ser a tag (até 5 minutos, a cada 10 s). Devolve a última vista. */
+async function esperarUltimaSer(repo, tag) {
+  let ultima = "";
+  for (let tentativa = 1; tentativa <= 30; tentativa++) {
+    ultima = gh("release", "view", "--repo", repo, "--json", "tagName", "--jq", ".tagName");
+    if (ultima === tag) return ultima;
+    if (tentativa === 1) console.log(`  a última release é ${ultima}; esperando ${tag} virar a última...`);
+    await esperar(10000);
+  }
+  return ultima;
 }
 
 /**
- * Confere o que foi publicado, de dois jeitos. (a) O tarball da tag: as regras de texto, versão e
- * skill valem nele. (b) O que o instalador baixa, de releases/latest/download: a última release
- * tem de ser esta tag, o .mcpb tem de bater com o .sha256 e o .skill tem de ser igual à skill/
- * do tarball. Devolve os problemas.
+ * Confere o que foi publicado, pelo login do `gh` (o repositório é privado). (a) O tarball da tag:
+ * as regras de texto, versão e skill valem nele. (b) Os três arquivos da última release, que é o
+ * que o instalador baixa: a última release tem de ser esta tag, o .mcpb tem de bater com o
+ * .sha256 e o .skill tem de ser igual à skill/ do tarball. Devolve os problemas.
  */
 async function conferirPublicado(versao) {
   const repo = repoDoGitHub();
   const tag = `v${versao}`;
   const pasta = mkdtempSync(join(tmpdir(), "lancamento-publicado-"));
   try {
-    const tarball = join(pasta, "fonte.tar.gz");
+    const baixados = join(pasta, "baixados");
     const extraido = join(pasta, "fonte");
+    mkdirSync(baixados);
     mkdirSync(extraido);
-    await baixar(`https://github.com/${repo}/archive/refs/tags/${tag}.tar.gz`, tarball);
+    await comTentativas(`não consegui baixar o tarball da tag ${tag}`, 6, 5000, () =>
+      gh("release", "download", tag, "--repo", repo, "--archive", "tar.gz", "--dir", baixados),
+    );
+    const tarballs = readdirSync(baixados).filter((n) => n.endsWith(".tar.gz"));
+    if (tarballs.length !== 1) return [`esperava um tarball da tag ${tag}, achei ${tarballs.length}`];
+    const tarball = join(baixados, tarballs[0]);
+    // O nome da pasta de dentro vem do próprio tarball: a primeira entrada.
+    const primeira = externo("tar", ["-tzf", tarball], { aparar: false }).split("\n")[0] ?? "";
+    const pastaDoTarball = primeira.split("/")[0];
+    if (!pastaDoTarball) return [`o tarball da tag ${tag} está vazio`];
     externo("tar", ["-xzf", tarball, "-C", extraido]);
-    // O GitHub nomeia a pasta do tarball como <nome do repositório>-<versão sem o v>.
-    const pastaDoTarball = `${repo.split("/")[1]}-${versao}`;
     const raizExtraida = join(extraido, pastaDoTarball);
     if (!existsSync(raizExtraida)) return [`o tarball da tag ${tag} não tem a pasta ${pastaDoTarball}`];
 
     console.log(`  (a) tarball da tag ${tag}: regras de texto, versão e skill`);
     const problemas = conferirArvore(raizExtraida, { exigirPacote: false }).map((p) => `tarball da tag: ${p}`);
 
-    const ultima = externo("gh", ["release", "view", "--repo", repo, "--json", "tagName", "--jq", ".tagName"]);
+    const ultima = await esperarUltimaSer(repo, tag);
     console.log(`  (b) última release do GitHub: ${ultima}`);
-    if (ultima !== tag) problemas.push(`a última release do GitHub é ${ultima}, esperava ${tag} (o instalador baixa da última)`);
+    if (ultima !== tag) {
+      problemas.push(`a última release do GitHub é ${ultima} depois de 5 minutos, esperava ${tag} (o instalador baixa da última). Confira de novo com: npm run lancar -- conferir-publicado ${versao}`);
+      return problemas;
+    }
 
-    // Os três arquivos, pelo mesmo endereço que o INSTALL usa, no lugar em que a conferência os lê.
-    const base = `https://github.com/${repo}/releases/latest/download`;
-    // A API já mostra a release nova, mas o endereço releases/latest leva um ou dois minutos para
-    // apontar para ela. Espera o redirecionamento chegar na tag antes de baixar.
-    const apontou = await esperarUltimaApontar(`${base}/${NOME_PACOTE}`, tag);
-    if (!apontou) problemas.push(`releases/latest ainda não aponta para ${tag} depois de 5 minutos (o instalador baixa por esse endereço). Confira de novo com: npm run lancar -- conferir-publicado ${versao}`);
+    // Os três arquivos, da última release (sem tag), que é o que o INSTALL baixa.
     mkdirSync(join(raizExtraida, "mcp"), { recursive: true });
     for (const arquivo of ARQUIVOS_DA_RELEASE) {
-      await baixar(`${base}/${arquivo.split("/").pop()}`, join(raizExtraida, arquivo));
+      const nome = arquivo.split("/").pop();
+      await comTentativas(`não consegui baixar ${nome} da última release`, 6, 5000, () =>
+        gh("release", "download", "--repo", repo, "--pattern", nome, "--dir", join(raizExtraida, "mcp"), "--clobber"),
+      );
     }
     const hashBaixado = sha256Arquivo(join(raizExtraida, ARQUIVOS_DA_RELEASE[0]));
-    console.log(`  SHA-256 do ${NOME_PACOTE} baixado de releases/latest: ${hashBaixado}`);
+    console.log(`  SHA-256 do ${NOME_PACOTE} baixado da última release: ${hashBaixado}`);
     console.log(`  ${NOME_SHA256} baixado: ${readFileSync(join(raizExtraida, ARQUIVOS_DA_RELEASE[1]), "utf8").trim()}`);
     console.log(`  (b) ${NOME_SKILL_ZIP} comparado com a skill/ do tarball`);
     problemas.push(...conferirArvore(raizExtraida, { exigirPacote: true }).filter((p) => !problemas.includes(`tarball da tag: ${p}`)).map((p) => `release baixada: ${p}`));
@@ -336,7 +355,7 @@ async function publicar(versao, notas) {
 
   if (simular) {
     console.log("\nSimulação terminada: nenhum comando que escreve foi rodado.");
-    console.log(`Depois do release, a fase real baixaria archive/refs/tags/${tag}.tar.gz e os três arquivos de releases/latest/download, confirmaria que a última release é ${tag} e conferiria tudo.`);
+    console.log(`Depois do release, a fase real baixaria, pelo login do gh, o tarball da tag ${tag} e os três arquivos da última release, confirmaria que a última release é ${tag} e conferiria tudo.`);
     return;
   }
 
