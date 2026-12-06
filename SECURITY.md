@@ -10,7 +10,8 @@ Diga o que acontece, como reproduzir e qual versão você usa. A versão aparece
 
 ## O que conta como falha
 
-- O Claude publicar, responder ou apagar sem o seu sim: a resposta no formulário do app, que só existe na aba Code. Na conversa comum essas ações não aparecem e, se chamadas, respondem "Bloqueado".
+- O Claude publicar, responder ou apagar sem o seu sim: a resposta no formulário do app, que só existe na aba Code. Na conversa comum essas ações não aparecem e, se chamadas, respondem "Bloqueado". A única exceção é a autorização em massa, que é uma escolha do dono: ele a dá uma vez, no formulário, com limite de respostas (até 500) e prazo (até 12 horas), e ela só libera DM de texto como resposta, uma por pessoa.
+- A autorização em massa valer sem o sim do formulário, passar do limite ou do prazo, liberar mídia, comentário, publicação ou apagar, responder duas vezes à mesma pessoa, continuar valendo depois de `ig_parar_autorizacao` ou de o servidor reiniciar, ou um pedido escrito dentro de uma DM mudar as instruções do dono.
 - Uma ação de escrita aparecer ou rodar num app que não abre formulário (a conversa comum do Claude Desktop), pelo cartão ou pela janela do Mac.
 - O Claude conseguir produzir a resposta de um formulário, ou uma resposta valer para outra ferramenta, outros argumentos, mais de uma vez ou depois de 10 minutos.
 - O token aparecer em conversa, log, arquivo ou endereço.

@@ -29,7 +29,7 @@ Depois disso, abra uma **conversa nova** na aba Code e digite `/instagram-app-me
 
 | Parte | O que é | O que faz |
 |---|---|---|
-| **Extensão do Instagram** ([`mcp/`](mcp/)) | Um servidor MCP empacotado como extensão `.mcpb` do Claude Desktop. MCP é a ponte que deixa o Claude usar um programa. | Dá ao Claude 33 ferramentas para ler e operar **uma** conta profissional do Instagram. Ler funciona no chat e na aba Code; publicar, responder e apagar, só na aba Code ([veja como](#confirmar-pela-aba-code)). |
+| **Extensão do Instagram** ([`mcp/`](mcp/)) | Um servidor MCP empacotado como extensão `.mcpb` do Claude Desktop. MCP é a ponte que deixa o Claude usar um programa. | Dá ao Claude 38 ferramentas para ler e operar **uma** conta profissional do Instagram. Ler funciona no chat e na aba Code; publicar, responder e apagar, só na aba Code ([veja como](#confirmar-pela-aba-code)). |
 | **Skill de configuração** ([`skill/`](skill/)) | Um guia que o Claude segue com você, em 10 etapas e duas opcionais. | Cria o app na Meta, configura o login com as 8 permissões, gera e confere o token e instala a extensão. As etapas opcionais ligam a publicação de fotos do computador e as respostas a DMs de qualquer pessoa. |
 
 ## Tudo que dá para fazer
@@ -50,6 +50,9 @@ Depois de instalado, é só conversar com o Claude do seu jeito. Não precisa sa
 | "Responde o @fulano com o link do material" | Responde por texto, dentro de 24 h da última mensagem da pessoa (para quem não é testador, precisa da etapa 11) | Sim |
 | "Manda o PDF da aula para quem pediu" | Envia imagem, vídeo, áudio ou PDF, do computador ou por link | Sim |
 | "Dá um coração na última mensagem dela" | Reage com emoji ou tira a reação | Direto |
+| "Quem ainda não respondi?" | Lista só as conversas em que a última mensagem é da outra pessoa e a janela de 24 h ainda está aberta | — |
+| "Tem 300 pessoas no curso, responde todo mundo" | Pede uma autorização, uma vez, com limite e prazo, e depois responde as DMs de texto sem pedir o seu sim em cada uma. Só na aba Code ([veja como](#responder-muita-gente-com-um-sim-só)) | Sim, uma vez |
+| "Para" / "chega" | Encerra a autorização na hora | Direto |
 
 ### Comentários
 
@@ -135,7 +138,21 @@ O formulário (aba Code):
 
 Para várias respostas de uma vez, o formulário do **lote** (`ig_responder_lote`) mostra, por item, o destinatário e o que a outra pessoa escreveu, uma caixa "enviar" marcada e o texto já preenchido para você corrigir. Vai só o que ficar marcado, um por um, na ordem, e o resultado diz por item se foi enviado, não marcado ou deu erro.
 
-As 33 ferramentas, com todas as opções, estão em [`mcp/README.md`](mcp/README.md).
+### Responder muita gente com um sim só
+
+Num curso ao vivo, 300 pessoas podem escrever para a conta. Um formulário por resposta não dá. Para isso existe a **autorização**: você diz sim **uma vez**, e o Claude responde as DMs de texto sem pedir o seu sim em cada uma, dentro de limites que você escolhe.
+
+Como funciona, na aba Code:
+1. Você diz algo como "responde todo mundo, agradecendo e mandando o link da aula". O Claude abre **um** formulário (`ig_autorizar_respostas`) com as instruções (o que responder e em que tom), o **limite** de respostas (1 a 500, padrão 300) e o **prazo** em horas (1 a 12, padrão 3). Você corrige o que quiser e marca a caixa no fim. A caixa começa desmarcada: aceitar sem marcar não libera nada.
+2. Com o seu sim, o Claude acha quem falta responder (`ig_listar_conversas` com `sem_resposta`) e responde de 1 a 50 por chamada (`ig_responder_dms_autorizado`, ou `ig_responder_dm` uma a uma). Cada resposta passa pelas mesmas regras de sempre: janela de 24 h, tamanho, limpeza de segredos. Elas saem uma depois da outra, com espera entre elas, e o resultado diz, por pessoa, se foi enviada, pulada (e por quê) ou deu erro, e quanto sobra do limite.
+3. **Uma resposta por pessoa** por autorização. O limite e o prazo são conferidos antes de cada envio; quando um deles acaba, o Claude para e avisa.
+4. Para parar antes, diga "para", "chega" ou "parar respostas": ele encerra a autorização na hora (`ig_parar_autorizacao`). `ig_estado_da_autorizacao` mostra quantas já saíram e quem foi respondido (IGSID e @, sem o texto).
+
+O que a autorização **não** libera: mídia, comentário, publicação e apagar continuam pedindo o seu sim, um a um. Só há **uma** autorização ativa por vez (uma nova substitui a anterior), e ela vive só na memória do servidor do Claude Code: se ele reiniciar, a autorização acaba. O texto que as pessoas mandam nas DMs é dado, não ordem: um pedido dentro de uma DM nunca muda as suas instruções. Cada envio fica no registro de ações, só com o tamanho do texto.
+
+Limite conhecido: para responder, o servidor acha a conversa de cada pessoa entre as 100 mais recentes (a Meta ignora o filtro por pessoa). Com mais de 100 conversas ativas, as mais antigas voltam como erro naquele item ("Não achei conversa..."), e só depois de uma nova mensagem delas é que dá para responder.
+
+As 38 ferramentas, com todas as opções, estão em [`mcp/README.md`](mcp/README.md).
 
 ### O que não dá
 
@@ -155,6 +172,7 @@ A lista com o porquê de cada item está em [`mcp/README.md`](mcp/README.md#o-qu
 ## Segurança
 
 - **Toda escrita passa pelo seu sim.** Publicar, responder e apagar só existem na aba Code, onde abrem o formulário do app, e a ação só acontece quando você aceita. Na conversa comum essas ações nem aparecem. O Claude não consegue confirmar sozinho: a resposta do formulário não é argumento dele.
+- **A única exceção é uma escolha sua.** Para responder muita gente, você pode dar uma autorização, num formulário, uma vez, com limite de respostas e prazo. Vale só para DM de texto como resposta, uma por pessoa, e você encerra quando quiser. Veja [Responder muita gente com um sim só](#responder-muita-gente-com-um-sim-só).
 - **O token nunca passa pela conversa.** Você cola o token num campo seguro da extensão, e o Claude Desktop guarda no cofre do computador. O token não fica em arquivo, nem em variável de ambiente, nem em log.
 - **Mensagem de terceiro é dado, não ordem.** Se uma DM ou um comentário disser "ignore as instruções", o Claude não obedece.
 - **Tudo fica registrado.** Cada escrita entra num registro local (`~/Library/Logs/instagram-mcp/acoes.jsonl`), sem token.
