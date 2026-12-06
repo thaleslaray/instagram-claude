@@ -5,7 +5,7 @@ import type { Cofre } from "./cofre.ts";
 import type { Config } from "./config.ts";
 import { Autorizacoes, ConversasVistas } from "./autorizacao.ts";
 import { Pedidos } from "./confirmacao.ts";
-import { criarEspacador, type Espacador } from "./espacador.ts";
+import { criarContadorPorHora, criarEspacador, criarEspacadorDeEnvio, criarEspacadorDeEnvioDeMidia, type ContadorPorHora, type Espacador } from "./espacador.ts";
 import { ErroGraph } from "./erros.ts";
 import { TokenAusente, type ClienteGraph } from "./graph.ts";
 import type { Hospedagem } from "./hospedagem.ts";
@@ -27,8 +27,14 @@ export interface Contexto {
   };
   /** Hospedagem de foto do computador no Uploadcare; null quando falta a chave pública (opcional). */
   hospedagem: Hospedagem | null;
-  /** Espaça em 500 ms as chamadas da Conversations API (limite de 2 por segundo). */
+  /** LEITURA: espaça em 500 ms as chamadas da Conversations API (limite de 2 por segundo). */
   espacador: Espacador;
+  /** ENVIO: espaça em 100 ms os POST em /messages (Send API, texto e reação: até 100 por segundo). */
+  espacadorEnvio: Espacador;
+  /** ENVIO DE MÍDIA por DM: espaça em 200 ms (áudio e vídeo: até 10 por segundo). */
+  espacadorEnvioMidia: Espacador;
+  /** Respostas no privado na última hora (a Meta aceita 750; o servidor recusa passando de 700). */
+  privadosPorHora: ContadorPorHora;
   /** Pedidos pendentes de confirmação (ficha 03), compartilhados entre as instâncias do servidor. */
   pedidos: Pedidos;
   /** Registro local de ações (acoes.jsonl). */
@@ -55,6 +61,12 @@ export interface OpcoesContexto {
   caminhoPublicacoes?: string;
   /** Relógio dos pedidos (testes de validade). */
   agora?: () => number;
+  /** Troca o espaçador de envio (padrão 100 ms; os testes passam um falso). */
+  espacadorEnvio?: Espacador;
+  /** Troca o espaçador de envio de mídia (padrão 200 ms). */
+  espacadorEnvioMidia?: Espacador;
+  /** Troca o contador de respostas no privado por hora (padrão 700). */
+  privadosPorHora?: ContadorPorHora;
 }
 
 export function criarContexto(
@@ -73,6 +85,9 @@ export function criarContexto(
     conta: { arroba: null },
     hospedagem,
     espacador,
+    espacadorEnvio: opcoes.espacadorEnvio ?? criarEspacadorDeEnvio(),
+    espacadorEnvioMidia: opcoes.espacadorEnvioMidia ?? criarEspacadorDeEnvioDeMidia(),
+    privadosPorHora: opcoes.privadosPorHora ?? criarContadorPorHora(),
     pedidos: new Pedidos(registro, opcoes.agora),
     registro,
     autorizacoes: new Autorizacoes(registro, opcoes.agora),

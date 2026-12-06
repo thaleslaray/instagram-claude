@@ -103,7 +103,7 @@
     },
     {
       "name": "ig_responder_dms_autorizado",
-      "description": "Responde até 50 DMs de uma vez, sem formulário, com a autorização ativa (aba Code)"
+      "description": "Responde até 500 DMs de uma vez, sem formulário, com a autorização ativa (aba Code)"
     },
     {
       "name": "ig_parar_autorizacao",
@@ -159,7 +159,7 @@
     },
     {
       "name": "ig_responder_lote",
-      "description": "Responde até 10 comentários e DMs de uma vez, num formulário só (aba Code)"
+      "description": "Responde até 50 comentários e DMs de uma vez, num formulário só (aba Code)"
     },
     {
       "name": "ig_apagar_comentario",

@@ -61,6 +61,20 @@ export function respostaJson(dados: Record<string, unknown>): CallToolResult {
   return { content: [{ type: "text", text: JSON.stringify(dados, null, 2) }], structuredContent: dados };
 }
 
+/**
+ * Avisa o progresso de uma chamada longa (`notifications/progress`), só se o cliente mandou `_meta.progressToken` no pedido.
+ * É um aviso à parte: falhar em avisar nunca atrapalha o trabalho (erro engolido).
+ */
+export async function avisarProgresso(mcp: ServerContext, progresso: number, total: number, mensagem: string): Promise<void> {
+  const token = mcp.mcpReq._meta?.progressToken;
+  if (token === undefined) return;
+  try {
+    await mcp.mcpReq.notify({ method: "notifications/progress", params: { progressToken: token, progress: progresso, total, message: mensagem } });
+  } catch {
+    // sem canal para avisar: segue
+  }
+}
+
 /** Visibilidade de uma ferramenta para o app do Claude (MCP Apps). */
 export interface MetaDeTela {
   /** `["app"]` esconde a ferramenta do modelo; o padrão da spec é modelo e app. */

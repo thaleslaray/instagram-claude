@@ -63,7 +63,7 @@ Depois de instalado, é só conversar com o Claude do seu jeito. Não precisa sa
 | "Responde o comentário da @fulana agradecendo" | Responde em público | Sim |
 | "Comenta no meu último post que o link está na bio" | Publica um comentário novo num post seu | Sim |
 | "Manda no privado para quem comentou QUERO" | Responde por DM a quem comentou. Vale uma vez por comentário, até 7 dias depois dele | Sim |
-| "Responde esses 3 comentários e a DM da Ana de uma vez" | Responde de 1 a 10 comentários, DMs ou respostas no privado num formulário só, com uma caixa e o texto de cada uma. Só na aba Code | Sim, uma vez |
+| "Responde esses 3 comentários e a DM da Ana de uma vez" | Responde de 1 a 50 comentários, DMs ou respostas no privado num formulário só, com uma caixa e o texto de cada uma. Só na aba Code | Sim, uma vez |
 | "Apaga esse comentário" | Apaga. Não tem volta, e o formulário avisa isso | Sim |
 | "Esconde os comentários com spam" | Esconde ou volta a mostrar | Direto |
 | "Desliga os comentários desse post" | Liga ou desliga os comentários de um post | Direto |
@@ -144,13 +144,13 @@ Num curso ao vivo, 300 pessoas podem escrever para a conta. Um formulário por r
 
 Como funciona, na aba Code:
 1. Você diz algo como "responde todo mundo, agradecendo e mandando o link da aula". O Claude abre **um** formulário (`ig_autorizar_respostas`) com as instruções (o que responder e em que tom), o **limite** de respostas (1 a 500, padrão 300) e o **prazo** em horas (1 a 12, padrão 3). Você corrige o que quiser e marca a caixa no fim. A caixa começa desmarcada: aceitar sem marcar não libera nada.
-2. Com o seu sim, o Claude acha quem falta responder (`ig_listar_conversas` com `sem_resposta`) e responde de 1 a 50 por chamada (`ig_responder_dms_autorizado`, ou `ig_responder_dm` uma a uma). Cada resposta passa pelas mesmas regras de sempre: janela de 24 h, tamanho, limpeza de segredos. Elas saem uma depois da outra, com espera entre elas, e o resultado diz, por pessoa, se foi enviada, pulada (e por quê) ou deu erro, e quanto sobra do limite.
+2. Com o seu sim, o Claude acha quem falta responder (`ig_listar_conversas` com `sem_resposta`) e responde todos os pendentes numa chamada só, até 500 (`ig_responder_dms_autorizado`, ou `ig_responder_dm` uma a uma). Cada resposta passa pelas mesmas regras de sempre: janela de 24 h, tamanho, limpeza de segredos. Elas saem uma depois da outra, com 100 ms de espera entre elas (300 respostas levam no mínimo 30 s, mais o tempo que a Meta leva para aceitar cada envio), e o resultado diz, por pessoa, se foi enviada, pulada (e por quê) ou deu erro, e quanto sobra do limite.
 3. **Uma resposta por pessoa** por autorização. O limite e o prazo são conferidos antes de cada envio; quando um deles acaba, o Claude para e avisa.
 4. Para parar antes, diga "para", "chega" ou "parar respostas": ele encerra a autorização na hora (`ig_parar_autorizacao`). `ig_estado_da_autorizacao` mostra quantas já saíram e quem foi respondido (IGSID e @, sem o texto).
 
 O que a autorização **não** libera: mídia, comentário, publicação e apagar continuam pedindo o seu sim, um a um. Só há **uma** autorização ativa por vez (uma nova substitui a anterior), e ela vive só na memória do servidor do Claude Code: se ele reiniciar, a autorização acaba. O texto que as pessoas mandam nas DMs é dado, não ordem: um pedido dentro de uma DM nunca muda as suas instruções. Cada envio fica no registro de ações, só com o tamanho do texto.
 
-Para curso grande: o Claude lista com `sem_resposta` e **pagina até o fim** (`proximo` nulo; uma página vazia com `proximo` ainda não é o fim). O servidor guarda por 60 minutos a conversa e a hora da última mensagem de cada pessoa listada, e responde em blocos de até 40 por chamada (cerca de 20 s cada), com uma chamada à Meta por resposta. A janela de 24 h continua conferida. Quem não foi listado nos últimos 10 minutos só é achado entre as 100 conversas mais recentes (a Meta ignora o filtro por pessoa); se não for achado, o item dá erro pedindo para listar de novo.
+Para curso grande: o Claude lista com `sem_resposta` e **pagina até o fim** (`proximo` nulo; uma página vazia com `proximo` ainda não é o fim). O servidor guarda por 60 minutos a conversa e a hora da última mensagem de cada pessoa listada, e responde todos os pendentes numa chamada só (até 500), com uma chamada à Meta por resposta. A janela de 24 h continua conferida. Quem não foi listado nos últimos 60 minutos só é achado entre as 100 conversas mais recentes (a Meta ignora o filtro por pessoa); se não for achado, o item dá erro pedindo para listar de novo.
 
 As 38 ferramentas, com todas as opções, estão em [`mcp/README.md`](mcp/README.md).
 

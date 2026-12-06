@@ -161,6 +161,9 @@ export async function prepararRespostaNoPrivado(ctx: Contexto, { comentario_id, 
     enviar: async (c) => {
       // Outro pedido do mesmo comentário pode ter sido confirmado enquanto este esperava o clique.
       if (await jaRespondido()) throw new Error(jaTem);
+      // Resposta no privado: além do espaçador de envio (no lote), no máximo 700 por hora (a Meta aceita 750).
+      const vaga = ctx.privadosPorHora.tentar();
+      if (!vaga.ok) throw new LimiteDePrivadosPorHora(vaga.limite, vaga.libera_em_ms);
       let r: { recipient_id?: string; message_id?: string };
       try {
         r = await ctx.graph.post<{ recipient_id?: string; message_id?: string }>(c.caminho, c.mensagem);
@@ -183,6 +186,13 @@ export async function prepararRespostaNoPrivado(ctx: Contexto, { comentario_id, 
       },
     },
   };
+}
+
+/** A resposta no privado não foi enviada porque passou do limite por hora do servidor (a Meta aceita 750; o servidor para em 700). */
+export class LimiteDePrivadosPorHora extends Error {
+  constructor(limite: number, liberaEmMs: number) {
+    super(`Limite de ${limite} respostas no privado por hora atingido (a Meta aceita 750 por hora; o servidor para em ${limite} para deixar folga). Abre vaga em cerca de ${Math.max(1, Math.ceil(liberaEmMs / 60_000))} min. Nada foi enviado.`);
+  }
 }
 
 export function registrarComentarios(server: McpServer, ctx: Contexto): void {

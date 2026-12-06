@@ -108,11 +108,14 @@ async function enviarAnexoLocal(ctx: Contexto, c: CorpoDeAnexoLocal): Promise<Re
   formulario.set("platform", "instagram");
   formulario.set("message", JSON.stringify({ attachment: { type: tipo } }));
   formulario.set("filedata", new Blob([new Uint8Array(bytes)], { type: mime }), `anexo.${extensao}`);
+  // ENVIO de mídia (Send API, áudio e vídeo: teto menor): espaçador de 200 ms, antes do upload e antes da mensagem.
+  await ctx.espacadorEnvioMidia.esperar();
   const anexo = await ctx.graph.postMultipart<{ attachment_id?: string }>(`${ctx.config.contaId}/message_attachments`, formulario);
   if (typeof anexo.attachment_id !== "string" || anexo.attachment_id === "") {
     throw new Error("A Meta não devolveu o ID do anexo. Nada foi enviado; tente de novo.");
   }
   const corpo: CorpoDeDm = { recipient: c.recipient, message: { attachment: { type: tipo, payload: { attachment_id: anexo.attachment_id } } } };
+  await ctx.espacadorEnvioMidia.esperar();
   return ctx.graph.post<Record<string, unknown>>(caminhoDeEnvio(ctx), corpo as unknown as Record<string, unknown>);
 }
 
@@ -210,7 +213,8 @@ export async function enviarDmAutorizado(ctx: Contexto, autorizacao: string, arg
     const reserva = await ctx.autorizacoes.reservar(idReal);
     if (!reserva.ok) return pulado(reserva.motivo);
     reservado = idReal;
-    await ctx.espacador.esperar(signal);
+    // ENVIO (Send API, POST em /messages): espaçador de 100 ms. A leitura da conversa, se precisar, usa o de 500 ms dentro de `prepararRespostaDeDm`.
+    await ctx.espacadorEnvio.esperar(signal);
     const resultado = await p.enviar(p.corpo, { pedido: `autorizacao-${autorizacao}` });
     reservado = undefined;
     await ctx.autorizacoes.confirmarEnvio(idReal, previa.conteudo_de_terceiros?.username ?? null);
@@ -316,7 +320,10 @@ export function registrarDmsEscrita(server: McpServer, ctx: Contexto): void {
         return escrever("ig_enviar_midia_dm", corpo, montarPrevia, (c) => enviarAnexoLocal(ctx, c));
       }
       const corpo: CorpoDeDm = { recipient: { id: alvo.usuario_id }, message: { attachment: { type: tipo, payload: { url: url! } } } };
-      return escrever("ig_enviar_midia_dm", corpo, montarPrevia, (c) => ctx.graph.post<Record<string, unknown>>(caminhoDeEnvio(ctx), c as unknown as Record<string, unknown>));
+      return escrever("ig_enviar_midia_dm", corpo, montarPrevia, async (c) => {
+        await ctx.espacadorEnvioMidia.esperar();
+        return ctx.graph.post<Record<string, unknown>>(caminhoDeEnvio(ctx), c as unknown as Record<string, unknown>);
+      });
     },
   );
 
@@ -363,7 +370,10 @@ export function registrarDmsEscrita(server: McpServer, ctx: Contexto): void {
           desfazer: remover ? "reagir de novo com o emoji anterior (a API não informa qual era)" : "ig_reagir_dm com remover: true",
           detalhes: { acao, mensagem_id: args.mensagem_id, ...(remover ? {} : { reacao: args.reacao }) },
         },
-        () => ctx.graph.post<Record<string, unknown>>(caminhoDeEnvio(ctx), corpo, {}, { signal: mcp.mcpReq.signal }),
+        async () => {
+          await ctx.espacadorEnvio.esperar(mcp.mcpReq.signal);
+          return ctx.graph.post<Record<string, unknown>>(caminhoDeEnvio(ctx), corpo, {}, { signal: mcp.mcpReq.signal });
+        },
       );
       return respostaJson({ acao, mensagem_id: args.mensagem_id, ...(remover ? {} : { reacao: args.reacao }), resultado });
     },

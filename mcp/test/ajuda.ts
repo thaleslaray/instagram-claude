@@ -54,8 +54,10 @@ export async function montar(opcoes: OpcoesMontagem = {}): Promise<Montagem> {
   const caminhoRegistro = join(pasta, "acoes.jsonl");
   const caminhoPrivados = join(pasta, "privados.json");
   const caminhoPublicacoes = join(pasta, "publicacoes.json");
-  // Sem espera real entre chamadas de conversa; o teste do espaçamento usa relógio falso.
+  // Sem espera real entre chamadas (leitura, envio e mídia); os testes do espaçamento usam relógio falso.
   const ctx = criarContexto(config, graph, cofre, null, criarEspacador({ intervaloMs: 0 }), {
+    espacadorEnvio: criarEspacador({ intervaloMs: 0 }),
+    espacadorEnvioMidia: criarEspacador({ intervaloMs: 0 }),
     caminhoRegistro,
     caminhoPrivados,
     caminhoPublicacoes,

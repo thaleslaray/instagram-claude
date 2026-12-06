@@ -499,10 +499,12 @@ describe("autorização em massa: um sim só, depois responde sem formulário", 
     });
     let horasDe: Record<number, number>;
     let esperas: number;
+    let esperasDeEnvio: number;
 
     beforeEach(() => {
       horasDe = {};
       esperas = 0;
+      esperasDeEnvio = 0;
       const g = m.graphFalsa;
       // A lista pagina pelo cursor `after` (o deslocamento) e só traz a última mensagem se o pedido a pedir.
       g.rota("GET", `/${IG}/conversations`, (pedido) => {
@@ -518,6 +520,9 @@ describe("autorização em massa: um sim só, depois responde sem formulário", 
       for (let n = 1; n <= N; n++) g.rota("GET", `/big${n}`, () => ({ corpo: { messages: { data: [{ id: `mb${n}`, created_time: data(Date.now() - (horasDe[n] ?? 2) * H), from: { id: quem(n) } }] } } }));
       const original = m.ctx.espacador.esperar.bind(m.ctx.espacador);
       m.ctx.espacador = { esperar: (signal) => { esperas++; return original(signal); } };
+      // 0.6.1: o envio tem o espaçador dele (Send API); a leitura, o de sempre (Conversations API).
+      const originalDeEnvio = m.ctx.espacadorEnvio.esperar.bind(m.ctx.espacadorEnvio);
+      m.ctx.espacadorEnvio = { esperar: (signal) => { esperasDeEnvio++; return originalDeEnvio(signal); } };
     });
 
     const listarTudo = async (c: Cliente): Promise<{ conversas: any[]; paginas: number }> => {
@@ -546,31 +551,35 @@ describe("autorização em massa: um sim só, depois responde sem formulário", 
       assert.equal(m.graphFalsa.pedidos.length, 3, "só as 3 chamadas de lista, sem ler conversa por conversa");
     });
 
-    it("alguém fora das 100 mais recentes recebe a resposta sem a busca: UMA chamada à Graph por item (o envio) e uma espera do espaçador", async () => {
+    it("alguém fora das 100 mais recentes recebe a resposta sem a busca: UMA chamada à Graph por item (o envio) e uma espera do espaçador de envio", async () => {
       const c = await cliente();
       await autorizar(c);
       await listarTudo(c);
       m.graphFalsa.limparPedidos();
       esperas = 0;
+      esperasDeEnvio = 0;
       const r = await chamar(c, EM_MASSA, { itens: [140, 141, 142, 143, 144].map((n) => ({ usuario_id: quem(n), texto: `Oi ${n}` })) });
       assert.equal(r.isError, undefined, textoDe(r));
       assert.deepEqual(resultadoDe(r).itens.map((i: any) => i.estado), ["enviado", "enviado", "enviado", "enviado", "enviado"]);
       assert.equal(m.graphFalsa.pedidos.length, 5, "5 itens, 5 chamadas: só os envios");
       assert.ok(m.graphFalsa.pedidos.every((p) => p.metodo === "POST" && p.caminho === `/${IG}/messages`));
-      assert.equal(esperas, 5, "uma espera do espaçador por item");
+      assert.equal(esperasDeEnvio, 5, "uma espera do espaçador de envio por item");
+      assert.equal(esperas, 0, "nenhuma espera do espaçador de leitura: o dado guardado dispensa a leitura da conversa");
       assert.deepEqual(registro().filter((l) => l.evento === "enviado" && l.confirmacao === "autorizacao").map((l) => l.alvo), [140, 141, 142, 143, 144].map((n) => `IGSID ${quem(n)}`));
     });
 
-    it("um bloco de 40 itens com o dado guardado faz 40 chamadas à Graph e 40 esperas (com 500 ms, cerca de 20 s)", async () => {
+    it("um bloco de 40 itens com o dado guardado faz 40 chamadas à Graph e 40 esperas do espaçador de envio (100 ms) e nenhuma de leitura", async () => {
       const c = await cliente();
       await autorizar(c);
       await listarTudo(c);
       m.graphFalsa.limparPedidos();
       esperas = 0;
+      esperasDeEnvio = 0;
       const r = await chamar(c, EM_MASSA, { itens: Array.from({ length: 40 }, (_, i) => ({ usuario_id: quem(100 + i), texto: "Oi" })) });
       assert.equal(resultadoDe(r).enviados, 40);
       assert.equal(m.graphFalsa.pedidos.length, 40);
-      assert.equal(esperas, 40);
+      assert.equal(esperasDeEnvio, 40);
+      assert.equal(esperas, 0);
     });
 
     it("sem o dado, quem está nas 25 primeiras custa 3 chamadas (lista, conversa, envio); quem está além das 100 dá o erro que manda listar com sem_resposta", async () => {

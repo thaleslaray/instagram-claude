@@ -7,7 +7,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, it } from "node:test";
 import { VALIDADE_MS } from "../src/confirmacao.ts";
-import { criarEspacador } from "../src/espacador.ts";
+import { criarContadorPorHora, criarEspacador } from "../src/espacador.ts";
 import { FERRAMENTAS_COM_FORMULARIO, FERRAMENTAS_SO_COM_FORMULARIO } from "../src/escrita.ts";
 import { lerPolitica } from "../src/perfis.ts";
 import { esquecerSegredos } from "../src/segredos.ts";
@@ -326,10 +326,10 @@ describe("ig_responder_lote: várias respostas, um formulário, um sim", () => {
       assert.equal(r.resultType, "input_required", textoDe(r));
     });
 
-    it("mais de 10 itens, ou nenhum, é recusado: nada é lido nem aberto (dez é o limite e vale, no teste seguinte)", async () => {
+    it("mais de 50 itens, ou nenhum, é recusado: nada é lido nem aberto (cinquenta é o limite e vale, no teste seguinte)", async () => {
       const { c, formularios } = await cliente();
-      const onze = Array.from({ length: 11 }, (_, i) => ({ tipo: "comentario", comentario_id: `x${i}`, texto: "Oi" }));
-      for (const itens of [onze, []]) {
+      const cinquentaEUm = Array.from({ length: 51 }, (_, i) => ({ tipo: "comentario", comentario_id: `x${i}`, texto: "Oi" }));
+      for (const itens of [cinquentaEUm, []]) {
         const r = await chamar(c, LOTE, { itens });
         assert.equal(r.isError, true);
       }
@@ -337,15 +337,15 @@ describe("ig_responder_lote: várias respostas, um formulário, um sim", () => {
       assert.equal(m.graphFalsa.pedidos.length, 0);
     });
 
-    it("dez itens distintos abrem um formulário com 20 campos", async () => {
-      for (let i = 5; i <= 10; i++) {
+    it("cinquenta itens distintos abrem um formulário com 100 campos e saem todos, na ordem", async () => {
+      for (let i = 5; i <= 50; i++) {
         m.graphFalsa.rota("GET", `/c${i}`, { corpo: comentario(`c${i}`) });
         m.graphFalsa.rota("POST", `/c${i}/replies`, { corpo: { id: `r-c${i}` } });
       }
       const { c } = await cliente();
-      const itens = Array.from({ length: 10 }, (_, i) => ({ tipo: "comentario", comentario_id: `c${i + 1}`, texto: `Oi ${i + 1}` }));
+      const itens = Array.from({ length: 50 }, (_, i) => ({ tipo: "comentario", comentario_id: `c${i + 1}`, texto: `Oi ${i + 1}` }));
       const aberto = await chamar(c, LOTE, { itens });
-      assert.equal(Object.keys(formularioDe(aberto).requestedSchema.properties).length, 20);
+      assert.equal(Object.keys(formularioDe(aberto).requestedSchema.properties).length, 100);
       const r = await voltar(c, LOTE, { itens }, aberto, aceitar(Object.fromEntries(itens.flatMap((x, i) => [[`enviar_${i + 1}`, true], [`texto_${i + 1}`, x.texto]]))));
       assert.equal(r.isError, undefined, textoDe(r));
       assert.deepEqual(escritas().map((p) => p.caminho), itens.map((x) => `/${x.comentario_id}/replies`), "na ordem");
@@ -460,6 +460,44 @@ describe("ig_responder_lote: várias respostas, um formulário, um sim", () => {
       assert.equal(r.isError, undefined, textoDe(r));
       assert.deepEqual(esperas, [500, 500], "espera antes do 2º e do 3º");
       assert.deepEqual(escritas().map((p) => p.caminho), ["/c1/replies", "/c2/replies", "/c3/replies"]);
+    });
+  });
+
+  describe("0.6.1: envio rápido no lote", () => {
+    it("DM e resposta no privado esperam o espaçador de envio (100 ms), comentário público o de 500 ms (relógio falso)", async () => {
+      let t = 0;
+      const esperasDeEnvio: number[] = [];
+      m.ctx.espacadorEnvio = criarEspacador({ intervaloMs: 100, agora: () => t, dormir: async (ms) => { esperasDeEnvio.push(ms); t += ms; } });
+      let tl = 0;
+      const esperasDeLeitura: number[] = [];
+      m.ctx.espacador = criarEspacador({ intervaloMs: 500, agora: () => tl, dormir: async (ms) => { esperasDeLeitura.push(ms); tl += ms; } });
+      const itens = [{ tipo: "privado", comentario_id: "c3", texto: "Oi 3" }, { tipo: "privado", comentario_id: "c4", texto: "Oi 4" }, { tipo: "comentario", comentario_id: "c1", texto: "Oi 1" }, { tipo: "comentario", comentario_id: "c2", texto: "Oi 2" }];
+      const { c } = await cliente();
+      const aberto = await chamar(c, LOTE, { itens });
+      const r = await voltar(c, LOTE, { itens }, aberto, aceitar({ enviar_1: true, texto_1: "Oi 3", enviar_2: true, texto_2: "Oi 4", enviar_3: true, texto_3: "Oi 1", enviar_4: true, texto_4: "Oi 2" }));
+      assert.equal(r.isError, undefined, textoDe(r));
+      assert.deepEqual(esperasDeEnvio, [100], "os dois do privado: o 2º espera 100 ms");
+      assert.deepEqual(esperasDeLeitura, [500], "os dois comentários públicos: o 2º espera 500 ms");
+    });
+
+    it("o contador de respostas no privado: a 701ª da hora vira item \"pulado\" com o motivo, e os outros itens seguem", async () => {
+      const contador = criarContadorPorHora({ agora: () => agora });
+      for (let i = 0; i < 699; i++) contador.tentar();
+      m.ctx.privadosPorHora = contador;
+      const itens = [{ tipo: "privado", comentario_id: "c3", texto: "Oi 3" }, { tipo: "privado", comentario_id: "c4", texto: "Oi 4" }, { tipo: "comentario", comentario_id: "c1", texto: "Oi 1" }];
+      const { c } = await cliente();
+      const aberto = await chamar(c, LOTE, { itens });
+      const r = await voltar(c, LOTE, { itens }, aberto, aceitar({ enviar_1: true, texto_1: "Oi 3", enviar_2: true, texto_2: "Oi 4", enviar_3: true, texto_3: "Oi 1" }));
+      assert.equal(r.isError, undefined, textoDe(r));
+      const res = r.structuredContent!.resultado as Record<string, any>;
+      assert.deepEqual(res.itens.map((i: any) => i.estado), ["enviado", "pulado", "enviado"]);
+      assert.match(res.itens[1].motivo, /^Limite de 700 respostas no privado por hora atingido \(a Meta aceita 750 por hora/);
+      assert.equal(res.enviados, 2);
+      assert.equal(res.pulados, 1);
+      assert.match(res.frase, /Lote: 2 respostas enviadas \(1 pulado\)/);
+      assert.deepEqual(escritas().map((p) => p.caminho), [`/${IG}/messages`, "/c1/replies"], "o 701º não foi à Meta");
+      assert.equal(registro().filter((l) => l.evento === "pulado").length, 1);
+      assert.equal(contador.usadas(), 700);
     });
   });
 
