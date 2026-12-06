@@ -6,9 +6,11 @@
 
 import type { CallToolResult, McpServer } from "@modelcontextprotocol/server";
 import * as z from "zod/v4";
+import { arrobaValido, montarResposta, type Retrato } from "../autorizacao.ts";
 import type { Preparo, Previa } from "../confirmacao.ts";
-import type { Contexto } from "../contexto.ts";
-import { IdSchema, nomeDaConta, semVazios } from "./comum.ts";
+import { partida, type Contexto } from "../contexto.ts";
+import { conferirPrevia } from "../escrita.ts";
+import { IdSchema, nomeDaConta, semNada, semVazios } from "./comum.ts";
 import { ErroGraph, FRASES } from "../erros.ts";
 import { log } from "../log.ts";
 import { gravarRespondidoNoPrivado, jaRespondidoNoPrivado } from "../privados.ts";
@@ -18,6 +20,12 @@ import { paginaNoTeto, registrarEscrita, registrarEscritaDireta, registrarLeitur
 export const CAMPOS_LISTA_COMENTARIOS = "id,text,username,timestamp,like_count,hidden,replies{id,text,username,timestamp,hidden}";
 export const CAMPOS_COMENTARIO = "id,text,username,timestamp,like_count,hidden,media,parent_id,from";
 export const CAMPOS_RESPOSTAS = "id,text,username,timestamp,hidden";
+/**
+ * 0.7.0: o que o envio autorizado lê de um comentário que a listagem não trouxe: o autor (`username`, `from`), se está oculto, a
+ * publicação (`media`), se é resposta a outro (`parent_id`) e as respostas (`replies`, só id e @, para saber se a conta já
+ * respondeu). Sem `text`: o texto do comentário nunca entra na resposta nem na prévia. Todos são campos de IG Comment.
+ */
+export const CAMPOS_COMENTARIO_AUTORIZADO = "id,username,hidden,media,parent_id,from,replies{id,username}";
 export const DIAS_DA_RESPOSTA_PRIVADA = 7;
 export const MAX_BYTES_PRIVADO = 1000;
 export const MAX_CARACTERES_COMENTARIO = 2200;
@@ -31,7 +39,7 @@ function conferirTextoDePrivado(texto: string): void {
 }
 
 /** Regras do texto de um comentário ou resposta pública (ficha 16: valem também para o texto editado no cartão). */
-function conferirTextoDeComentario(texto: string): void {
+export function conferirTextoDeComentario(texto: string): void {
   const letras = [...texto].length;
   if (texto.trim() === "") throw new Error("O texto está vazio.");
   if (letras > MAX_CARACTERES_COMENTARIO) throw new Error(`O texto tem ${letras} caracteres; o comentário aceita no máximo ${MAX_CARACTERES_COMENTARIO.toLocaleString("pt-BR")}. Encurte e tente de novo. Nada foi enviado.`);
@@ -46,7 +54,7 @@ const edicaoDeComentario = <Corpo>(comTexto: (novo: string) => Corpo) => ({
   },
 });
 
-interface ComentarioCru {
+export interface ComentarioCru {
   id?: string;
   text?: string;
   username?: string;
@@ -56,7 +64,7 @@ interface ComentarioCru {
   media?: { id?: string };
   parent_id?: string;
   from?: { id?: string; username?: string };
-  replies?: { data?: ComentarioCru[] };
+  replies?: { data?: ComentarioCru[]; paging?: { next?: string } };
 }
 
 /** Um comentário: metadados soltos, texto e @ de quem comentou dentro de conteudo_de_terceiros. */
@@ -100,10 +108,11 @@ type CorpoDeRespostaPrivada = { caminho: string; mensagem: { recipient: { commen
  * Valida e monta tudo de `ig_responder_comentario` (a ferramenta e o lote usam esta mesma função): o texto, o comentário
  * que existe, não oculto, e a prévia. Não envia nada.
  */
-export async function prepararRespostaDeComentario(ctx: Contexto, { comentario_id, texto }: { comentario_id: string; texto: string }, signal?: AbortSignal): Promise<Preparo<CorpoDeResposta>> {
+export async function prepararRespostaDeComentario(ctx: Contexto, { comentario_id, texto }: { comentario_id: string; texto: string }, signal?: AbortSignal, jaLido?: ComentarioCru): Promise<Preparo<CorpoDeResposta>> {
   const conta = () => nomeDaConta(ctx);
   conferirTextoDeComentario(texto);
-  const original = await lerComentarioDe(ctx, comentario_id, CAMPOS_COMENTARIO, signal);
+  // 0.7.0: o envio autorizado já leu (ou já tinha da listagem) o comentário: não lê de novo. Sem `jaLido`, a leitura de sempre.
+  const original = jaLido ?? (await lerComentarioDe(ctx, comentario_id, CAMPOS_COMENTARIO, signal));
   if (original.hidden === true) {
     throw new Error("Esse comentário está oculto e a Meta não deixa responder a comentário oculto. Mostre-o antes com ig_esconder_comentario (esconder: false) se quiser responder.");
   }
@@ -188,6 +197,126 @@ export async function prepararRespostaNoPrivado(ctx: Contexto, { comentario_id, 
   };
 }
 
+/** O @ da conta em minúsculas (o Instagram não diferencia maiúscula), ou null se ainda não foi conferido. */
+const arrobaDaConta = (ctx: Contexto): string | null => (ctx.conta.arroba ? ctx.conta.arroba.toLowerCase() : null);
+
+/**
+ * A conta já respondeu este comentário? Olha as respostas que vieram junto. `null` = não dá para saber: o @ da conta não é
+ * conhecido, ou a lista de respostas veio cortada (tem próxima página) e a conta não estava na parte que veio.
+ */
+function contaJaRespondeu(ctx: Contexto, c: ComentarioCru): boolean | null {
+  const arroba = arrobaDaConta(ctx);
+  if (arroba === null) return null;
+  if ((c.replies?.data ?? []).some((r) => r.username?.toLowerCase() === arroba)) return true;
+  return c.replies?.paging?.next ? null : false;
+}
+
+/** Guarda o que a listagem viu de um comentário de primeiro nível (só em memória). */
+function guardarComentarioVisto(ctx: Contexto, midiaId: string, c: ComentarioCru): void {
+  ctx.comentariosVistos.registrar(String(c.id), { midia_id: midiaId, username: c.username ?? c.from?.username ?? null, oculto: c.hidden === true, ja_respondeu: contaJaRespondeu(ctx, c) });
+}
+
+/** O resultado de uma resposta pública enviada (ou não) com a autorização em massa de comentários. */
+export interface ResultadoDeComentarioAutorizado {
+  comentario_id: string;
+  estado: "enviado" | "pulado" | "erro";
+  /** Só em "pulado": por que não foi (a autorização ou o comentário, não a Meta). */
+  motivo?: string;
+  /** Só em "erro": a frase da Meta ou da validação, já traduzida. */
+  erro?: string;
+  /** Só em "enviado": o que a Meta devolveu (o id da resposta). */
+  resultado?: Record<string, unknown>;
+  frase: string;
+}
+
+/**
+ * 0.7.0: UMA resposta pública com a autorização de comentário, sem formulário. O texto é o modelo que o dono aprovou, com
+ * `{usuario}` trocado pelo @ de quem comentou: o Claude não manda texto, e o texto do comentário nunca é usado. Reaproveita
+ * `prepararRespostaDeComentario` (tamanho, comentário oculto, prévia) e a conferência de segredos da prévia.
+ *
+ * Antes de gastar chamadas, confere a autorização (prazo, limite, uma por comentário). Depois confere o comentário com o dado
+ * da listagem (até 60 minutos; sem chamada) ou, sem ele, com UMA leitura: é de primeiro nível, é da publicação autorizada,
+ * não está oculto, não é da própria conta e a conta ainda não o respondeu. Só então reserva a vaga, espera o espaçador de 200 ms,
+ * envia, e conta na autorização só se deu certo. Nunca lança: o item vira "pulado" ou "erro" e quem chama segue.
+ * O registro leva `confirmacao: "autorizacao"`, o tipo, o id da autorização, o id do comentário e o tamanho, nunca o texto.
+ */
+export async function enviarComentarioAutorizado(ctx: Contexto, autorizacao: Retrato, comentarioId: string, signal: AbortSignal, via: string): Promise<ResultadoDeComentarioAutorizado> {
+  const quem = `comentário ${comentarioId}`;
+  const pulado = (motivo: string): ResultadoDeComentarioAutorizado => ({ comentario_id: comentarioId, estado: "pulado", motivo, frase: `${quem}: pulado, ${motivo}.` });
+  const noRegistro = { ferramenta: "ig_responder_comentario", via, tipo: "comentario", autorizacao: autorizacao.id, alvo: quem, confirmacao: "autorizacao" };
+  const modelo = autorizacao.comentario?.modelo;
+  const midiaAutorizada = autorizacao.comentario?.midia_id;
+  if (modelo === undefined || midiaAutorizada === undefined) return { comentario_id: comentarioId, estado: "erro", erro: "Esta não é uma autorização de comentário.", frase: `${quem}: erro: esta não é uma autorização de comentário.` };
+  const arroba = arrobaDaConta(ctx);
+  if (arroba === null) return { comentario_id: comentarioId, estado: "erro", erro: "Não conferi o @ da conta (preciso dele para não responder a mim mesmo nem repetir uma resposta). Chame ig_conta e tente de novo.", frase: `${quem}: erro: não conferi o @ da conta.` };
+
+  const antes = await ctx.autorizacoes.conferir(comentarioId, "comentario");
+  if (!antes.ok) return pulado(antes.motivo === "já respondida nesta autorização" ? "já respondido nesta autorização" : antes.motivo);
+  let reservado = false;
+  try {
+    // O dado da listagem (sem chamada) ou, sem ele, uma leitura só do comentário.
+    const guardado = ctx.comentariosVistos.obter(comentarioId);
+    let midia: string | null;
+    let username: string | null;
+    let oculto: boolean;
+    let respostaDeOutro: boolean;
+    let autorEhAConta: boolean;
+    let jaRespondeu: boolean | null;
+    if (guardado?.fresco && guardado.visto.ja_respondeu !== null) {
+      const v = guardado.visto;
+      midia = v.midia_id;
+      username = v.username;
+      oculto = v.oculto;
+      respostaDeOutro = false;
+      jaRespondeu = v.ja_respondeu;
+      autorEhAConta = username?.toLowerCase() === arroba;
+    } else {
+      const c = await lerComentarioDe(ctx, comentarioId, CAMPOS_COMENTARIO_AUTORIZADO, signal);
+      midia = c.media?.id ?? null;
+      username = c.username ?? c.from?.username ?? null;
+      oculto = c.hidden === true;
+      respostaDeOutro = typeof c.parent_id === "string" && c.parent_id !== "";
+      autorEhAConta = username?.toLowerCase() === arroba || c.from?.id === ctx.config.contaId;
+      jaRespondeu = contaJaRespondeu(ctx, c);
+      if (jaRespondeu === null) return pulado("tem respostas demais para eu conferir se a conta já respondeu");
+    }
+    if (midia === null) return pulado("a Meta não disse de qual publicação é");
+    if (midia !== midiaAutorizada) return pulado("é de outra publicação (esta autorização vale só para a do formulário)");
+    if (respostaDeOutro) return pulado("é resposta a outro comentário (só os de primeiro nível)");
+    if (oculto) return pulado("está oculto (a Meta não deixa responder)");
+    if (autorEhAConta) return pulado("é da própria conta");
+    if (jaRespondeu === true) return pulado("a conta já respondeu este comentário");
+    if (!arrobaValido(username)) return pulado("não sei o @ de quem comentou");
+
+    const texto = montarResposta(modelo, username);
+    // Sem `text` no comentário lido: o texto de quem comentou nunca entra na prévia nem na resposta.
+    const p = await prepararRespostaDeComentario(ctx, { comentario_id: comentarioId, texto }, signal, { id: comentarioId, hidden: false, username });
+    conferirPrevia(p.previa(p.corpo));
+    const reserva = await ctx.autorizacoes.reservar(comentarioId, "comentario");
+    if (!reserva.ok) return pulado(reserva.motivo === "já respondida nesta autorização" ? "já respondido nesta autorização" : reserva.motivo);
+    reservado = true;
+    await ctx.espacadorComentarios.esperar(signal);
+    const resultado = await p.enviar(p.corpo, { pedido: `autorizacao-${autorizacao.id}` });
+    reservado = false;
+    await ctx.autorizacoes.confirmarEnvio(comentarioId, `@${username}`, "comentario");
+    ctx.comentariosVistos.marcarRespondido(comentarioId);
+    await ctx.registro.gravar({ evento: "enviado", ...noRegistro, caracteres: [...texto].length, resultado });
+    return { comentario_id: comentarioId, estado: "enviado", resultado, frase: `${quem}: enviado.` };
+  } catch (e) {
+    if (reservado) ctx.autorizacoes.liberar(comentarioId, "comentario");
+    const erro = semNada(e);
+    await ctx.registro.gravar({ evento: "erro", ...noRegistro, resultado: { erro } });
+    return { comentario_id: comentarioId, estado: "erro", erro, frase: `${quem}: erro: ${erro}` };
+  }
+}
+
+/** Garante que o @ da conta é conhecido (a conferência da partida pode ter falhado). Devolve se o @ é conhecido. */
+export async function conferirArrobaDaConta(ctx: Contexto): Promise<boolean> {
+  if (ctx.conta.arroba) return true;
+  await partida(ctx, () => {});
+  return ctx.conta.arroba !== null;
+}
+
 /** A resposta no privado não foi enviada porque passou do limite por hora do servidor (a Meta aceita 750; o servidor para em 700). */
 export class LimiteDePrivadosPorHora extends Error {
   constructor(limite: number, liberaEmMs: number) {
@@ -223,10 +352,14 @@ export function registrarComentarios(server: McpServer, ctx: Contexto): void {
       const { dados } = await paginaNoTeto(
         args.limite,
         (limite) => ctx.graph.pagina<ComentarioCru>(`${args.midia_id}/comments`, { fields: CAMPOS_LISTA_COMENTARIOS }, limite, args.depois ?? null, { signal: mcp.mcpReq.signal }),
-        (pagina) => ({
-          comentarios: pagina.itens.map((c) => ({ ...formatar(c), ...(c.replies?.data?.length ? { respostas: c.replies.data.map(formatar) } : {}) })),
-          proximo: pagina.proximo,
-        }),
+        (pagina) => {
+          // 0.7.0: guarda o que a listagem viu (autor, publicação, oculto, se a conta já respondeu): o envio autorizado usa isto.
+          for (const c of pagina.itens) if (c.id) guardarComentarioVisto(ctx, args.midia_id, c);
+          return {
+            comentarios: pagina.itens.map((c) => ({ ...formatar(c), ...(c.replies?.data?.length ? { respostas: c.replies.data.map(formatar) } : {}) })),
+            proximo: pagina.proximo,
+          };
+        },
       );
       return respostaJson(dados);
     },

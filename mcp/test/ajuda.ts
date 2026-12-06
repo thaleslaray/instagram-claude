@@ -58,6 +58,7 @@ export async function montar(opcoes: OpcoesMontagem = {}): Promise<Montagem> {
   const ctx = criarContexto(config, graph, cofre, null, criarEspacador({ intervaloMs: 0 }), {
     espacadorEnvio: criarEspacador({ intervaloMs: 0 }),
     espacadorEnvioMidia: criarEspacador({ intervaloMs: 0 }),
+    espacadorComentarios: criarEspacador({ intervaloMs: 0 }),
     caminhoRegistro,
     caminhoPrivados,
     caminhoPublicacoes,

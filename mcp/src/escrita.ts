@@ -208,12 +208,12 @@ export const FERRAMENTAS_SO_COM_FORMULARIO: ReadonlySet<string> = new Set(["ig_r
 export const FERRAMENTAS_ESCONDIDAS_SEM_FORMULARIO: ReadonlySet<string> = new Set([...FERRAMENTAS_COM_FORMULARIO, ...FERRAMENTAS_SO_COM_FORMULARIO]);
 
 /**
- * 0.6.0: as duas ferramentas da autorização em massa que só existem onde o app declara formulário, como as onze. Ficam num
+ * 0.6.0: as ferramentas da autorização em massa que só existem onde o app declara formulário, como as onze. Ficam num
  * conjunto à parte (o das onze não muda): `ig_autorizar_respostas` abre o formulário (sem cartão nem janela) e
- * `ig_responder_dms_autorizado` só faz sentido onde a autorização pôde ser dada. `ig_parar_autorizacao` e
- * `ig_estado_da_autorizacao` não estão aqui: aparecem sempre.
+ * `ig_responder_dms_autorizado` só faz sentido onde a autorização pôde ser dada. 0.7.0: `ig_responder_comentarios_autorizado`
+ * (a de comentário) entra aqui. `ig_parar_autorizacao` e `ig_estado_da_autorizacao` não estão aqui: aparecem sempre.
  */
-export const FERRAMENTAS_DA_AUTORIZACAO_SO_COM_FORMULARIO: ReadonlySet<string> = new Set(["ig_autorizar_respostas", "ig_responder_dms_autorizado"]);
+export const FERRAMENTAS_DA_AUTORIZACAO_SO_COM_FORMULARIO: ReadonlySet<string> = new Set(["ig_autorizar_respostas", "ig_responder_dms_autorizado", "ig_responder_comentarios_autorizado"]);
 
 /** A ferramenta some de `tools/list` e responde "Bloqueado" num app sem formulário? (as onze e as duas da autorização) */
 export const escondidaSemFormulario = (nome: string): boolean => FERRAMENTAS_ESCONDIDAS_SEM_FORMULARIO.has(nome) || FERRAMENTAS_DA_AUTORIZACAO_SO_COM_FORMULARIO.has(nome);
@@ -221,7 +221,7 @@ export const escondidaSemFormulario = (nome: string): boolean => FERRAMENTAS_ESC
 /** A escrita que abre formulário e não tem cartão nem janela do Mac: o lote e a autorização. */
 export const soComFormulario = (nome: string): boolean => FERRAMENTAS_SO_COM_FORMULARIO.has(nome) || nome === "ig_autorizar_respostas";
 
-const ROTULO_SO_COM_FORMULARIO: Readonly<Record<string, string>> = { ig_responder_lote: "responder em lote", ig_autorizar_respostas: "autorizar respostas em massa", ig_responder_dms_autorizado: "responder em massa com autorização" };
+const ROTULO_SO_COM_FORMULARIO: Readonly<Record<string, string>> = { ig_responder_lote: "responder em lote", ig_autorizar_respostas: "autorizar respostas em massa", ig_responder_dms_autorizado: "responder em massa com autorização", ig_responder_comentarios_autorizado: "responder comentários em massa com autorização" };
 
 /** Pasta padrão da extensão no Mac, a partir da pasta do usuário. */
 export const PASTA_DA_EXTENSAO_NO_MAC = "Library/Application Support/Claude/Claude Extensions/local.mcpb.thales-laray.instagram-mcp";

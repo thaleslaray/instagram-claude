@@ -3,9 +3,9 @@
 
 import type { Cofre } from "./cofre.ts";
 import type { Config } from "./config.ts";
-import { Autorizacoes, ConversasVistas } from "./autorizacao.ts";
+import { Autorizacoes, ComentariosVistos, ConversasVistas } from "./autorizacao.ts";
 import { Pedidos } from "./confirmacao.ts";
-import { criarContadorPorHora, criarEspacador, criarEspacadorDeEnvio, criarEspacadorDeEnvioDeMidia, type ContadorPorHora, type Espacador } from "./espacador.ts";
+import { criarContadorPorHora, criarEspacador, criarEspacadorDeComentario, criarEspacadorDeEnvio, criarEspacadorDeEnvioDeMidia, type ContadorPorHora, type Espacador } from "./espacador.ts";
 import { ErroGraph } from "./erros.ts";
 import { TokenAusente, type ClienteGraph } from "./graph.ts";
 import type { Hospedagem } from "./hospedagem.ts";
@@ -33,6 +33,8 @@ export interface Contexto {
   espacadorEnvio: Espacador;
   /** ENVIO DE MÍDIA por DM: espaça em 200 ms (áudio e vídeo: até 10 por segundo). */
   espacadorEnvioMidia: Espacador;
+  /** ENVIO de resposta pública a comentário na autorização em massa (0.7.0): espaça em 200 ms. */
+  espacadorComentarios: Espacador;
   /** Respostas no privado na última hora (a Meta aceita 750; o servidor recusa passando de 700). */
   privadosPorHora: ContadorPorHora;
   /** Pedidos pendentes de confirmação (ficha 03), compartilhados entre as instâncias do servidor. */
@@ -43,6 +45,8 @@ export interface Contexto {
   autorizacoes: Autorizacoes;
   /** 0.6.0: conversa e hora da última mensagem de quem a listagem `sem_resposta` já viu (só em memória). */
   conversasVistas: ConversasVistas;
+  /** 0.7.0: o que `ig_listar_comentarios` viu de cada comentário: autor, publicação, se está oculto e se a conta já respondeu (só em memória). */
+  comentariosVistos: ComentariosVistos;
   /** Comentários já respondidos no privado (privados.json, ficha 07). */
   caminhoPrivados: string;
   /** Contagem local das publicações das últimas 24 h (publicacoes.json). */
@@ -65,6 +69,8 @@ export interface OpcoesContexto {
   espacadorEnvio?: Espacador;
   /** Troca o espaçador de envio de mídia (padrão 200 ms). */
   espacadorEnvioMidia?: Espacador;
+  /** Troca o espaçador da resposta pública a comentário na autorização em massa (padrão 200 ms). */
+  espacadorComentarios?: Espacador;
   /** Troca o contador de respostas no privado por hora (padrão 700). */
   privadosPorHora?: ContadorPorHora;
 }
@@ -87,11 +93,13 @@ export function criarContexto(
     espacador,
     espacadorEnvio: opcoes.espacadorEnvio ?? criarEspacadorDeEnvio(),
     espacadorEnvioMidia: opcoes.espacadorEnvioMidia ?? criarEspacadorDeEnvioDeMidia(),
+    espacadorComentarios: opcoes.espacadorComentarios ?? criarEspacadorDeComentario(),
     privadosPorHora: opcoes.privadosPorHora ?? criarContadorPorHora(),
     pedidos: new Pedidos(registro, opcoes.agora),
     registro,
     autorizacoes: new Autorizacoes(registro, opcoes.agora),
     conversasVistas: new ConversasVistas(opcoes.agora),
+    comentariosVistos: new ComentariosVistos(opcoes.agora),
     caminhoPrivados: opcoes.caminhoPrivados ?? CAMINHO_PRIVADOS_PADRAO,
     caminhoPublicacoes: opcoes.caminhoPublicacoes ?? CAMINHO_PUBLICACOES_PADRAO,
     executar: opcoes.executar ?? executarReal,

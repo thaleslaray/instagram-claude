@@ -4,11 +4,14 @@
 //   um décimo do teto, deixando folga);
 // - envio de mídia por DM (áudio e vídeo): até 10 por segundo; o servidor usa 200 ms (5 por segundo).
 // Resposta no privado a um comentário: além do espaçador de envio, no máximo 700 por hora (a Meta aceita 750).
+// Resposta PÚBLICA a comentário (a autorização em massa de comentários, 0.7.0): não é Send API; 200 ms (5 por segundo), um ritmo
+// conservador para não parecer spam.
 // O relógio e a espera são trocáveis para os testes usarem um relógio falso.
 
 export const INTERVALO_CONVERSAS_MS = 500;
 export const INTERVALO_ENVIO_MS = 100;
 export const INTERVALO_ENVIO_MIDIA_MS = 200;
+export const INTERVALO_COMENTARIO_MS = 200;
 /** A Meta aceita 750 respostas no privado por hora; o servidor para em 700. */
 export const LIMITE_PRIVADOS_POR_HORA = 700;
 
@@ -65,6 +68,9 @@ export function criarEspacador(opcoes: OpcoesEspacador = {}): Espacador {
 export const criarEspacadorDeEnvio = (opcoes: Omit<OpcoesEspacador, "intervaloMs"> = {}): Espacador => criarEspacador({ ...opcoes, intervaloMs: INTERVALO_ENVIO_MS });
 /** Espaçador do envio de mídia por DM (áudio e vídeo têm teto menor na Send API): 200 ms. */
 export const criarEspacadorDeEnvioDeMidia = (opcoes: Omit<OpcoesEspacador, "intervaloMs"> = {}): Espacador => criarEspacador({ ...opcoes, intervaloMs: INTERVALO_ENVIO_MIDIA_MS });
+
+/** Espaçador da resposta pública a comentário na autorização em massa: 200 ms entre uma resposta e a seguinte. */
+export const criarEspacadorDeComentario = (opcoes: Omit<OpcoesEspacador, "intervaloMs"> = {}): Espacador => criarEspacador({ ...opcoes, intervaloMs: INTERVALO_COMENTARIO_MS });
 
 /** Contador de uma janela deslizante de 1 hora (só em memória: reiniciar o servidor zera, a Meta não). */
 export interface ContadorPorHora {

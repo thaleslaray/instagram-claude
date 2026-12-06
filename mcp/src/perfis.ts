@@ -42,6 +42,7 @@ export const GRUPO_DA_FERRAMENTA: Readonly<Record<string, Grupo>> = {
   ig_reagir_dm: "dms",
   ig_autorizar_respostas: "dms",
   ig_responder_dms_autorizado: "dms",
+  ig_responder_comentarios_autorizado: "comentarios",
   ig_parar_autorizacao: "dms",
   ig_estado_da_autorizacao: "dms",
   ig_listar_comentarios: "comentarios",
@@ -69,6 +70,11 @@ export const GRUPO_DA_FERRAMENTA: Readonly<Record<string, Grupo>> = {
 const GRUPOS_EXTRAS: Readonly<Record<string, readonly Grupo[]>> = {
   ig_responder_no_privado: ["dms"],
   ig_responder_lote: ["dms"],
+  // 0.7.0: a autorização também libera respostas públicas a comentários: com `comentarios` só leitura, ela some (e a de DM junto).
+  ig_autorizar_respostas: ["comentarios"],
+  ig_parar_autorizacao: ["comentarios"],
+  // ...e a de comentário só existe junto de ig_autorizar_respostas (que some com `dms` só leitura).
+  ig_responder_comentarios_autorizado: ["dms"],
 };
 
 /**
@@ -77,6 +83,8 @@ const GRUPOS_EXTRAS: Readonly<Record<string, readonly Grupo[]>> = {
  */
 const GRUPOS_EXIGIDOS_NO_PERFIL: Readonly<Record<string, readonly Grupo[]>> = {
   ig_responder_lote: ["comentarios", "dms"],
+  // 0.7.0: a autorização de comentário se dá por ig_autorizar_respostas (grupo dms): sem ele, esta não teria como ser usada.
+  ig_responder_comentarios_autorizado: ["dms"],
 };
 
 const GRUPOS_DO_PERFIL: Record<Perfil, readonly Grupo[]> = {
