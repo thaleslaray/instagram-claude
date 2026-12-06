@@ -48,6 +48,7 @@ const ARGUMENTOS_DE_EXEMPLO: Record<string, Record<string, unknown>> = {
   ig_responder_comentario: { comentario_id: "17900000000000002", texto: "Obrigado!" },
   ig_comentar_midia: { midia_id: "17900000000000001", texto: "Oi" },
   ig_responder_no_privado: { comentario_id: "17900000000000002", texto: "Oi" },
+  ig_responder_lote: { itens: [{ tipo: "comentario", comentario_id: "17900000000000002", texto: "Obrigado!" }] },
   ig_apagar_comentario: { comentario_id: "17900000000000002" },
   ig_esconder_comentario: { comentario_id: "17900000000000002", esconder: true },
   ig_ligar_comentarios: { midia_id: "17900000000000001", ligado: false },

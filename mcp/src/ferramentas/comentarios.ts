@@ -6,7 +6,7 @@
 
 import type { CallToolResult, McpServer } from "@modelcontextprotocol/server";
 import * as z from "zod/v4";
-import type { Previa } from "../confirmacao.ts";
+import type { Preparo, Previa } from "../confirmacao.ts";
 import type { Contexto } from "../contexto.ts";
 import { IdSchema, nomeDaConta, semVazios } from "./comum.ts";
 import { ErroGraph, FRASES } from "../erros.ts";
@@ -22,7 +22,7 @@ export const DIAS_DA_RESPOSTA_PRIVADA = 7;
 export const MAX_BYTES_PRIVADO = 1000;
 export const MAX_CARACTERES_COMENTARIO = 2200;
 
-const TextoSchema = z.string().min(1).max(MAX_CARACTERES_COMENTARIO);
+export const TextoDeComentarioSchema = z.string().min(1).max(MAX_CARACTERES_COMENTARIO);
 
 /** Regras do texto de uma resposta privada (DM em resposta a comentário). */
 function conferirTextoDePrivado(texto: string): void {
@@ -88,11 +88,106 @@ function milissegundos(timestamp: string | undefined): number | null {
 
 const bytes = (t: string) => Buffer.byteLength(t, "utf8");
 
+const lerComentarioDe = (ctx: Contexto, id: string, campos: string, signal?: AbortSignal) => ctx.graph.get<ComentarioCru>(id, { fields: campos }, signal ? { signal } : {});
+
+/** Quem escreveu e o que escreveu: vai só em `conteudo_de_terceiros` da prévia. */
+const doOriginal = (c: ComentarioCru): Record<string, string> => ({ username: `@${c.username ?? "?"}`, comentario_original: c.text ?? "" });
+
+type CorpoDeResposta = { caminho: string; mensagem: { message: string } };
+type CorpoDeRespostaPrivada = { caminho: string; mensagem: { recipient: { comment_id: string }; message: { text: string } } };
+
+/**
+ * Valida e monta tudo de `ig_responder_comentario` (a ferramenta e o lote usam esta mesma função): o texto, o comentário
+ * que existe, não oculto, e a prévia. Não envia nada.
+ */
+export async function prepararRespostaDeComentario(ctx: Contexto, { comentario_id, texto }: { comentario_id: string; texto: string }, signal?: AbortSignal): Promise<Preparo<CorpoDeResposta>> {
+  const conta = () => nomeDaConta(ctx);
+  conferirTextoDeComentario(texto);
+  const original = await lerComentarioDe(ctx, comentario_id, CAMPOS_COMENTARIO, signal);
+  if (original.hidden === true) {
+    throw new Error("Esse comentário está oculto e a Meta não deixa responder a comentário oculto. Mostre-o antes com ig_esconder_comentario (esconder: false) se quiser responder.");
+  }
+  const corpo: CorpoDeResposta = { caminho: `${comentario_id}/replies`, mensagem: { message: texto } };
+  return {
+    corpo,
+    previa: (c): Previa => ({
+      titulo: `Responder comentário em nome de ${conta()}`,
+      conta: conta(),
+      alvo: `comentário ${comentario_id}`,
+      texto: c.mensagem.message,
+      conteudo_de_terceiros: doOriginal(original),
+      detalhes: [...(original.parent_id ? ["Este comentário já é uma resposta a outro comentário."] : [])],
+      botao: "Enviar",
+    }),
+    enviar: async (c) => {
+      const r = await ctx.graph.post<{ id?: string }>(c.caminho, c.mensagem);
+      return { id: r.id ?? null };
+    },
+    edicao: edicaoDeComentario((novo) => ({ caminho: corpo.caminho, mensagem: { message: novo } })),
+  };
+}
+
+/**
+ * Valida e monta tudo de `ig_responder_no_privado` (a ferramenta e o lote usam esta mesma função): o texto, se o comentário
+ * já recebeu resposta no privado, se passou de 7 dias, e a prévia. O envio confere de novo se o comentário já foi respondido.
+ */
+export async function prepararRespostaNoPrivado(ctx: Contexto, { comentario_id, texto }: { comentario_id: string; texto: string }, signal?: AbortSignal): Promise<Preparo<CorpoDeRespostaPrivada>> {
+  const conta = () => nomeDaConta(ctx);
+  conferirTextoDePrivado(texto);
+  const jaRespondido = () => jaRespondidoNoPrivado(ctx.caminhoPrivados, comentario_id);
+  const jaTem = FRASES.privadoRepetido;
+  const gravar = () =>
+    gravarRespondidoNoPrivado(ctx.caminhoPrivados, comentario_id).catch((erro) =>
+      log(`[instagram-mcp] não consegui gravar privados.json: ${erro instanceof Error ? erro.message : String(erro)}`),
+    );
+  if (await jaRespondido()) throw new Error(jaTem);
+  const original = await lerComentarioDe(ctx, comentario_id, CAMPOS_COMENTARIO, signal);
+  const quando = milissegundos(original.timestamp);
+  if (quando !== null && Date.now() - quando > DIAS_DA_RESPOSTA_PRIVADA * 86_400_000) {
+    throw new Error(`Esse comentário tem mais de ${DIAS_DA_RESPOSTA_PRIVADA} dias (${original.timestamp}): a Meta só aceita resposta privada até ${DIAS_DA_RESPOSTA_PRIVADA} dias depois do comentário.`);
+  }
+  const corpo: CorpoDeRespostaPrivada = { caminho: `${ctx.config.contaId}/messages`, mensagem: { recipient: { comment_id: comentario_id }, message: { text: texto } } };
+  return {
+    corpo,
+    previa: (c): Previa => ({
+      titulo: `Responder no privado em nome de ${conta()}`,
+      conta: conta(),
+      alvo: `autor do comentário ${comentario_id}`,
+      texto: c.mensagem.message.text,
+      conteudo_de_terceiros: doOriginal(original),
+      detalhes: [`Texto: ${bytes(texto)} de ${MAX_BYTES_PRIVADO} bytes. Só vale uma resposta privada por comentário.`],
+      botao: "Enviar",
+    }),
+    enviar: async (c) => {
+      // Outro pedido do mesmo comentário pode ter sido confirmado enquanto este esperava o clique.
+      if (await jaRespondido()) throw new Error(jaTem);
+      let r: { recipient_id?: string; message_id?: string };
+      try {
+        r = await ctx.graph.post<{ recipient_id?: string; message_id?: string }>(c.caminho, c.mensagem);
+      } catch (erro) {
+        // 2534023: a Meta diz que o comentário já tem resposta privada (talvez dada pelo app do Instagram).
+        // Gravar o ID faz as próximas tentativas serem recusadas antes da prévia.
+        if (erro instanceof ErroGraph && erro.error_subcode === 2534023) await gravar();
+        throw erro;
+      }
+      // Fora o caso acima, o ID só é gravado depois do sucesso; se a gravação falhar, o envio já aconteceu e não é desfeito.
+      await gravar();
+      return { message_id: r.message_id ?? null, recipient_id: r.recipient_id ?? null };
+    },
+    edicao: {
+      limite: MAX_BYTES_PRIVADO,
+      unidade: "bytes" as const,
+      comTexto: (novo: string): CorpoDeRespostaPrivada => {
+        conferirTextoDePrivado(novo);
+        return { caminho: corpo.caminho, mensagem: { recipient: corpo.mensagem.recipient, message: { text: novo } } };
+      },
+    },
+  };
+}
+
 export function registrarComentarios(server: McpServer, ctx: Contexto): void {
   const conta = () => nomeDaConta(ctx);
-  const lerComentario = (id: string, campos: string, signal?: AbortSignal) => ctx.graph.get<ComentarioCru>(id, { fields: campos }, signal ? { signal } : {});
-  /** Quem escreveu e o que escreveu: vai só em `conteudo_de_terceiros` da prévia. */
-  const doOriginal = (c: ComentarioCru): Record<string, string> => ({ username: `@${c.username ?? "?"}`, comentario_original: c.text ?? "" });
+  const lerComentario = (id: string, campos: string, signal?: AbortSignal) => lerComentarioDe(ctx, id, campos, signal);
 
   // ---------- leitura ----------
   registrarLeitura(
@@ -175,34 +270,11 @@ export function registrarComentarios(server: McpServer, ctx: Contexto): void {
       description:
         "Responde publicamente a um comentário. Mostra o comentário original e o texto ao dono da conta (no formulário do app, na aba Code, ou numa prévia com botão, na conversa comum); só envia depois do sim dele. " +
         "Recusa comentário oculto. Responder a uma resposta funciona.",
-      inputSchema: z.strictObject({ comentario_id: IdSchema.describe("ID do comentário"), texto: TextoSchema.describe("Texto da resposta (até 2.200 caracteres)") }),
+      inputSchema: z.strictObject({ comentario_id: IdSchema.describe("ID do comentário"), texto: TextoDeComentarioSchema.describe("Texto da resposta (até 2.200 caracteres)") }),
     },
-    async ({ comentario_id, texto }, mcp, escrever) => {
-      conferirTextoDeComentario(texto);
-      const original = await lerComentario(comentario_id, CAMPOS_COMENTARIO, mcp.mcpReq.signal);
-      if (original.hidden === true) {
-        throw new Error("Esse comentário está oculto e a Meta não deixa responder a comentário oculto. Mostre-o antes com ig_esconder_comentario (esconder: false) se quiser responder.");
-      }
-      const corpo = { caminho: `${comentario_id}/replies`, mensagem: { message: texto } };
-      const previa = (c: typeof corpo): Previa => ({
-        titulo: `Responder comentário em nome de ${conta()}`,
-        conta: conta(),
-        alvo: `comentário ${comentario_id}`,
-        texto: c.mensagem.message,
-        conteudo_de_terceiros: doOriginal(original),
-        detalhes: [...(original.parent_id ? ["Este comentário já é uma resposta a outro comentário."] : [])],
-        botao: "Enviar",
-      });
-      return escrever(
-        "ig_responder_comentario",
-        corpo,
-        previa,
-        async (c) => {
-          const r = await ctx.graph.post<{ id?: string }>(c.caminho, c.mensagem);
-          return { id: r.id ?? null };
-        },
-        edicaoDeComentario((novo) => ({ caminho: corpo.caminho, mensagem: { message: novo } })),
-      );
+    async (args, mcp, escrever) => {
+      const p = await prepararRespostaDeComentario(ctx, args, mcp.mcpReq.signal);
+      return escrever("ig_responder_comentario", p.corpo, p.previa, p.enviar, p.edicao);
     },
   );
 
@@ -215,7 +287,7 @@ export function registrarComentarios(server: McpServer, ctx: Contexto): void {
       description:
         "Publica um comentário novo numa mídia própria. Pede o sim do dono da conta (formulário do app, na aba Code, ou prévia com botão, na conversa comum); só envia depois dele. " +
         "Se os comentários do post estiverem desligados, a Meta recusa e o erro vem traduzido.",
-      inputSchema: z.strictObject({ midia_id: IdSchema.describe("ID da mídia"), texto: TextoSchema.describe("Texto do comentário (até 2.200 caracteres)") }),
+      inputSchema: z.strictObject({ midia_id: IdSchema.describe("ID da mídia"), texto: TextoDeComentarioSchema.describe("Texto do comentário (até 2.200 caracteres)") }),
     },
     async ({ midia_id, texto }, mcp, escrever) => {
       conferirTextoDeComentario(texto);
@@ -253,54 +325,9 @@ export function registrarComentarios(server: McpServer, ctx: Contexto): void {
         "Recusa antes da prévia se o comentário passou de 7 dias ou se já recebeu resposta no privado. Só envia depois do sim do dono da conta (formulário do app, na aba Code, ou prévia com botão, na conversa comum).",
       inputSchema: z.strictObject({ comentario_id: IdSchema.describe("ID do comentário"), texto: z.string().min(1).describe("Texto da DM (até 1000 bytes)") }),
     },
-    async ({ comentario_id, texto }, mcp, escrever) => {
-      conferirTextoDePrivado(texto);
-      const jaRespondido = () => jaRespondidoNoPrivado(ctx.caminhoPrivados, comentario_id);
-      const jaTem = FRASES.privadoRepetido;
-      const gravar = () =>
-        gravarRespondidoNoPrivado(ctx.caminhoPrivados, comentario_id).catch((erro) =>
-          log(`[instagram-mcp] não consegui gravar privados.json: ${erro instanceof Error ? erro.message : String(erro)}`),
-        );
-      if (await jaRespondido()) throw new Error(jaTem);
-      const original = await lerComentario(comentario_id, CAMPOS_COMENTARIO, mcp.mcpReq.signal);
-      const quando = milissegundos(original.timestamp);
-      if (quando !== null && Date.now() - quando > DIAS_DA_RESPOSTA_PRIVADA * 86_400_000) {
-        throw new Error(`Esse comentário tem mais de ${DIAS_DA_RESPOSTA_PRIVADA} dias (${original.timestamp}): a Meta só aceita resposta privada até ${DIAS_DA_RESPOSTA_PRIVADA} dias depois do comentário.`);
-      }
-      const corpo = { caminho: `${ctx.config.contaId}/messages`, mensagem: { recipient: { comment_id: comentario_id }, message: { text: texto } } };
-      const previa = (c: typeof corpo): Previa => ({
-        titulo: `Responder no privado em nome de ${conta()}`,
-        conta: conta(),
-        alvo: `autor do comentário ${comentario_id}`,
-        texto: c.mensagem.message.text,
-        conteudo_de_terceiros: doOriginal(original),
-        detalhes: [`Texto: ${bytes(texto)} de ${MAX_BYTES_PRIVADO} bytes. Só vale uma resposta privada por comentário.`],
-        botao: "Enviar",
-      });
-      const edicao = {
-        limite: MAX_BYTES_PRIVADO,
-        unidade: "bytes" as const,
-        comTexto: (novo: string): typeof corpo => {
-          conferirTextoDePrivado(novo);
-          return { caminho: corpo.caminho, mensagem: { recipient: corpo.mensagem.recipient, message: { text: novo } } };
-        },
-      };
-      return escrever("ig_responder_no_privado", corpo, previa, async (c) => {
-        // Outro pedido do mesmo comentário pode ter sido confirmado enquanto este esperava o clique.
-        if (await jaRespondido()) throw new Error(jaTem);
-        let r: { recipient_id?: string; message_id?: string };
-        try {
-          r = await ctx.graph.post<{ recipient_id?: string; message_id?: string }>(c.caminho, c.mensagem);
-        } catch (erro) {
-          // 2534023: a Meta diz que o comentário já tem resposta privada (talvez dada pelo app do Instagram).
-          // Gravar o ID faz as próximas tentativas serem recusadas antes da prévia.
-          if (erro instanceof ErroGraph && erro.error_subcode === 2534023) await gravar();
-          throw erro;
-        }
-        // Fora o caso acima, o ID só é gravado depois do sucesso; se a gravação falhar, o envio já aconteceu e não é desfeito.
-        await gravar();
-        return { message_id: r.message_id ?? null, recipient_id: r.recipient_id ?? null };
-      }, edicao);
+    async (args, mcp, escrever) => {
+      const p = await prepararRespostaNoPrivado(ctx, args, mcp.mcpReq.signal);
+      return escrever("ig_responder_no_privado", p.corpo, p.previa, p.enviar, p.edicao);
     },
   );
 

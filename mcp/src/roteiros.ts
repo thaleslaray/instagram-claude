@@ -65,7 +65,9 @@ export const ROTEIROS: readonly Roteiro[] = [
     titulo: "Triagem de comentários",
     descricao: "Classifica os comentários em 6 grupos, rascunha respostas e propõe esconder o que for abusivo.",
     versoes: [
+      versao("completa-com-lote", [...LEITURA_COMENTARIOS, "ig_listar_midias", ...ESCRITA_COMENTARIOS, "ig_responder_lote"]),
       versao("completa", [...LEITURA_COMENTARIOS, "ig_listar_midias", ...ESCRITA_COMENTARIOS]),
+      versao("sem-midias-com-lote", [...LEITURA_COMENTARIOS, ...ESCRITA_COMENTARIOS, "ig_responder_lote"]),
       versao("sem-midias", [...LEITURA_COMENTARIOS, ...ESCRITA_COMENTARIOS]),
       versao("so-leitura", [...LEITURA_COMENTARIOS, "ig_listar_midias"]),
       versao("so-leitura-sem-midias", LEITURA_COMENTARIOS),
@@ -75,7 +77,7 @@ export const ROTEIROS: readonly Roteiro[] = [
     nome: "ig_caixa_de_dms",
     titulo: "Caixa de DMs",
     descricao: "Lê as conversas recentes, separa o que precisa de resposta dentro da janela de 24 h e rascunha as respostas.",
-    versoes: [versao("completa", [...LEITURA_DMS, ...ESCRITA_DMS]), versao("so-leitura", LEITURA_DMS)],
+    versoes: [versao("completa-com-lote", [...LEITURA_DMS, ...ESCRITA_DMS, "ig_responder_lote"]), versao("completa", [...LEITURA_DMS, ...ESCRITA_DMS]), versao("so-leitura", LEITURA_DMS)],
   },
   {
     nome: "ig_pesquisa_concorrentes",
@@ -190,7 +192,10 @@ Leia com ig_listar_comentarios (e ig_listar_respostas para as respostas; ig_ver_
 
 Entregue uma tabela por grupo (quem, trecho, ação sugerida) e rascunhos curtos de resposta na voz do dono da conta.${
       tem("ig_responder_comentario")
-        ? "\nPara agir, use ig_responder_comentario e ig_responder_no_privado (as duas pedem o sim do dono da conta, no formulário do app ou no cartão de confirmação) e ig_esconder_comentario (vai direto, sem cartão: dá para desfazer)."
+        ? "\nPara agir, use ig_responder_comentario e ig_responder_no_privado (as duas pedem o sim do dono da conta, no formulário do app ou no cartão de confirmação) e ig_esconder_comentario (vai direto, sem cartão: dá para desfazer)." +
+          (tem("ig_responder_lote")
+            ? "\nSe forem várias respostas (de 2 a 10), proponha ig_responder_lote: um formulário só, com uma caixa e o texto de cada resposta, e um sim só. Cada item é uma resposta pública (`comentario`) ou uma resposta no privado (`privado`). Ela só existe no formulário do app (aba Code); se responder \"Bloqueado\", responda uma por uma. O resultado diz, por item, se foi enviado, não marcado ou o erro: não chame de novo."
+            : "")
         : "\nNeste perfil você só lê e propõe; não há ferramenta de escrita."
     }
 
@@ -213,7 +218,10 @@ Regras de resposta:
 
 Entregue: lista priorizada (urgente na janela, depois o resto) com um rascunho por conversa.${
       tem("ig_responder_dm")
-        ? "\nPara enviar use ig_responder_dm (texto) e ig_enviar_midia_dm (imagem, vídeo, áudio ou arquivo): as duas pedem o sim do dono da conta, no formulário do app ou no cartão de confirmação. ig_reagir_dm reage a uma mensagem sem cartão (dá para desfazer)."
+        ? "\nPara enviar use ig_responder_dm (texto) e ig_enviar_midia_dm (imagem, vídeo, áudio ou arquivo): as duas pedem o sim do dono da conta, no formulário do app ou no cartão de confirmação. ig_reagir_dm reage a uma mensagem sem cartão (dá para desfazer)." +
+          (tem("ig_responder_lote")
+            ? "\nSe forem várias conversas (de 2 a 10) com resposta de texto, proponha ig_responder_lote: um formulário só, com uma caixa e o texto de cada resposta (`dm`), e um sim só. Ela só existe no formulário do app (aba Code); se responder \"Bloqueado\", responda uma por uma. O resultado diz, por item, se foi enviado, não marcado ou o erro: não chame de novo."
+            : "")
         : "\nNeste perfil você só lê e rascunha; não há ferramenta de resposta."
     }
 

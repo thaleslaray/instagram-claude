@@ -50,9 +50,33 @@ export interface Previa {
    * Só o formulário usa (ele não mostra miniatura): o cartão e a janela não leem este campo.
    */
   arquivos?: string[];
+  /**
+   * 0.5.0, ticket 02 (ig_responder_lote): a prévia de cada item do lote, na ordem (cada uma com o título, o alvo, os
+   * detalhes e o `conteudo_de_terceiros` da ferramenta individual). Só o formulário lê isto; o `texto` do pedido é, aí,
+   * a decisão do dono em JSON (ver `src/ferramentas/lote.ts`), não um texto que vai para a Meta.
+   */
+  lote?: Previa[];
 }
 
-export type Enviar<Corpo> = (corpo: Corpo) => Promise<Record<string, unknown>>;
+/** O que o envio sabe do pedido que o chamou (o lote grava uma linha por item no registro, com o id do pedido). */
+export interface InfoDoEnvio {
+  pedido: string;
+}
+
+export type Enviar<Corpo> = (corpo: Corpo, info: InfoDoEnvio) => Promise<Record<string, unknown>>;
+
+/**
+ * O que uma ação de texto prepara: a validação e a montagem da prévia que a ferramenta individual faz, num lugar só, para
+ * a ferramenta e o lote usarem a mesma regra. `reconferir` (opcional) é uma conferência extra que só o lote faz, logo
+ * antes de enviar o item (a ferramenta individual não a tem e continua como era).
+ */
+export interface Preparo<Corpo> {
+  corpo: Corpo;
+  previa: (corpo: Corpo) => Previa;
+  enviar: Enviar<Corpo>;
+  edicao: EdicaoDeTexto<Corpo>;
+  reconferir?: () => Promise<void>;
+}
 
 /**
  * Como o pedido deixa o dono da conta corrigir o texto no cartão. `comTexto` valida o texto novo com as MESMAS regras da
@@ -62,7 +86,20 @@ export interface EdicaoDeTexto<Corpo> {
   limite: number;
   unidade: "bytes" | "caracteres";
   comTexto: (novo: string) => Corpo;
+  /**
+   * 0.5.0, ticket 02: formulário de vários campos (o lote). `campos` é o esquema que o app mostra; `ler` traz a resposta do
+   * dono de volta ao texto canônico que `comTexto` entende, com os textos que vão sair (para a conferência de segredos),
+   * ou `nada` quando ele não marcou nada. Lança a frase em português se a volta não serve. Sem isto, o formulário tem um
+   * campo só, `texto`.
+   */
+  formulario?: {
+    campos: { type: "object"; properties: Record<string, Record<string, unknown>>; required?: string[] };
+    ler: (campos: Record<string, unknown>) => LeituraDoFormulario;
+  };
 }
+
+/** A resposta do dono lida de um formulário de vários campos: o texto canônico, os textos que saem e se algo foi editado; ou nada marcado. */
+export type LeituraDoFormulario = { texto: string; conferir: string[]; editado: boolean } | { nada: string };
 
 type Estado = "pendente" | "usado" | "cancelado" | "expirado";
 
@@ -114,6 +151,8 @@ export type Decisao =
       falhaNoEnvio?: boolean;
       /** Formulário: quem encerrou foi o próprio dono da conta (não é erro nem tentativa errada). */
       peloDono?: "recusou" | "fechou" | "desmarcou";
+      /** Formulário de vários campos: a frase própria de "desmarcou" (a do lote diz que todos os itens foram desmarcados). */
+      frase?: string;
       id?: string;
     };
 
@@ -328,18 +367,34 @@ export class Pedidos {
       return { ok: false, id: pedido.id, motivo: `${frase} Nada foi enviado; peça de novo.` };
     };
     if (pedido.edicao) {
-      const texto = resposta.campos.texto;
-      if (typeof texto !== "string") return encerrar("formulário aceito sem o texto", "O formulário voltou sem o texto.");
+      let lido: LeituraDoFormulario;
+      if (pedido.edicao.formulario) {
+        // Vários campos (o lote): quem lê é a ferramenta que montou o formulário.
+        try {
+          lido = pedido.edicao.formulario.ler(resposta.campos);
+        } catch (erro) {
+          return encerrar("campos do formulário recusados", erro instanceof Error ? erro.message : String(erro));
+        }
+      } else {
+        const texto = resposta.campos.texto;
+        if (typeof texto !== "string") return encerrar("formulário aceito sem o texto", "O formulário voltou sem o texto.");
+        lido = { texto, conferir: [texto], editado: texto !== pedido.previa.texto };
+      }
+      if ("nada" in lido) {
+        // O dono aceitou sem marcar nada (o lote todo desmarcado): é como recusar. Nada vai.
+        pedido.estado = "cancelado";
+        await this.#registrar(pedido, "cancelado", "formulario", { origem: "formulário sem nada marcado" });
+        return { ok: false, id: pedido.id, peloDono: "desmarcou", frase: lido.nada, motivo: `${lido.nada} Nada foi enviado.` };
+      }
       try {
         // As mesmas validações do texto editado no cartão (comTexto) e a conferência da prévia sobre o texto final.
-        const corpoNovo = pedido.edicao.comTexto(texto);
-        conferirTexto(texto);
+        const corpoNovo = pedido.edicao.comTexto(lido.texto);
+        for (const texto of lido.conferir) conferirTexto(texto);
         const guardado = congelar(structuredClone(corpoNovo));
         pedido.corpo = guardado;
         pedido.hash = sha256(JSON.stringify(guardado));
-        const textoAntes = pedido.previa.texto;
-        pedido.previa = { ...pedido.previa, texto };
-        pedido.editado = texto !== textoAntes;
+        pedido.previa = { ...pedido.previa, texto: lido.texto };
+        pedido.editado = lido.editado;
       } catch (erro) {
         return encerrar("texto do formulário recusado", erro instanceof Error ? erro.message : String(erro));
       }
@@ -428,7 +483,7 @@ export class Pedidos {
     pedido.estado = "usado";
     const inicio = this.#agora();
     try {
-      const resultado = await (pedido.enviar as Enviar<unknown>)(pedido.corpo);
+      const resultado = await (pedido.enviar as Enviar<unknown>)(pedido.corpo, { pedido: pedido.id });
       pedido.resultadoDoEnvio = resultado;
       // duracao_ms: do início do envio confirmado até aqui (em publicação em segundo plano, até a devolução do "processando").
       await this.#registrar(pedido, "enviado", caminho, { resultado, duracao_ms: this.#agora() - inicio, ...(codigo4 ? { codigo4 } : {}) });
@@ -448,7 +503,8 @@ export class Pedidos {
       ferramenta: pedido.ferramenta,
       alvo: pedido.previa.alvo,
       // Pedido de formulário: nunca o texto, só o tamanho (e a marca de editado).
-      ...(pedido.previa.texto !== undefined ? (pedido.formulario ? { caracteres: [...pedido.previa.texto].length } : { texto: pedido.previa.texto }) : {}),
+      // (O lote não tem texto de pedido: o que vale é o de cada item, que ele mesmo registra, só com o tamanho.)
+      ...(pedido.previa.texto !== undefined && !pedido.previa.lote ? (pedido.formulario ? { caracteres: [...pedido.previa.texto].length } : { texto: pedido.previa.texto }) : {}),
       ...(pedido.previa.registro !== undefined ? { descricao: pedido.previa.registro } : {}),
       ...(pedido.editado ? { editado: true } : {}),
       ...(caminho ? { confirmacao: caminho } : {}),

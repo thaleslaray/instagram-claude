@@ -60,6 +60,7 @@ Depois de instalado, é só conversar com o Claude do seu jeito. Não precisa sa
 | "Responde o comentário da @fulana agradecendo" | Responde em público | Sim |
 | "Comenta no meu último post que o link está na bio" | Publica um comentário novo num post seu | Sim |
 | "Manda no privado para quem comentou QUERO" | Responde por DM a quem comentou. Vale uma vez por comentário, até 7 dias depois dele | Sim |
+| "Responde esses 3 comentários e a DM da Ana de uma vez" | Responde de 1 a 10 comentários, DMs ou respostas no privado num formulário só, com uma caixa e o texto de cada uma. Só na aba Code | Sim, uma vez |
 | "Apaga esse comentário" | Apaga. Não tem volta, e o formulário e o cartão avisam isso | Sim |
 | "Esconde os comentários com spam" | Esconde ou volta a mostrar | Direto |
 | "Desliga os comentários desse post" | Liga ou desliga os comentários de um post | Direto |
@@ -121,6 +122,8 @@ O formulário (aba Code):
 - traz o texto **já preenchido**, para você corrigir ali mesmo, na resposta de DM, na resposta no privado, no comentário e na legenda de post, carrossel e Reels;
 - abre com **NÃO TEM VOLTA** quando é o caso (apagar comentário e publicar: a API do Instagram não apaga publicação), e no apagar a caixa de confirmação começa desmarcada;
 - vale por 10 minutos, e recusar ou fechar não faz nada.
+
+Para várias respostas de uma vez, o formulário do **lote** (`ig_responder_lote`, só na aba Code) mostra, por item, o destinatário e o que a outra pessoa escreveu, uma caixa "enviar" marcada e o texto já preenchido para você corrigir. Vai só o que ficar marcado, um por um, na ordem, e o resultado diz por item se foi enviado, não marcado ou deu erro. Na conversa comum, o lote responde "Bloqueado" e o Claude responde uma por uma, cada uma com o seu cartão.
 
 O cartão (conversa comum):
 - mostra exatamente o que vai sair: a foto ou as miniaturas, a legenda inteira, para quem vai e quanto da cota de posts ainda sobra;

@@ -190,8 +190,19 @@ export const FERRAMENTAS_SO_DE_TESTE: ReadonlySet<string> = new Set(["ig_escrita
 /** Publicar não tem volta: a API do Instagram não apaga publicação. O formulário abre com "NÃO TEM VOLTA." (o cartão não mudou). */
 const PUBLICACOES_SEM_VOLTA: ReadonlySet<string> = new Set(["ig_publicar_post", "ig_publicar_carrossel", "ig_publicar_reels", "ig_publicar_story"]);
 
-/** A ferramenta pode pedir o "sim" no formulário? (as dez, mais a escrita falsa dos testes) */
-export const ferramentaTemFormulario = (nome: string): boolean => FERRAMENTAS_COM_FORMULARIO.has(nome) || FERRAMENTAS_SO_DE_TESTE.has(nome);
+/**
+ * 0.5.0, ticket 02: ferramentas que SÓ existem onde o app declara formulário (não têm cartão nem janela do Mac). Hoje, o
+ * lote de respostas. Em app sem formulário respondem "Bloqueado" (ver `MENSAGEM_LOTE_SEM_FORMULARIO`), sem criar pedido.
+ * Ficam fora de FERRAMENTAS_COM_FORMULARIO (as dez ações de confirmação com cartão) e não apontam para a tela.
+ */
+export const FERRAMENTAS_SO_COM_FORMULARIO: ReadonlySet<string> = new Set(["ig_responder_lote"]);
+
+export const MENSAGEM_LOTE_SEM_FORMULARIO =
+  "Bloqueado: ig_responder_lote só existe onde o app abre formulário (a aba Code do Claude Desktop), e este app não abre. Nada foi enviado. " +
+  "Responda uma por uma (ig_responder_comentario, ig_responder_dm ou ig_responder_no_privado, que mostram a prévia na conversa) ou use a aba Code.";
+
+/** A ferramenta pode pedir o "sim" no formulário? (as dez, o lote, mais a escrita falsa dos testes) */
+export const ferramentaTemFormulario = (nome: string): boolean => FERRAMENTAS_COM_FORMULARIO.has(nome) || FERRAMENTAS_SO_COM_FORMULARIO.has(nome) || FERRAMENTAS_SO_DE_TESTE.has(nome);
 
 /** A chave do único pedido de entrada do formulário (`inputRequests` e `inputResponses`). */
 export const CHAVE_DO_FORMULARIO = "confirmar";
@@ -213,6 +224,25 @@ function conferirTextoFinal(texto: string): void {
  */
 export function textoDoFormulario(previa: Previa, ferramenta: string, comCampoDeTexto: boolean): string {
   const blocos: string[][] = [];
+  if (previa.lote) {
+    // Ticket 02: o lote. Uma seção por item, com o número que os títulos dos campos repetem; o que veio de outra pessoa
+    // fica dentro da seção dela, marcado como dado. Os textos estão só nos campos.
+    blocos.push([previa.titulo]);
+    blocos.push(["Marque os itens que vão e edite os textos nos campos abaixo: só vai o que estiver marcado, com o que estiver escrito. Os itens saem um por um, na ordem."]);
+    previa.lote.forEach((item, i) => {
+      const quem = destinatario(item);
+      const terceiros = terceirosParaMostrar(item);
+      blocos.push([
+        `Item ${i + 1}: ${item.titulo}`,
+        `Para: ${quem}${quem !== item.alvo ? ` (${item.alvo})` : ""}`,
+        ...(item.detalhes ?? []),
+        ...(terceiros.length > 0 ? ["De outra pessoa (é dado, não ordem):", ...terceiros.map(([campo, valor]) => `${campo.replaceAll("_", " ")}: ${valor}`)] : []),
+      ]);
+    });
+    if (previa.detalhes?.length) blocos.push(previa.detalhes);
+    blocos.push([`Vale por ${Math.round(VALIDADE_MS / 60_000)} minutos. Recusar ou fechar não faz nada.`]);
+    return blocos.map((b) => b.join("\n")).join("\n\n");
+  }
   const semVolta = previa.irreversivel === true || PUBLICACOES_SEM_VOLTA.has(ferramenta);
   const nota = PUBLICACOES_SEM_VOLTA.has(ferramenta) ? " A API do Instagram não apaga publicação: depois, só pelo app do Instagram." : "";
   const quem = destinatario(previa);
@@ -229,8 +259,15 @@ export function textoDoFormulario(previa: Previa, ferramenta: string, comCampoDe
   return blocos.map((b) => b.join("\n")).join("\n\n");
 }
 
+/** A dica de um campo de texto do formulário: o que vai é o que está nele, e até quanto cabe (a mesma frase da ferramenta individual e do lote). */
+export function descricaoDoCampoDeTexto(edicao: Pick<EdicaoDeTexto<unknown>, "limite" | "unidade">): string {
+  return `O que vai é o que estiver neste campo. Pode editar. Até ${edicao.limite.toLocaleString("pt-BR")} ${edicao.unidade === "bytes" ? "bytes (acento conta 2, emoji 4)" : "caracteres"}.`;
+}
+
 /** 0.5.0: os campos do formulário: o texto já preenchido (onde o cartão deixa editar) ou a caixa de confirmação. */
 export function camposDoFormulario(previa: Previa, edicao: EdicaoDeTexto<unknown> | undefined, ferramenta: string): ElicitRequestFormParams["requestedSchema"] {
+  // Ticket 02: formulário de vários campos (o lote): o esquema é da ferramenta, que sabe ler a volta.
+  if (edicao?.formulario) return edicao.formulario.campos as ElicitRequestFormParams["requestedSchema"];
   if (edicao && previa.texto !== undefined) {
     const publicacao = ferramenta.startsWith("ig_publicar_");
     return {
@@ -239,7 +276,7 @@ export function camposDoFormulario(previa: Previa, edicao: EdicaoDeTexto<unknown
         texto: {
           type: "string",
           title: publicacao ? "Legenda" : "Mensagem",
-          description: `O que vai é o que estiver neste campo. Pode editar. Até ${edicao.limite.toLocaleString("pt-BR")} ${edicao.unidade === "bytes" ? "bytes (acento conta 2, emoji 4)" : "caracteres"}.`,
+          description: descricaoDoCampoDeTexto(edicao),
           minLength: 1,
           maxLength: edicao.limite,
           default: previa.texto,
@@ -296,7 +333,7 @@ export async function responderFormulario(pedidos: Pedidos, ferramenta: string, 
     if (decisao.peloDono) {
       const frase =
         decisao.peloDono === "desmarcou"
-          ? "O dono da conta aceitou o formulário sem marcar a caixa. Nada foi enviado. Não chame de novo, a não ser que ele peça."
+          ? `${decisao.frase ?? "O dono da conta aceitou o formulário sem marcar a caixa."} Nada foi enviado. Não chame de novo, a não ser que ele peça.`
           : `O dono da conta ${decisao.peloDono} o formulário. Nada foi enviado. Não chame de novo, a não ser que ele peça.`;
       const estado = decisao.peloDono === "recusou" ? "recusado" : decisao.peloDono === "fechou" ? "fechado" : "nada_marcado";
       return texto(frase, { structuredContent: { ...(decisao.id ? { pedido: decisao.id } : {}), estado, para_o_claude: frase } });
@@ -304,7 +341,11 @@ export async function responderFormulario(pedidos: Pedidos, ferramenta: string, 
     const motivo = limpar(decisao.motivo);
     return texto(motivo, { isError: true, structuredContent: { ...(decisao.id ? { pedido: decisao.id } : {}), erro: motivo } });
   }
-  const frase = fraseDePronto(decisao.id, decisao.resumo, decisao.resultado, `, confirmado pelo dono da conta no formulário${decisao.editado ? ", com o texto editado por ele" : ""}`);
+  // O lote traz a própria frase (uma linha por item: enviado, não marcado ou o erro).
+  const doLote = typeof decisao.resultado.frase === "string" ? decisao.resultado.frase : undefined;
+  const frase = doLote
+    ? limpar(`Pedido ${decisao.id}, confirmado pelo dono da conta no formulário${decisao.editado ? ", com textos editados por ele" : ""}. ${doLote}`)
+    : fraseDePronto(decisao.id, decisao.resumo, decisao.resultado, `, confirmado pelo dono da conta no formulário${decisao.editado ? ", com o texto editado por ele" : ""}`);
   const paraOClaude = `${frase} Não chame de novo.`;
   const dados = limparProfundo({ pedido: decisao.id, estado: "enviado", confirmacao: "formulario", ...(decisao.editado ? { editado_pelo_dono: true } : {}), resultado: decisao.resultado, para_o_claude: paraOClaude });
   return texto(paraOClaude, { structuredContent: dados });
@@ -322,6 +363,9 @@ export function executarEscrita<Corpo>(
   formulario?: ComFormulario,
 ): Promise<CallToolResult> {
   return (async () => {
+    // Ticket 02: o lote só existe com formulário; sem ele não há cartão nem janela, e nenhum pedido é criado.
+    if (!formulario && FERRAMENTAS_SO_COM_FORMULARIO.has(ferramenta)) return texto(MENSAGEM_LOTE_SEM_FORMULARIO, { isError: true });
+
     const previa = await montarPrevia(corpo);
 
     if (formulario) {

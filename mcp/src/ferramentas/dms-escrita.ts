@@ -13,7 +13,7 @@ import type { McpServer } from "@modelcontextprotocol/server";
 import * as z from "zod/v4";
 import { executarEscritaDireta } from "../escrita-direta.ts";
 import { IdSchema, IgsidSchema, expandirCaminho, nomeDaConta } from "./comum.ts";
-import type { Previa } from "../confirmacao.ts";
+import type { Preparo, Previa } from "../confirmacao.ts";
 import type { Contexto } from "../contexto.ts";
 import { janelaDoUsuario, type Janela } from "../janela.ts";
 import { conferirExtensaoDaUrl, validarArquivoDeDm, type TipoDeAnexo } from "../midia-dm.ts";
@@ -45,7 +45,7 @@ interface JanelaAberta {
 }
 
 /** Acha a conversa e confere a janela de 24 h. Recusa sem nada enviado e sem abrir confirmação. */
-async function exigirJanelaAberta(ctx: Contexto, usuarioId: string, signal: AbortSignal): Promise<JanelaAberta> {
+export async function exigirJanelaAberta(ctx: Contexto, usuarioId: string, signal: AbortSignal): Promise<JanelaAberta> {
   const achada = await janelaDoUsuario(ctx, usuarioId, { signal });
   if (!achada.encontrada) {
     throw new Error("Não achei conversa com essa pessoa nas 100 mais recentes. A Meta só deixa responder quem já escreveu para a conta. Nada foi enviado.");
@@ -112,6 +112,45 @@ function urlHttpsValida(bruta: string): URL {
   return url;
 }
 
+/**
+ * Valida e monta tudo de `ig_responder_dm` (a ferramenta e o lote usam esta mesma função): o texto, a conversa e a janela de
+ * 24 h (fechada: recusa), e a prévia. `reconferir` (só o lote usa) olha a janela de novo logo antes de enviar o item.
+ */
+export async function prepararRespostaDeDm(ctx: Contexto, args: { usuario_id: string; texto: string }, signal: AbortSignal): Promise<Preparo<CorpoDeDm>> {
+  conferirTextoDeDm(args.texto);
+
+  const alvo = await exigirJanelaAberta(ctx, args.usuario_id, signal);
+  const corpo: CorpoDeDm = { recipient: { id: alvo.usuario_id }, message: { text: args.texto } };
+  return {
+    corpo,
+    previa: (c): Previa => {
+      const texto = "text" in c.message ? c.message.text : "";
+      return {
+        titulo: `Responder DM em nome de ${nomeDaConta(ctx)}`,
+        conta: nomeDaConta(ctx),
+        alvo: `IGSID ${alvo.usuario_id}`,
+        ...(alvo.username ? { conteudo_de_terceiros: { username: `@${alvo.username}` } } : {}),
+        texto,
+        detalhes: [`Janela aberta até ${dataLocal.format(new Date(alvo.janela.ate))}`, `Tamanho: ${Buffer.byteLength(texto, "utf8")} de ${LIMITE_DE_TEXTO_BYTES} bytes`],
+        botao: "Enviar",
+      };
+    },
+    enviar: (c) => ctx.graph.post<Record<string, unknown>>(caminhoDeEnvio(ctx), c as unknown as Record<string, unknown>),
+    edicao: {
+      limite: LIMITE_DE_TEXTO_BYTES,
+      unidade: "bytes" as const,
+      comTexto: (novo: string): CorpoDeDm => {
+        conferirTextoDeDm(novo);
+        return { recipient: corpo.recipient, message: { text: novo } };
+      },
+    },
+    // O sinal da primeira chamada já acabou quando o dono responde: a reconferência usa um sinal só dela.
+    reconferir: async () => {
+      await exigirJanelaAberta(ctx, args.usuario_id, new AbortController().signal);
+    },
+  };
+}
+
 export function registrarDmsEscrita(server: McpServer, ctx: Contexto): void {
   registrarEscrita(
     server,
@@ -129,31 +168,8 @@ export function registrarDmsEscrita(server: McpServer, ctx: Contexto): void {
       }),
     },
     async (args, mcp, escrever) => {
-      conferirTextoDeDm(args.texto);
-
-      const alvo = await exigirJanelaAberta(ctx, args.usuario_id, mcp.mcpReq.signal);
-      const corpo: CorpoDeDm = { recipient: { id: alvo.usuario_id }, message: { text: args.texto } };
-      const montarPrevia = (c: CorpoDeDm): Previa => {
-        const texto = "text" in c.message ? c.message.text : "";
-        return {
-          titulo: `Responder DM em nome de ${nomeDaConta(ctx)}`,
-          conta: nomeDaConta(ctx),
-          alvo: `IGSID ${alvo.usuario_id}`,
-          ...(alvo.username ? { conteudo_de_terceiros: { username: `@${alvo.username}` } } : {}),
-          texto,
-          detalhes: [`Janela aberta até ${dataLocal.format(new Date(alvo.janela.ate))}`, `Tamanho: ${Buffer.byteLength(texto, "utf8")} de ${LIMITE_DE_TEXTO_BYTES} bytes`],
-          botao: "Enviar",
-        };
-      };
-      const edicao = {
-        limite: LIMITE_DE_TEXTO_BYTES,
-        unidade: "bytes" as const,
-        comTexto: (novo: string): CorpoDeDm => {
-          conferirTextoDeDm(novo);
-          return { recipient: corpo.recipient, message: { text: novo } };
-        },
-      };
-      return escrever("ig_responder_dm", corpo, montarPrevia, (c) => ctx.graph.post<Record<string, unknown>>(caminhoDeEnvio(ctx), c as unknown as Record<string, unknown>), edicao);
+      const p = await prepararRespostaDeDm(ctx, args, mcp.mcpReq.signal);
+      return escrever("ig_responder_dm", p.corpo, p.previa, p.enviar, p.edicao);
     },
   );
 

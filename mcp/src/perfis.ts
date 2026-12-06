@@ -45,6 +45,7 @@ export const GRUPO_DA_FERRAMENTA: Readonly<Record<string, Grupo>> = {
   ig_listar_respostas: "comentarios",
   ig_responder_comentario: "comentarios",
   ig_responder_no_privado: "comentarios",
+  ig_responder_lote: "comentarios",
   ig_comentar_midia: "comentarios",
   ig_esconder_comentario: "comentarios",
   ig_apagar_comentario: "comentarios",
@@ -63,6 +64,15 @@ export const GRUPO_DA_FERRAMENTA: Readonly<Record<string, Grupo>> = {
  */
 const GRUPOS_EXTRAS: Readonly<Record<string, readonly Grupo[]>> = {
   ig_responder_no_privado: ["dms"],
+  ig_responder_lote: ["dms"],
+};
+
+/**
+ * Grupos que o PERFIL também precisa ter para a ferramenta existir. `ig_responder_lote` responde a comentários e a DMs:
+ * num perfil sem `dms` (publicar), ela some, em vez de deixar mandar DM por um caminho que o perfil tirou.
+ */
+const GRUPOS_EXIGIDOS_NO_PERFIL: Readonly<Record<string, readonly Grupo[]>> = {
+  ig_responder_lote: ["comentarios", "dms"],
 };
 
 const GRUPOS_DO_PERFIL: Record<Perfil, readonly Grupo[]> = {
@@ -113,6 +123,7 @@ export function permite(politica: Politica, nome: string, anotacoes: ToolAnnotat
   const grupo = GRUPO_DA_FERRAMENTA[nome];
   if (grupo === undefined) return politica.perfil === "completo" || (politica.perfil === "leitura" && leitura);
   if (!politica.grupos.has(grupo)) return false;
+  if ((GRUPOS_EXIGIDOS_NO_PERFIL[nome] ?? []).some((g) => !politica.grupos.has(g))) return false;
   // Sem escrita não há cartão: ig_estado_pedido_tela (leitura, mas só da tela) não faz sentido no perfil `leitura`.
   if (grupo === "confirmacao" && politica.perfil === "leitura") return false;
   return leitura || ![grupo, ...(GRUPOS_EXTRAS[nome] ?? [])].some((g) => politica.soLeitura.has(g));

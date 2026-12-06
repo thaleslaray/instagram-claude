@@ -9,7 +9,7 @@ import { getUiCapability } from "@modelcontextprotocol/ext-apps/server";
 import { createHash } from "node:crypto";
 import type { RetornoDoFormulario } from "./confirmacao.ts";
 import type { Contexto } from "./contexto.ts";
-import { executarEscrita, ferramentaTemFormulario, responderFormulario, URI_TELA, type Escrever } from "./escrita.ts";
+import { executarEscrita, FERRAMENTAS_SO_COM_FORMULARIO, ferramentaTemFormulario, responderFormulario, URI_TELA, type Escrever } from "./escrita.ts";
 import { limpar } from "./segredos.ts";
 import type { Pagina } from "./graph.ts";
 
@@ -167,7 +167,8 @@ export function registrarLeitura<Entrada extends StandardSchemaWithJSON, Saida e
  * 0.5.0: o "sim" é pedido, nesta ordem, no formulário do app (se o app o declara), no cartão (se declara tela) ou na
  * janela do Mac. A volta de um formulário (com `requestState`) não roda a ferramenta de novo: vai direto ao pedido.
  * Toda ferramenta de escrita aponta para a tela de confirmação (`_meta.ui.resourceUri`), em qualquer app.
- * O servidor não sobe se uma ferramenta que usa `escrever` ficar fora de FERRAMENTAS_COM_FORMULARIO.
+ * O servidor não sobe se uma ferramenta que usa `escrever` ficar fora de FERRAMENTAS_COM_FORMULARIO (ou de
+ * FERRAMENTAS_SO_COM_FORMULARIO, as que só existem com formulário, como o lote).
  */
 export function registrarEscrita<Entrada extends StandardSchemaWithJSON, Saida extends StandardSchemaWithJSON>(
   server: McpServer,
@@ -195,7 +196,8 @@ export function registrarEscrita<Entrada extends StandardSchemaWithJSON, Saida e
         executarEscrita(ctx, () => clienteTemTela(server, mcp), ferramenta, corpo, montarPrevia, enviar, edicao, temFormulario ? formulario : undefined);
       return manipulador(args, mcp, escrever);
     },
-    metaDaTela(),
+    // O lote (só formulário) não tem cartão: não aponta para a tela.
+    FERRAMENTAS_SO_COM_FORMULARIO.has(nome) ? undefined : metaDaTela(),
   );
 }
 
