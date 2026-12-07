@@ -85,6 +85,27 @@ export async function montar(opcoes: OpcoesMontagem = {}): Promise<Montagem> {
   };
 }
 
+/**
+ * 0.8.0: uma SEGUNDA cópia do servidor sobre os mesmos arquivos da montagem (a mesma pasta temporária): é o que o Claude Desktop e o
+ * Claude Code, ou duas sessões, são. Serve para provar que a autorização sobrevive a "reiniciar" (um contexto novo lê o arquivo) e
+ * que duas cópias dividem o arquivo sem passar do limite. Não abre outra Graph falsa: usa a da montagem.
+ */
+export function outraCopia(m: Montagem, opcoes: { agora?: () => number } = {}): Contexto {
+  const ctx = criarContexto(m.config, m.graph, m.ctx.cofre, null, criarEspacador({ intervaloMs: 0 }), {
+    espacadorEnvio: criarEspacador({ intervaloMs: 0 }),
+    espacadorEnvioMidia: criarEspacador({ intervaloMs: 0 }),
+    espacadorComentarios: criarEspacador({ intervaloMs: 0 }),
+    caminhoRegistro: m.caminhoRegistro,
+    caminhoPrivados: m.caminhoPrivados,
+    caminhoPublicacoes: m.caminhoPublicacoes,
+    caminhoAutorizacao: m.caminhoAutorizacao,
+    executar: executorQueFalha,
+    ...(opcoes.agora ? { agora: opcoes.agora } : {}),
+  });
+  ctx.conta.arroba = m.ctx.conta.arroba;
+  return ctx;
+}
+
 export interface OpcoesCliente {
   /** Ferramentas só dos testes (ex.: uma escrita falsa). */
   extras?: readonly RegistroExtra[];

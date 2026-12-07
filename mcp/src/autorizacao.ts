@@ -187,9 +187,11 @@ export class Autorizacoes {
         respondidas: [],
         reservas: [],
       };
+      const retrato = this.#retrato(nova, agora);
+      this.#ultimo = retrato;
       return {
         gravar: nova,
-        resultado: this.#retrato(nova, agora),
+        resultado: retrato,
         eventos: [
           ...(anteriorAtiva ? [{ evento: "autorizacao_encerrada", autorizacao: g.id, motivo: "substituida", usadas: usadasDe(g), limite: g.limite }] : []),
           {

@@ -1,4 +1,4 @@
-// Nenhum teste pode gravar nos arquivos reais do Thales (cota de publicação, registro de ações, privados.json).
+// Nenhum teste pode gravar nos arquivos reais do Thales (cota de publicação, registro de ações, privados.json, autorizacao.json).
 import assert from "node:assert/strict";
 import { readdirSync, readFileSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
@@ -13,7 +13,7 @@ describe("isolamento dos testes", () => {
   it("a montagem comum aponta todo arquivo de estado para a pasta temporária", async () => {
     const m = await montar();
     try {
-      const caminhos = [m.ctx.registro.caminho, m.ctx.caminhoPrivados, estadoDePublicacao(m.ctx).contagem.caminho];
+      const caminhos = [m.ctx.registro.caminho, m.ctx.caminhoPrivados, estadoDePublicacao(m.ctx).contagem.caminho, m.ctx.autorizacoes.caminho];
       for (const c of caminhos) {
         assert.ok(resolve(c).startsWith(resolve(tmpdir())), `${c} não está em ${tmpdir()}`);
         assert.ok(!resolve(c).startsWith(join(homedir(), "Library")), `${c} está em ~/Library`);
