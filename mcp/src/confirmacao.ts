@@ -61,6 +61,25 @@ export interface Previa {
    * Sem ele, o corpo é montado a partir do título, do alvo, do texto e dos detalhes.
    */
   corpoDoFormulario?: string;
+  /**
+   * 0.8.2: o que o dono lê no formulário, já enxuto (para quem, o quê, o aviso que muda a decisão). Só o formulário lê isto: o
+   * cartão, a janela do Mac e o registro não mudam. Sem ele, o corpo cai no formato antigo (só as prévias de teste).
+   */
+  formulario?: PreviaDoFormulario;
+}
+
+/** O que uma prévia diz ao dono no formulário. Nenhum número interno (IGSID, id de comentário, de mídia ou de pedido). */
+export interface PreviaDoFormulario {
+  /** As linhas do corpo, em blocos (uma linha em branco entre blocos). */
+  blocos?: string[][];
+  /** Avisos que mudam a decisão, uma linha cada, no fim do corpo. */
+  avisos?: string[];
+  /** Título do campo de texto, ou da caixa quando não há texto ("Mensagem", "Legenda", "Apagar comentário"). */
+  campo?: string;
+  /** Lote: quem recebe (`@fulano`), para o título da caixa do item. */
+  quem?: string;
+  /** Lote: a linha que situa o item (`@fulano comentou: "…"`), só em item de comentário. */
+  contexto?: string;
 }
 
 /** O que o envio sabe do pedido que o chamou (o lote grava uma linha por item no registro, com o id do pedido). */

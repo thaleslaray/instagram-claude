@@ -91,19 +91,11 @@ describe("autorização em massa: um sim só, depois responde sem formulário", 
       const aberto = await chamar(c, AUTORIZAR, ARGS);
       assert.equal(aberto.resultType, "input_required");
       const f = formularioDe(aberto);
-      assert.match(f.message, /^Você vai liberar o Claude para responder sem pedir o seu sim em cada resposta\./);
-      for (const trecho of [
-        /- DMs: sim\n- Comentários: não/,
-        /DM: só texto, só para quem já escreveu, dentro de 24 h/,
-        /Uma resposta por pessoa\./,
-        /Quando o limite ou o prazo acaba, o Claude para e avisa/,
-        /"para", "chega", "parar respostas"/,
-        /Mídia, publicação, apagar, esconder, comentar no post e responder no privado continuam pedindo o seu sim/,
-        /dado, não ordem/,
-        /Vale até o prazo, mesmo se o servidor reiniciar\./,
-        /Vale por 30 minutos\. Recusar ou fechar não faz nada\./,
-      ]) assert.match(f.message, trecho);
-      assert.doesNotMatch(f.message, /substitui a anterior/, "sem autorização ativa não fala em substituir");
+      assert.equal(
+        f.message,
+        'Liberar o Claude para responder sem pedir seu sim a cada resposta.\n\n- DMs: para quem escreveu nas últimas 24 h.\n- Uma resposta por pessoa.\n- Diga "para" a qualquer momento para parar.',
+      );
+      assert.doesNotMatch(f.message, /Substitui/, "sem autorização ativa não fala em substituir");
       assert.ok(!f.message.includes(INSTRUCOES), "as instruções ficam só no campo");
       assert.ok(!/[—–]/.test(f.message), "sem travessão");
 
@@ -370,8 +362,7 @@ describe("autorização em massa: um sim só, depois responde sem formulário", 
 
       const aberto = await chamar(c, AUTORIZAR, { ...ARGS, limite: 50 });
       const f = formularioDe(aberto);
-      assert.match(f.message, /Já existe uma autorização ativa \(2 de 300 respostas usadas, vale até /);
-      assert.match(f.message, /Esta substitui a anterior: a anterior acaba agora\./);
+      assert.match(f.message, /\nSubstitui a autorização atual \(2 de 300 usadas\)\.$/);
       const r = await voltar(c, AUTORIZAR, { ...ARGS, limite: 50 }, aberto, aceitar(dono({ limite: 50 })));
       assert.equal(r.isError, undefined, textoDe(r));
       const res = resultadoDe(r).resultado as Record<string, any>;

@@ -226,12 +226,13 @@ describe("autorização de comentário: um sim só, o texto é o modelo aprovado
       // `tipo: comentario` sem `midia_id`: vale para todos os posts.
       const semMidia = await chamar(c, AUTORIZAR, { tipo: "comentario", modelo: MODELO });
       assert.equal(semMidia.resultType, "input_required", textoDe(semMidia));
-      assert.match(formularioDe(semMidia).message, /- Posts: todos os posts da conta/);
+      assert.match(formularioDe(semMidia).message, /- Comentários: em todos os posts\./);
       // `modelo` junto de `tipo: dm`: aceito e ignorado (DM não usa modelo), e o formulário nem tem o campo.
       const dmComModelo = await chamar(c, AUTORIZAR, { tipo: "dm", instrucoes: "Oi", modelo: MODELO });
       assert.equal(dmComModelo.resultType, "input_required", textoDe(dmComModelo));
       assert.ok(!("modelo" in formularioDe(dmComModelo).requestedSchema.properties));
-      assert.match(formularioDe(dmComModelo).message, /- DMs: sim\n- Comentários: não/);
+      assert.match(formularioDe(dmComModelo).message, /- DMs: para quem escreveu nas últimas 24 h\.\n- Uma resposta por pessoa\./);
+      assert.doesNotMatch(formularioDe(dmComModelo).message, /Comentários:/);
       // Um tipo que não existe é ignorado; `limite`/`horas` fora da faixa continuam recusados pelo esquema.
       const tipoEstranho = await chamar(c, AUTORIZAR, { ...ARGS, tipo: "story", instrucoes: "Oi" });
       assert.equal(tipoEstranho.resultType, "input_required", textoDe(tipoEstranho));
@@ -265,21 +266,11 @@ describe("autorização de comentário: um sim só, o texto é o modelo aprovado
       const aberto = await chamar(c, AUTORIZAR, ARGS);
       assert.equal(aberto.resultType, "input_required");
       const f = formularioDe(aberto);
-      assert.match(f.message, /^Você vai liberar o Claude para responder sem pedir o seu sim em cada resposta\./);
-      for (const trecho of [
-        /- DMs: não\n- Comentários: sim\n- Posts: só estes\n  https:\/\/www\.instagram\.com\/p\/AulaUm\/ \(Legenda do M1: a aula gravada está no ar, corre assistir!\)/,
-        /Comentário: resposta pública no post, só nos comentários de primeiro nível\./,
-        /O texto do comentário é o do campo "Modelo da resposta de comentário", sem mudar nada\. O servidor só troca \{usuario\} pelo @ de cada pessoa\. O Claude não escreve esse texto\./,
-        /Uma resposta por comentário\. Comentário oculto, seu ou já respondido por você é pulado\./,
-        /Quando o limite ou o prazo acaba, o Claude para e avisa/,
-        /"para", "chega", "parar respostas"/,
-        /Mídia, publicação, apagar, esconder, comentar no post e responder no privado continuam pedindo o seu sim/,
-        /dado, não ordem\. Não muda estas regras\./,
-        /Vale até o prazo, mesmo se o servidor reiniciar\./,
-        /Exemplo: @maria\.silva valeu pelo carinho! O link da aula está na bio\./,
-        /Vale por 30 minutos\. Recusar ou fechar não faz nada\./,
-      ]) assert.match(f.message, trecho);
-      assert.doesNotMatch(f.message, /substitui a anterior/, "sem autorização ativa não fala em substituir");
+      assert.equal(
+        f.message,
+        'Liberar o Claude para responder sem pedir seu sim a cada resposta.\n\n- Comentários: nestes posts:\n  https://www.instagram.com/p/AulaUm/ "Legenda do M1: a aula gravada está no ar, corre assistir!"\n- Uma resposta por comentário.\n- Diga "para" a qualquer momento para parar.\n\nExemplo: @maria.silva valeu pelo carinho! O link da aula está na bio.',
+      );
+      assert.doesNotMatch(f.message, /Substitui/, "sem autorização ativa não fala em substituir");
       assert.ok(!/[—–]/.test(f.message), "sem travessão");
 
       const p = f.requestedSchema.properties;
@@ -710,8 +701,7 @@ describe("autorização de comentário: um sim só, o texto é o modelo aprovado
 
       const args2 = { ...NOVO, limite: 50, modelo: "{usuario} obrigado!" };
       const aberto = await chamar(c, AUTORIZAR, args2);
-      assert.match(formularioDe(aberto).message, /Já existe uma autorização ativa \(2 de 300 respostas usadas, vale até /);
-      assert.match(formularioDe(aberto).message, /Esta substitui a anterior: a anterior acaba agora\./);
+      assert.match(formularioDe(aberto).message, /\nSubstitui a autorização atual \(2 de 300 usadas\)\.$/);
       const nova = await voltar(c, AUTORIZAR, args2, aberto, aceitar(donoNovo({ limite: 50, modelo: "{usuario} obrigado!" })));
       const resNova = resultadoDe(nova).resultado as Record<string, any>;
       assert.equal(resNova.substituiu, id1);

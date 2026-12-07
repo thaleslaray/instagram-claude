@@ -9,8 +9,8 @@ import { tmpdir } from "node:os";
 import { basename, join } from "node:path";
 import type { McpServer } from "@modelcontextprotocol/server";
 import * as z from "zod/v4";
-import { expandirCaminho, nomeDaConta } from "./comum.ts";
-import type { EdicaoDeTexto, Previa } from "../confirmacao.ts";
+import { AVISO_DE_TAMANHO, expandirCaminho, nomeDaConta, pertoDoLimite } from "./comum.ts";
+import type { EdicaoDeTexto, Previa, PreviaDoFormulario } from "../confirmacao.ts";
 import type { Contexto } from "../contexto.ts";
 import { ErroUploadcareNaoConfigurado, exigirHospedagem } from "../hospedagem.ts";
 import { TETO_MINIATURAS_CARACTERES } from "../escrita.ts";
@@ -115,6 +115,8 @@ interface ItemPreparado {
   /** Caminho local, para a miniatura. */
   paraMiniatura?: string;
   detalhe: string;
+  /** Duração do vídeo local, quando o ffprobe a leu (só o formulário a mostra). */
+  segundos?: number;
 }
 
 const formatarKB = (bytes: number): string => (bytes >= 1024 * 1024 ? `${(bytes / 1024 / 1024).toFixed(1).replace(".", ",")} MB` : `${Math.max(1, Math.round(bytes / 1024))} KB`);
@@ -232,6 +234,7 @@ async function prepararItem(
       erros,
       avisos,
       detalhe: `${nome}: ${base} · vídeo ${video} · ${formatarKB(tamanho)}${segundos === null ? "" : ` · ${Math.round(segundos)} s`}`,
+      ...(segundos !== null ? { segundos } : {}),
     };
   }
 
@@ -403,6 +406,45 @@ function detalhesDaLegenda(a: AnaliseDaLegenda, legenda: string | undefined): st
   return [linhaDaJanelaDoFeed(a), ...a.avisos.map((aviso) => `Aviso: ${aviso}`)];
 }
 
+
+// ---------------------------------------------------------------- o texto do formulário (0.8.2)
+
+const AVISO_SEM_VOLTA = "Depois de publicado, só dá para apagar pelo app do Instagram.";
+const COTA_PERTO_DO_FIM = 0.9;
+
+/** Marcações, colaboradores e local, uma linha cada, só se houver. O local só tem o ID (a prévia não traz o nome). */
+function linhasDeExtrasDoFormulario(c: CorpoDePublicacao): string[] {
+  return [
+    ...(c.marcacoes?.length ? [`Marca: ${c.marcacoes.map((m) => `@${m.usuario}`).join(", ")}`] : []),
+    ...(c.colaboradores?.length ? [`Colaboradores: ${c.colaboradores.map((u) => `@${u}`).join(", ")}`] : []),
+    ...(c.local_id ? [`Local: ${c.local_id}`] : []),
+  ];
+}
+
+/** "A imagem vem de um link e não foi conferida." Com `de`, diz de qual item. */
+function avisoDeLink(item: ItemDePublicacao, de?: string): string {
+  const video = item.tipo === "VIDEO";
+  return `${video ? "O vídeo" : "A imagem"}${de ? ` ${de}` : ""} vem de um link e não foi conferid${video ? "o" : "a"}.`;
+}
+
+/** Os avisos que mudam a decisão de publicar: cota quase cheia, mídia por link, legenda que o Instagram cortaria, texto perto do limite. */
+function avisosDaPublicacao(opcoes: { cota: Cota; legenda: AnaliseDaLegenda; c: CorpoDePublicacao; preparados: ItemPreparado[]; capa?: ItemPreparado | undefined; deItem?: boolean }): string[] {
+  const { cota, legenda, c, preparados, capa, deItem } = opcoes;
+  const porItem = (p: ItemPreparado, i: number): string[] => (p.item.origem === "url" ? [avisoDeLink(p.item, deItem ? `do item ${i + 1}` : undefined)] : p.avisos);
+  return [
+    ...(cota.usadas >= cota.total * COTA_PERTO_DO_FIM ? [`Cota: ${cota.usadas} de ${cota.total} posts nas últimas 24 h.`] : []),
+    ...preparados.flatMap(porItem),
+    ...(capa ? (capa.item.origem === "url" ? ["A capa vem de um link e não foi conferida."] : capa.avisos) : []),
+    ...(legenda.hashtags > LIMITES.hashtagsDoApp && legenda.hashtags <= LIMITES.hashtagsMaximo ? [`A legenda tem ${legenda.hashtags} hashtags; o Instagram limita o app a ${LIMITES.hashtagsDoApp}.`] : []),
+    ...(c.legenda && pertoDoLimite(legenda.caracteres, LIMITES.legendaCaracteres) ? [AVISO_DE_TAMANHO] : []),
+  ];
+}
+
+/** O formulário de uma publicação: o que vai, a nota de que não tem volta, as marcações, e os avisos. */
+function formularioDaPublicacao(oQueVai: string, c: CorpoDePublicacao, avisos: string[], comLegenda: boolean): PreviaDoFormulario {
+  return { blocos: [[oQueVai], [AVISO_SEM_VOLTA, ...linhasDeExtrasDoFormulario(c)]], avisos, ...(comLegenda ? { campo: "Legenda" } : {}) };
+}
+
 // ---------------------------------------------------------------- registro das ferramentas
 
 export function registrarPublicacao(server: McpServer, ctx: Contexto): void {
@@ -462,6 +504,7 @@ export function registrarPublicacao(server: McpServer, ctx: Contexto): void {
         ],
         arquivos: c.itens.map((item) => ondeEsta("Imagem", item)),
         botao: "Publicar",
+        formulario: formularioDaPublicacao(`Publicar foto no feed: ${c.itens[0]!.nome}.`, c, avisosDaPublicacao({ cota, legenda: analisarLegenda(c.legenda), c, preparados: [preparado] }), true),
         ...(miniaturas.length > 0 ? { miniaturas } : {}),
       });
       return escrever("ig_publicar_post", corpo, montarPrevia, (c) => publicarConfirmado(ctx, "ig_publicar_post", c), edicaoDaLegenda(corpo));
@@ -526,6 +569,12 @@ export function registrarPublicacao(server: McpServer, ctx: Contexto): void {
         ],
         arquivos: c.itens.map((item, i) => ondeEsta(`Item ${i + 1}`, item)),
         botao: "Publicar",
+        formulario: formularioDaPublicacao(
+          `Publicar carrossel com ${c.itens.length} itens: ${c.itens.slice(0, 3).map((i) => i.nome).join(", ")}${c.itens.length > 3 ? ` e mais ${c.itens.length - 3}` : ""}.`,
+          c,
+          avisosDaPublicacao({ cota, legenda: analisarLegenda(c.legenda), c, preparados, deItem: true }),
+          true,
+        ),
         ...(miniaturas.length > 0 ? { miniaturas } : {}),
       });
       return escrever("ig_publicar_carrossel", corpo, montarPrevia, (c) => publicarConfirmado(ctx, "ig_publicar_carrossel", c), edicaoDaLegenda(corpo));
@@ -594,6 +643,12 @@ export function registrarPublicacao(server: McpServer, ctx: Contexto): void {
         ],
         arquivos: [...c.itens.map((item) => ondeEsta("Vídeo", item)), ...(c.capa ? [ondeEsta("Capa", c.capa)] : [])],
         botao: "Publicar",
+        formulario: formularioDaPublicacao(
+          `Publicar Reels: ${c.itens[0]!.nome}${video.segundos !== undefined ? ` (${Math.round(video.segundos)} s)` : ""}.`,
+          c,
+          avisosDaPublicacao({ cota, legenda: analisarLegenda(c.legenda), c, preparados: [video], capa }),
+          true,
+        ),
         ...(miniaturas.length > 0 ? { miniaturas } : {}),
       });
       return escrever("ig_publicar_reels", corpo, montarPrevia, (c) => publicarConfirmado(ctx, "ig_publicar_reels", c), edicaoDaLegenda(corpo));
@@ -647,6 +702,7 @@ export function registrarPublicacao(server: McpServer, ctx: Contexto): void {
         ],
         arquivos: c.itens.map((item) => ondeEsta("Mídia", item)),
         botao: "Publicar",
+        formulario: formularioDaPublicacao(`Publicar story: ${c.itens[0]!.nome}.`, c, avisosDaPublicacao({ cota, legenda: analisarLegenda(undefined), c, preparados: [midia] }), false),
         ...(miniaturas.length > 0 ? { miniaturas } : {}),
       });
       return escrever("ig_publicar_story", corpo, montarPrevia, (c) => publicarConfirmado(ctx, "ig_publicar_story", c));

@@ -25,7 +25,7 @@ import type { McpServer } from "@modelcontextprotocol/server";
 import * as z from "zod/v4";
 import type { EdicaoDeTexto, LeituraDoFormulario, Preparo, Previa } from "../confirmacao.ts";
 import type { Contexto } from "../contexto.ts";
-import { descricaoDoCampoDeTexto, mensagemSemFormulario } from "../escrita.ts";
+import { mensagemSemFormulario } from "../escrita.ts";
 import { clienteTemFormulario, registrarEscrita } from "../respostas.ts";
 import { LimiteDePrivadosPorHora, MAX_CARACTERES_COMENTARIO, prepararRespostaDeComentario, prepararRespostaNoPrivado, TextoDeComentarioSchema } from "./comentarios.ts";
 import { IdSchema, IgsidSchema, nomeDaConta, semNada } from "./comum.ts";
@@ -36,7 +36,7 @@ export const MAXIMO_DE_ITENS_DO_LOTE = 15;
 /** Folga do JSON da decisão (marcas, aspas, escapes) acima do maior lote possível. */
 const LIMITE_DA_DECISAO = MAXIMO_DE_ITENS_DO_LOTE * MAX_CARACTERES_COMENTARIO * 6 + 10_000;
 
-type TipoDeItem = "comentario" | "dm" | "privado";
+export type TipoDeItem = "comentario" | "dm" | "privado";
 
 /** Como o item aparece nos títulos dos campos e nas frases. */
 const ROTULO_DO_TIPO: Record<TipoDeItem, string> = { comentario: "resposta pública", dm: "DM", privado: "resposta no privado" };
@@ -117,17 +117,39 @@ export function lerDecisao(texto: string): { enviar: boolean[]; textos: string[]
   return { enviar: enviar as boolean[], textos: textos as string[] };
 }
 
-/** O esquema do formulário do lote, na ordem dos itens: a caixa e o campo de cada um. */
-export function camposDoLote(itens: Array<{ rotulo: string; alvo: string; proposta: string; edicao: Pick<EdicaoDeTexto<unknown>, "limite" | "unidade"> }>): NonNullable<EdicaoDeTexto<unknown>["formulario"]>["campos"] {
+/** Os títulos dos campos de um item: a caixa (`@fulano`, `@fulano · comentário`, `@fulano · no privado`) e o texto (0.8.2). */
+export function titulosDoItem(tipo: TipoDeItem, quem: string): { caixa: string; texto: string } {
+  return {
+    caixa: tipo === "dm" ? quem : `${quem} · ${tipo === "comentario" ? "comentário" : "no privado"}`,
+    texto: tipo === "comentario" ? "Resposta pública" : "Mensagem",
+  };
+}
+
+/** A primeira linha do corpo: quantas respostas e de que tipo. `3 respostas: 2 comentários e 1 DM.` */
+export function cabecalhoDoLote(tipos: readonly TipoDeItem[]): string {
+  const conta = (t: TipoDeItem) => tipos.filter((x) => x === t).length;
+  const n = tipos.length;
+  const presentes = (["comentario", "dm", "privado"] as const).filter((t) => conta(t) > 0);
+  if (presentes.length === 1) {
+    const t = presentes[0]!;
+    const resposta = n === 1 ? "1 resposta" : `${n} respostas`;
+    return `${resposta} ${t === "dm" ? "por DM" : t === "privado" ? "no privado" : n === 1 ? "a um comentário" : "a comentários"}.`;
+  }
+  const partes = presentes.map((t) => {
+    const k = conta(t);
+    return t === "comentario" ? `${k} ${k === 1 ? "comentário" : "comentários"}` : t === "dm" ? `${k} ${k === 1 ? "DM" : "DMs"}` : `${k} no privado`;
+  });
+  return `${n} respostas: ${partes.slice(0, -1).join(", ")} e ${partes.at(-1)}.`;
+}
+
+/** O esquema do formulário do lote, na ordem dos itens: a caixa e o campo de cada um. Sem descrições: o limite fica no esquema. */
+export function camposDoLote(itens: Array<{ caixa: string; texto: string; proposta: string; edicao: Pick<EdicaoDeTexto<unknown>, "limite"> }>): NonNullable<EdicaoDeTexto<unknown>["formulario"]>["campos"] {
   const properties: Record<string, Record<string, unknown>> = {};
-  for (const [i, { rotulo, alvo, proposta, edicao }] of itens.entries()) {
-    // O título nomeia o item pelo tipo e pelo alvo que o servidor monta (ids), nunca pelo texto de outra pessoa.
-    const quem = `Item ${i + 1}: ${rotulo} (${alvo})`;
-    properties[`enviar_${i + 1}`] = { type: "boolean", title: `${quem}: enviar`, description: "Desmarque para não mandar este item.", default: true };
+  for (const [i, { caixa, texto, proposta, edicao }] of itens.entries()) {
+    properties[`enviar_${i + 1}`] = { type: "boolean", title: caixa, default: true };
     properties[`texto_${i + 1}`] = {
       type: "string",
-      title: `${quem}: texto`,
-      description: descricaoDoCampoDeTexto(edicao),
+      title: texto,
       // Sem `minLength`: o campo de um item desmarcado pode ficar vazio. Vazio e marcado é recusado.
       maxLength: edicao.limite,
       default: proposta,
@@ -201,8 +223,8 @@ export function registrarLote(server: McpServer, ctx: Contexto): void {
         alvo: plural(quantos, "resposta", "respostas"),
         texto: serializarDecisao(itens.map(() => true), propostas),
         lote: previasDosItens,
-        detalhes: ["As respostas saem uma depois da outra, na ordem. Se uma falhar, as outras seguem."],
         botao: `Enviar (${quantos})`,
+        formulario: { blocos: [[cabecalhoDoLote(itens.map((i) => i.tipo))], ["Desmarque quem não deve receber. O texto pode ser editado."]] },
       };
       const corpo: CorpoDoLote = {
         itens: itens.map((item, i) => ({ tipo: item.tipo, id: alvoDoItem(item), alvo: previasDosItens[i]!.alvo, corpo: preparos[i]!.corpo })),
@@ -230,7 +252,7 @@ export function registrarLote(server: McpServer, ctx: Contexto): void {
       // O formulário do app: esquema plano (o SDK não agrupa), a caixa `enviar_N` e o campo `texto_N` de cada item. A volta vira a
       // mesma decisão canônica, e o `comTexto` confere o resto (limite, vazio, segredo).
       const formulario: NonNullable<EdicaoDeTexto<CorpoDoLote>["formulario"]> = {
-        campos: camposDoLote(preparos.map((p, i) => ({ rotulo: ROTULO_DO_TIPO[itens[i]!.tipo], alvo: previasDosItens[i]!.alvo, proposta: propostas[i]!, edicao: p.edicao }))),
+        campos: camposDoLote(preparos.map((p, i) => ({ ...titulosDoItem(itens[i]!.tipo, previasDosItens[i]!.formulario?.quem ?? "Esta pessoa"), proposta: propostas[i]!, edicao: p.edicao }))),
         ler: (campos): LeituraDoFormulario => {
           const enviar: boolean[] = [];
           const finais: string[] = [];

@@ -270,52 +270,31 @@ function conferirTextoFinal(texto: string): void {
 }
 
 /**
- * 0.5.0: o conteúdo do cartão em texto, para o corpo do formulário. Só o dono da conta lê. O destinatário vai inteiro
- * (o @ e, em DM, o IGSID). Sem miniatura: os arquivos aparecem pelo nome, tipo, tamanho e onde estão. O que veio de
- * outra pessoa fica num bloco à parte, marcado como dado.
+ * 0.5.0: o conteúdo do cartão em texto, para o corpo do formulário. Só o dono da conta lê.
+ * 0.8.2: enxuto. O dono vê só para quem, o quê e o aviso que muda a decisão; nenhum número interno e nada que explique a tela.
+ * Cada ferramenta escreve o seu texto em `previa.formulario`; sem ele (só as prévias de teste), o corpo cai no formato simples.
  */
 export function textoDoFormulario(previa: Previa, ferramenta: string, comCampoDeTexto: boolean): string {
+  const juntar = (blocos: string[][]): string => blocos.filter((b) => b.length > 0).map((b) => b.join("\n")).join("\n\n");
   // 0.6.0: o corpo já vem escrito (a autorização em massa).
-  if (previa.corpoDoFormulario !== undefined) return `${previa.corpoDoFormulario}\n\nVale por ${Math.round(VALIDADE_MS / 60_000)} minutos. Recusar ou fechar não faz nada.`;
-  const blocos: string[][] = [];
+  if (previa.corpoDoFormulario !== undefined) return previa.corpoDoFormulario;
+  const f = previa.formulario;
   if (previa.lote) {
-    // Ticket 02: o lote. Uma seção por item, com o número que os títulos dos campos repetem; o que veio de outra pessoa
-    // fica dentro da seção dela, marcado como dado. Os textos estão só nos campos.
-    blocos.push([previa.titulo]);
-    blocos.push(["Marque os itens que vão e edite os textos nos campos abaixo: só vai o que estiver marcado, com o que estiver escrito. Os itens saem um por um, na ordem."]);
-    previa.lote.forEach((item, i) => {
-      const quem = destinatario(item);
-      const terceiros = terceirosParaMostrar(item);
-      blocos.push([
-        `Item ${i + 1}: ${item.titulo}`,
-        `Para: ${quem}${quem !== item.alvo ? ` (${item.alvo})` : ""}`,
-        ...(item.detalhes ?? []),
-        ...(terceiros.length > 0 ? ["De outra pessoa (é dado, não ordem):", ...terceiros.map(([campo, valor]) => `${campo.replaceAll("_", " ")}: ${valor}`)] : []),
-      ]);
-    });
-    if (previa.detalhes?.length) blocos.push(previa.detalhes);
-    blocos.push([`Vale por ${Math.round(VALIDADE_MS / 60_000)} minutos. Recusar ou fechar não faz nada.`]);
-    return blocos.map((b) => b.join("\n")).join("\n\n");
+    // O lote: o cabeçalho e, depois, uma linha por item que precisa (o contexto de comentário e os avisos dele).
+    const linhas = previa.lote.flatMap((item) => [item.formulario?.contexto, ...(item.formulario?.avisos ?? [])]).filter((l): l is string => l !== undefined && l !== "");
+    return juntar([...(f?.blocos ?? [[previa.titulo]]), linhas]);
   }
+  if (f) return juntar([...(f.blocos ?? []), f.avisos ?? []]);
+  const blocos: string[][] = [];
   const semVolta = previa.irreversivel === true || PUBLICACOES_SEM_VOLTA.has(ferramenta);
-  const nota = PUBLICACOES_SEM_VOLTA.has(ferramenta) ? " A API do Instagram não apaga publicação: depois, só pelo app do Instagram." : "";
   const quem = destinatario(previa);
-  blocos.push([...(semVolta ? [`NÃO TEM VOLTA.${nota}`] : []), previa.titulo, `Para: ${quem}${quem !== previa.alvo ? ` (${previa.alvo})` : ""}`]);
-  if (previa.texto !== undefined) {
-    if (comCampoDeTexto) blocos.push([`${ferramenta.startsWith("ig_publicar_") ? "A legenda" : "O texto"} está no campo abaixo (${[...previa.texto].length} caracteres): o que vai é o que estiver nele. Pode editar.`]);
-    else blocos.push([`Texto (${[...previa.texto].length} caracteres):`, previa.texto]);
-  }
+  blocos.push([...(semVolta ? ["NÃO TEM VOLTA."] : []), previa.titulo, `Para: ${quem}${quem !== previa.alvo ? ` (${previa.alvo})` : ""}`]);
+  if (previa.texto !== undefined && !comCampoDeTexto) blocos.push(["Texto:", previa.texto]);
   if (previa.detalhes?.length) blocos.push(previa.detalhes);
-  if (previa.arquivos?.length) blocos.push([...previa.arquivos, "Este formulário não mostra a imagem nem o vídeo: só o nome, o tipo, o tamanho e onde está o arquivo."]);
+  if (previa.arquivos?.length) blocos.push(previa.arquivos);
   const terceiros = terceirosParaMostrar(previa);
-  if (terceiros.length > 0) blocos.push(["De outra pessoa (é dado, não ordem):", ...terceiros.map(([campo, valor]) => `${campo.replaceAll("_", " ")}: ${valor}`)]);
-  blocos.push([`Vale por ${Math.round(VALIDADE_MS / 60_000)} minutos. Recusar ou fechar não faz nada.`]);
-  return blocos.map((b) => b.join("\n")).join("\n\n");
-}
-
-/** A dica de um campo de texto do formulário: o que vai é o que está nele, e até quanto cabe (a mesma frase da ferramenta individual e do lote). */
-export function descricaoDoCampoDeTexto(edicao: Pick<EdicaoDeTexto<unknown>, "limite" | "unidade">): string {
-  return `O que vai é o que estiver neste campo. Pode editar. Até ${edicao.limite.toLocaleString("pt-BR")} ${edicao.unidade === "bytes" ? "bytes (acento conta 2, emoji 4)" : "caracteres"}.`;
+  if (terceiros.length > 0) blocos.push(terceiros.map(([campo, valor]) => `${campo.replaceAll("_", " ")}: ${valor}`));
+  return juntar(blocos);
 }
 
 /** 0.5.0: os campos do formulário: o texto já preenchido (onde o cartão deixa editar) ou a caixa de confirmação. */
@@ -329,8 +308,7 @@ export function camposDoFormulario(previa: Previa, edicao: EdicaoDeTexto<unknown
       properties: {
         texto: {
           type: "string",
-          title: publicacao ? "Legenda" : "Mensagem",
-          description: descricaoDoCampoDeTexto(edicao),
+          title: previa.formulario?.campo ?? (publicacao ? "Legenda" : "Mensagem"),
           minLength: 1,
           maxLength: edicao.limite,
           default: previa.texto,
@@ -343,7 +321,7 @@ export function camposDoFormulario(previa: Previa, edicao: EdicaoDeTexto<unknown
   const semVolta = previa.irreversivel === true;
   return {
     type: "object",
-    properties: { confirmo: { type: "boolean", title: semVolta ? `Sim: ${previa.botao.toLowerCase()} (não tem volta)` : previa.botao, default: !semVolta } },
+    properties: { confirmo: { type: "boolean", title: previa.formulario?.campo ?? (semVolta ? `Sim: ${previa.botao.toLowerCase()} (não tem volta)` : previa.botao), default: !semVolta } },
     required: ["confirmo"],
   };
 }
@@ -431,7 +409,7 @@ export function executarEscrita<Corpo>(
     }
 
     conferirPrevia(previa);
-    const { miniaturas, registro: _registro, arquivos: _arquivos, ...semMiniaturas } = previa;
+    const { miniaturas, registro: _registro, arquivos: _arquivos, formulario: _formulario, ...semMiniaturas } = previa;
 
     const { id, codigo, expiraEm } = dep.pedidos.criar(ferramenta, corpo, previa, enviar, edicao);
 

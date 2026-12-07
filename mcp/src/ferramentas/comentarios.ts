@@ -10,7 +10,7 @@ import { arrobaValido, montarResposta, type Retrato } from "../autorizacao.ts";
 import type { Preparo, Previa } from "../confirmacao.ts";
 import { partida, type Contexto } from "../contexto.ts";
 import { conferirPrevia } from "../escrita.ts";
-import { IdSchema, nomeDaConta, semNada, semVazios } from "./comum.ts";
+import { AVISO_DE_TAMANHO, entreAspas, IdSchema, nomeDaConta, pertoDoLimite, semNada, semVazios } from "./comum.ts";
 import { ErroGraph, FRASES } from "../erros.ts";
 import { log } from "../log.ts";
 import { gravarRespondidoNoPrivado, jaRespondidoNoPrivado } from "../privados.ts";
@@ -101,6 +101,9 @@ const lerComentarioDe = (ctx: Contexto, id: string, campos: string, signal?: Abo
 /** Quem escreveu e o que escreveu: vai só em `conteudo_de_terceiros` da prévia. */
 const doOriginal = (c: ComentarioCru): Record<string, string> => ({ username: `@${c.username ?? "?"}`, comentario_original: c.text ?? "" });
 
+/** A linha do formulário que situa o comentário de outra pessoa: `@fulano comentou: "Quanto custa?"` (0.8.2). Sem texto, só `@fulano comentou.` */
+export const linhaDoComentario = (c: ComentarioCru): string => `@${c.username ?? "?"} comentou${(c.text ?? "").trim() === "" ? "." : `: ${entreAspas(c.text!, 200)}`}`;
+
 type CorpoDeResposta = { caminho: string; mensagem: { message: string } };
 type CorpoDeRespostaPrivada = { caminho: string; mensagem: { recipient: { comment_id: string }; message: { text: string } } };
 
@@ -127,6 +130,13 @@ export async function prepararRespostaDeComentario(ctx: Contexto, { comentario_i
       conteudo_de_terceiros: doOriginal(original),
       detalhes: [...(original.parent_id ? ["Este comentário já é uma resposta a outro comentário."] : [])],
       botao: "Enviar",
+      formulario: {
+        blocos: [[linhaDoComentario(original)]],
+        avisos: [...(pertoDoLimite([...c.mensagem.message].length, MAX_CARACTERES_COMENTARIO) ? [AVISO_DE_TAMANHO] : [])],
+        campo: "Resposta pública",
+        quem: `@${original.username ?? "?"}`,
+        contexto: linhaDoComentario(original),
+      },
     }),
     enviar: async (c) => {
       const r = await ctx.graph.post<{ id?: string }>(c.caminho, c.mensagem);
@@ -166,6 +176,13 @@ export async function prepararRespostaNoPrivado(ctx: Contexto, { comentario_id, 
       conteudo_de_terceiros: doOriginal(original),
       detalhes: [`Texto: ${bytes(texto)} de ${MAX_BYTES_PRIVADO} bytes. Só vale uma resposta privada por comentário.`],
       botao: "Enviar",
+      formulario: {
+        blocos: [[linhaDoComentario(original), "A resposta vai por DM, uma vez só."]],
+        avisos: [...(pertoDoLimite(bytes(c.mensagem.message.text), MAX_BYTES_PRIVADO) ? [AVISO_DE_TAMANHO] : [])],
+        campo: "Mensagem",
+        quem: `@${original.username ?? "?"}`,
+        contexto: linhaDoComentario(original),
+      },
     }),
     enviar: async (c) => {
       // Outro pedido do mesmo comentário pode ter sido confirmado enquanto este esperava o clique.
@@ -443,7 +460,7 @@ export function registrarComentarios(server: McpServer, ctx: Contexto): void {
     async ({ midia_id, texto }, mcp, escrever) => {
       conferirTextoDeComentario(texto);
       // A mídia precisa existir: se a Meta disser que não, o erro traduzido sobe e nenhum pedido é aberto.
-      await ctx.graph.get<{ id?: string }>(midia_id, { fields: "id" }, { signal: mcp.mcpReq.signal });
+      const midia = await ctx.graph.get<{ id?: string; caption?: string }>(midia_id, { fields: "id,caption" }, { signal: mcp.mcpReq.signal });
       const corpo = { caminho: `${midia_id}/comments`, mensagem: { message: texto } };
       const previa = (c: typeof corpo): Previa => ({
         titulo: `Comentar em post em nome de ${conta()}`,
@@ -451,6 +468,11 @@ export function registrarComentarios(server: McpServer, ctx: Contexto): void {
         alvo: `mídia ${midia_id}`,
         texto: c.mensagem.message,
         botao: "Enviar",
+        formulario: {
+          blocos: [[`Comentar no seu post${(midia.caption ?? "").trim() === "" ? "." : `: ${entreAspas(midia.caption!, 80)}`}`]],
+          avisos: [...(pertoDoLimite([...c.mensagem.message].length, MAX_CARACTERES_COMENTARIO) ? [AVISO_DE_TAMANHO] : [])],
+          campo: "Comentário",
+        },
       });
       return escrever(
         "ig_comentar_midia",
@@ -506,6 +528,7 @@ export function registrarComentarios(server: McpServer, ctx: Contexto): void {
         detalhes: ["Ação sem volta: o comentário some de vez."],
         botao: "Apagar",
         irreversivel: true,
+        formulario: { blocos: [[linhaDoComentario(original), "Apagar não tem volta."]], campo: "Apagar comentário" },
       });
       return escrever("ig_apagar_comentario", corpo, previa, async (c) => {
         const r = await ctx.graph.delete<{ success?: boolean }>(c.caminho);

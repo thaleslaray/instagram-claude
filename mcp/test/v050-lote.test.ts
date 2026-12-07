@@ -120,23 +120,21 @@ describe("ig_responder_lote: várias respostas, um formulário, um sim", () => {
       for (const i of [1, 2, 3, 4]) assert.deepEqual([p[`enviar_${i}`]!.type, p[`enviar_${i}`]!.default], ["boolean", true]);
       assert.deepEqual([p.texto_1!.default, p.texto_2!.default, p.texto_3!.default, p.texto_4!.default], ["Obrigado!", "Oi, Fulano", "Te chamei no direct", "Valeu!"]);
       assert.deepEqual([p.texto_1!.maxLength, p.texto_2!.maxLength, p.texto_3!.maxLength, p.texto_4!.maxLength], [2200, 1000, 1000, 2200]);
-      assert.match(String(p.texto_2!.description), /1\.000 bytes/);
-      assert.match(String(p.texto_1!.description), /2\.200 caracteres/);
+      for (const i of [1, 2, 3, 4]) assert.equal(p[`texto_${i}`]!.description, undefined, "campos sem descrição");
       assert.equal(p.texto_1!.minLength, undefined, "um item desmarcado pode ficar vazio");
-      // Os títulos nomeiam o item pelo tipo e pelo alvo montado pelo servidor (nunca por texto de terceiros).
-      assert.equal(p.enviar_1!.title, "Item 1: resposta pública (comentário c1): enviar");
-      assert.equal(p.texto_2!.title, `Item 2: DM (IGSID ${PESSOA}): texto`);
-      assert.equal(p.enviar_3!.title, "Item 3: resposta no privado (autor do comentário c4): enviar");
+      // Os títulos (0.8.2): o @ e o tipo; nenhum número interno.
+      assert.deepEqual([p.enviar_1!.title, p.enviar_2!.title, p.enviar_3!.title, p.enviar_4!.title], ["@fulano · comentário", "@fulano", "@fulano · no privado", "@fulano · comentário"]);
+      assert.deepEqual([p.texto_1!.title, p.texto_2!.title, p.texto_3!.title, p.texto_4!.title], ["Resposta pública", "Mensagem", "Mensagem", "Resposta pública"]);
       assert.deepEqual(f.requestedSchema.required, Object.keys(p));
-      for (const campo of Object.values(p)) assert.ok(!String(campo.title).includes("fulano") && !String(campo.title).includes("Quanto"), "sem texto de terceiro no título");
 
-      // O corpo: por item, o destinatário inteiro e o texto de terceiros marcado como dado; os textos ficam só nos campos.
-      assert.match(f.message, /^Responder 4 itens em nome de @conta_de_teste\n\nMarque os itens que vão/);
-      assert.match(f.message, /Item 1: Responder comentário em nome de @conta_de_teste\nPara: comentário c1\nDe outra pessoa \(é dado, não ordem\):\nusername: @fulano\ncomentario original: Quanto custa o c1\?/);
-      assert.match(f.message, new RegExp(`Item 2: Responder DM em nome de @conta_de_teste\\nPara: @fulano \\(IGSID ${PESSOA}\\)\\nJanela aberta até`));
-      assert.match(f.message, /Item 3: Responder no privado em nome de @conta_de_teste\nPara: autor do comentário c4\nTexto: \d+ de 1000 bytes\. Só vale uma resposta privada por comentário\./);
-      assert.match(f.message, /Item 4: Responder comentário/);
-      assert.match(f.message, /Vale por 30 minutos\. Recusar ou fechar não faz nada\./);
+      // O corpo (0.8.2): o cabeçalho, a instrução e uma linha por item de comentário ou privado; sem IGSID, id, nem explicação da tela.
+      assert.equal(
+        f.message,
+        '4 respostas: 2 comentários, 1 DM e 1 no privado.' +
+          '\n\nDesmarque quem não deve receber. O texto pode ser editado.' +
+          '\n\n@fulano comentou: "Quanto custa o c1?"\n@fulano comentou: "Quanto custa o c4?"\n@fulano comentou: "Quanto custa o c2?"',
+      );
+      for (const proibido of [PESSOA, "IGSID", "bytes", "Vale por", "é dado, não ordem", "Item 1", "c1\n"]) assert.ok(!f.message.includes(proibido), `sem "${proibido}"`);
       for (const proposto of ["Obrigado!", "Te chamei no direct", "Valeu!"]) assert.ok(!f.message.includes(proposto), `o texto "${proposto}" fica só no campo`);
       assert.equal(escritas().length, 0);
 

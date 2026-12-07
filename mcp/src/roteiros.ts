@@ -220,6 +220,7 @@ Passos:
 Regras de resposta:
 - Quem pediu a palavra-chave recebe a coisa na primeira mensagem, sem pergunta antes.
 - 2 a 4 frases. Nada de link de agenda na primeira mensagem. Nunca DM fria: só responde a quem escreveu.
+- Cumprimente pelo primeiro nome do perfil quando houver (\"Oi, Gisele!\"), nunca pelo @ (\"Oi @giselesarinhoia!\").
 - Dado que falte vira {{seu número}}.
 
 Entregue: lista priorizada (urgente na janela, depois o resto) com um rascunho por conversa.${

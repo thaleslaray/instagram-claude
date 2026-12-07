@@ -26,3 +26,14 @@ export function nomeDaConta(ctx: Contexto): string {
 
 /** O erro de um item sem o "Nada foi enviado." da ferramenta individual: nas ações em lote e em massa, os outros itens podem ter ido. */
 export const semNada = (erro: unknown): string => (erro instanceof Error ? erro.message : String(erro)).replace(/\s*Nada foi (enviado|preparado)\.$/, "");
+
+/** Texto de outra pessoa em uma linha só, entre aspas, cortado em `max` caracteres (com …). Vai só ao formulário do dono. */
+export function entreAspas(texto: string, max: number): string {
+  const linha = texto.replace(/\s+/g, " ").trim();
+  const letras = [...linha];
+  return `"${letras.length > max ? `${letras.slice(0, max).join("").trimEnd()}…` : linha}"`;
+}
+
+/** O aviso de tamanho do formulário: o texto passou de 90% do limite. */
+export const AVISO_DE_TAMANHO = "Perto do limite de tamanho.";
+export const pertoDoLimite = (medida: number, limite: number): boolean => medida > limite * 0.9;

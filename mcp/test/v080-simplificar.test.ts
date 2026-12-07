@@ -144,9 +144,10 @@ describe("0.8.0: um sim só, para tudo", () => {
 
       // O que o dono lê: DMs e comentários marcados, posts "todos", exemplo montado, os campos e a caixa desmarcada.
       const f = formularioDe(aberto);
-      assert.match(f.message, /^Você vai liberar o Claude para responder sem pedir o seu sim em cada resposta\.\n\nO que fica liberado:\n- DMs: sim\n- Comentários: sim\n- Posts: todos os posts da conta\n/);
-      assert.match(f.message, /Exemplo: @maria\.silva valeu pelo carinho! O link da aula está na bio\./);
-      assert.match(f.message, /Vale por 30 minutos\./);
+      assert.equal(
+        f.message,
+        'Liberar o Claude para responder sem pedir seu sim a cada resposta.\n\n- DMs: para quem escreveu nas últimas 24 h.\n- Comentários: em todos os posts.\n- Uma resposta por pessoa e por comentário.\n- Diga "para" a qualquer momento para parar.\n\nExemplo: @maria.silva valeu pelo carinho! O link da aula está na bio.',
+      );
       assert.ok(!/[—–]/.test(f.message), "sem travessão");
       const p = f.requestedSchema.properties;
       assert.deepEqual(Object.keys(p), ["dm", "comentarios", "instrucoes", "modelo", "limite", "horas", "confirmo"]);
@@ -185,7 +186,7 @@ describe("0.8.0: um sim só, para tudo", () => {
       const { aberto } = await autorizar(c, { instrucoes: INSTRUCOES }, donoNovo({ modelo: undefined }));
       const p = formularioDe(aberto).requestedSchema.properties;
       assert.deepEqual(Object.keys(p), ["dm", "comentarios", "instrucoes", "limite", "horas", "confirmo"], "sem modelo, o campo nem aparece");
-      assert.match(formularioDe(aberto).message, /Sem modelo, o Claude escreve cada resposta seguindo as suas instruções/);
+      assert.doesNotMatch(formularioDe(aberto).message, /Exemplo:/, "sem modelo, sem exemplo");
       await listar(c, POST);
 
       // Sem `texto` num item e sem modelo: a chamada inteira é recusada, antes de enviar qualquer um.
@@ -220,10 +221,10 @@ describe("0.8.0: um sim só, para tudo", () => {
       const casos: Array<[string, Record<string, unknown>, (f: ReturnType<typeof formularioDe>) => void]> = [
         ["campos que não existem", { ...NOVO, foo: 1, bar: "x", tipo_de_resposta: "gentil" }, (f) => assert.equal(f.requestedSchema.properties.modelo!.default, MODELO)],
         ["modelo sem comentários", { instrucoes: INSTRUCOES, modelo: MODELO, comentarios: false }, (f) => assert.ok(!("modelo" in f.requestedSchema.properties))],
-        ["posts sem comentários", { instrucoes: INSTRUCOES, comentarios: false, posts: [POST, OUTRO_POST] }, (f) => assert.doesNotMatch(f.message, /Posts:/)],
+        ["posts sem comentários", { instrucoes: INSTRUCOES, comentarios: false, posts: [POST, OUTRO_POST] }, (f) => assert.doesNotMatch(f.message, /posts/)],
         ["instruções enormes que nada usa (só comentários, com modelo)", { instrucoes: "a".repeat(5000), modelo: MODELO, dm: false }, (f) => assert.equal(f.requestedSchema.properties.instrucoes!.default, "")],
-        ["`posts: \"TODOS\"` em maiúsculas", { ...NOVO, posts: "TODOS" }, (f) => assert.match(f.message, /Posts: todos os posts da conta/)],
-        ["um post como texto solto", { ...NOVO, posts: POST }, (f) => assert.match(f.message, /Posts: só estes\n  https:\/\/www\.instagram\.com\/p\/AulaUm\//)],
+        ["`posts: \"TODOS\"` em maiúsculas", { ...NOVO, posts: "TODOS" }, (f) => assert.match(f.message, /Comentários: em todos os posts\./)],
+        ["um post como texto solto", { ...NOVO, posts: POST }, (f) => assert.match(f.message, /Comentários: nestes posts:\n  https:\/\/www\.instagram\.com\/p\/AulaUm\//)],
         ["`tipo` que não existe", { ...NOVO, tipo: "story" }, (f) => assert.equal(f.requestedSchema.properties.dm!.default, true)],
         ["`midia_id` solto com comentários", { ...NOVO, midia_id: OUTRO_POST }, (f) => assert.match(f.message, /AulaDois/)],
         ["modelo em branco (vale como sem modelo)", { instrucoes: INSTRUCOES, modelo: "   " }, (f) => assert.ok(!("modelo" in f.requestedSchema.properties))],
@@ -256,7 +257,7 @@ describe("0.8.0: um sim só, para tudo", () => {
       guardar(comentario(1, POST), comentario(2, OUTRO_POST));
       const c = await cliente();
       const { aberto } = await autorizar(c, { ...NOVO, posts: [POST] }, donoNovo());
-      assert.match(formularioDe(aberto).message, /- Posts: só estes\n  https:\/\/www\.instagram\.com\/p\/AulaUm\/ \(Legenda do M1\)/);
+      assert.match(formularioDe(aberto).message, /- Comentários: nestes posts:\n  https:\/\/www\.instagram\.com\/p\/AulaUm\/ "Legenda do M1"/);
       assert.deepEqual(m.graphFalsa.pedidos.map((p) => `${p.metodo} ${p.caminho}`), [`GET /${POST}`]);
       await listar(c, POST);
       await listar(c, OUTRO_POST);
@@ -536,7 +537,7 @@ describe("0.8.0: um sim só, para tudo", () => {
     it("o formulário vale 30 minutos: aos 29 ainda vale, aos 31 venceu", async () => {
       const c = await cliente();
       const aberto = await chamar(c, AUTORIZAR, NOVO);
-      assert.match(formularioDe(aberto).message, /Vale por 30 minutos\. Recusar ou fechar não faz nada\./);
+      assert.doesNotMatch(formularioDe(aberto).message, /Vale por/, "o formulário não diz mais a validade; ela continua valendo no servidor");
       agora += 29 * MIN;
       const ok = await voltar(c, AUTORIZAR, NOVO, aberto, aceitar(donoNovo()));
       assert.equal(ok.isError, undefined, textoDe(ok));

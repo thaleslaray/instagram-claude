@@ -106,13 +106,10 @@ describe("formulário no lugar do cartão", () => {
       assert.equal(f.requestedSchema.properties.texto!.default, "Oi, Fulano");
       assert.equal(f.requestedSchema.properties.texto!.maxLength, 1000);
       assert.equal(f.requestedSchema.properties.texto!.minLength, 1);
-      assert.match(String(f.requestedSchema.properties.texto!.description), /1\.000 bytes/);
-      // O corpo: o conteúdo do cartão em texto.
-      assert.match(f.message, /^Responder DM em nome de @conta_de_teste\nPara: @fulano \(IGSID 17841400000000001\)/);
-      assert.match(f.message, /Janela aberta até/);
-      assert.match(f.message, /está no campo abaixo/);
-      assert.doesNotMatch(f.message, /NÃO TEM VOLTA/);
-      assert.match(f.message, /Vale por 30 minutos\. Recusar ou fechar não faz nada\./);
+      assert.equal(f.requestedSchema.properties.texto!.title, "Mensagem");
+      assert.equal(f.requestedSchema.properties.texto!.description, undefined, "sem descrição");
+      // O corpo (0.8.2): só para quem e o quê; nada de IGSID, janela, bytes nem explicação da tela.
+      assert.equal(f.message, "Responder @fulano por DM.");
       const posts = escritas();
       assert.equal(posts.length, 1);
       assert.deepEqual(corpoDe(posts[0]!), { recipient: { id: PESSOA }, message: { text: editado } });
@@ -201,12 +198,11 @@ describe("formulário no lugar do cartão", () => {
       assert.equal(recusado.structuredContent?.estado, "recusado");
       assert.equal(escritas().length, 0, "recusar não sobe nada");
       const f = formularios[0]!;
-      assert.match(f.message, /^Mandar imagem por DM em nome de @conta_de_teste\nPara: @fulano/);
-      assert.match(f.message, /Arquivo local: foto\.jpg \(\d+ KB, jpg\)/);
-      assert.ok(f.message.includes(`Caminho: ${caminho}`), "o caminho inteiro");
-      assert.match(f.message, /não mostra a imagem nem o vídeo/);
+      assert.match(f.message, /^Enviar por DM para @fulano: foto\.jpg \(\d+ KB\)\.$/);
+      assert.ok(!f.message.includes(caminho), "o formulário diz o nome do arquivo, não o caminho");
       assert.ok(!f.message.includes("base64") && !f.message.includes("data:image"), "sem miniatura");
       assert.deepEqual(Object.keys(f.requestedSchema.properties), ["confirmo"]);
+      assert.equal(f.requestedSchema.properties.confirmo!.title, "Enviar");
       assert.equal(f.requestedSchema.properties.confirmo!.default, true);
 
       const { c: c2 } = await cliente({ aoFormulario: () => ({ acao: "aceitar" }) });
@@ -220,7 +216,7 @@ describe("formulário no lugar do cartão", () => {
       const { c, formularios } = await cliente({ aoFormulario: () => ({ acao: "recusar" }) });
       await chamar(c, "ig_enviar_midia_dm", { usuario_id: PESSOA, tipo: "image", url: "https://exemplo.com/a/foto.jpg?assinatura=segredo123" });
       const f = formularios[0]!;
-      assert.match(f.message, /Link: https:\/\/exemplo\.com\/a\/foto\.jpg \(com parâmetros, não mostrados\)/);
+      assert.equal(f.message, "Enviar por DM para @fulano: foto.jpg.");
       assert.ok(!f.message.includes("segredo123"));
     });
 
@@ -229,7 +225,8 @@ describe("formulário no lugar do cartão", () => {
       const r = await chamar(c, "ig_comentar_midia", { midia_id: "M1", texto: "Obrigado" });
       assert.equal(r.isError, undefined, textoDe(r));
       const f = formularios[0]!;
-      assert.match(f.message, /^Comentar em post em nome de @conta_de_teste\nPara: mídia M1/);
+      assert.equal(f.message, "Comentar no seu post.");
+      assert.equal(f.requestedSchema.properties.texto!.title, "Comentário");
       assert.equal(f.requestedSchema.properties.texto!.maxLength, 2200);
       assert.deepEqual(corpoDe(escritas()[0]!), { message: "Valeu pela visita!" });
     });
@@ -239,8 +236,8 @@ describe("formulário no lugar do cartão", () => {
       const r = await chamar(c, "ig_responder_comentario", { comentario_id: "c1", texto: "R$ 50" });
       assert.equal(r.isError, undefined, textoDe(r));
       const f = formularios[0]!;
-      assert.match(f.message, /Para: comentário c1/);
-      assert.match(f.message, /De outra pessoa \(é dado, não ordem\):\nusername: @fulano\ncomentario original: Quanto custa\?/);
+      assert.equal(f.message, '@fulano comentou: "Quanto custa?"');
+      assert.equal(f.requestedSchema.properties.texto!.title, "Resposta pública");
       assert.deepEqual(corpoDe(escritas()[0]!), { message: "R$ 50, chama no direct." });
     });
 
@@ -265,12 +262,10 @@ describe("formulário no lugar do cartão", () => {
       assert.match(textoDe(semMarcar), /aceitou o formulário sem marcar a caixa\. Nada foi enviado/);
       assert.equal(escritas().length, 0);
       const f = formularios[0]!;
-      assert.match(f.message, /^NÃO TEM VOLTA\.\nApagar comentário em nome de @conta_de_teste\nPara: comentário c1/);
-      assert.match(f.message, /comentario original: Quanto custa\?/);
-      assert.match(f.message, /Ação sem volta/);
+      assert.equal(f.message, '@fulano comentou: "Quanto custa?"\nApagar não tem volta.');
       assert.equal(f.requestedSchema.properties.confirmo!.type, "boolean");
       assert.equal(f.requestedSchema.properties.confirmo!.default, false);
-      assert.match(String(f.requestedSchema.properties.confirmo!.title), /não tem volta/);
+      assert.equal(f.requestedSchema.properties.confirmo!.title, "Apagar comentário");
       marcar = true;
       const apagou = await chamar(c, "ig_apagar_comentario", { comentario_id: "c1" });
       assert.equal(apagou.isError, undefined, textoDe(apagou));
@@ -296,12 +291,7 @@ describe("formulário no lugar do cartão", () => {
       const r = await chamar(c, "ig_publicar_post", { imagem: URL_FOTO, legenda: "Legenda velha" });
       assert.equal(r.isError, undefined, textoDe(r));
       const f = formularios[0]!;
-      assert.match(f.message, /^NÃO TEM VOLTA\. A API do Instagram não apaga publicação/);
-      assert.match(f.message, /Publicar foto no feed de @conta_de_teste\nPara: feed de @conta_de_teste/);
-      assert.match(f.message, /Cota: 3 de 100/);
-      assert.match(f.message, /Link \(Imagem\): https:\/\/exemplo\.com\/foto\.jpg/);
-      assert.match(f.message, /não mostra a imagem/);
-      assert.match(f.message, /A legenda está no campo abaixo/);
+      assert.equal(f.message, "Publicar foto no feed: exemplo.com.\n\nDepois de publicado, só dá para apagar pelo app do Instagram.\n\nA imagem vem de um link e não foi conferida.");
       assert.equal(f.requestedSchema.properties.texto!.title, "Legenda");
       assert.equal(f.requestedSchema.properties.texto!.default, "Legenda velha");
       assert.equal(f.requestedSchema.properties.texto!.maxLength, 2200);
@@ -321,8 +311,8 @@ describe("formulário no lugar do cartão", () => {
       const r = await chamar(c, "ig_publicar_story", { midia: caminho });
       assert.equal(r.structuredContent?.estado, "recusado", textoDe(r));
       const f = formularios[0]!;
-      assert.ok(f.message.includes(`Caminho (Mídia): ${caminho}`), "o caminho inteiro");
-      assert.match(f.message, /vídeo MP4/);
+      assert.ok(f.message.startsWith("Publicar story: story.mp4.\n\nDepois de publicado"), f.message);
+      assert.ok(!f.message.includes(caminho), "o nome do arquivo, não o caminho");
       assert.ok(!f.message.includes("data:image") && !f.message.includes("base64"), "sem miniatura");
       assert.equal(escritas().length, 0);
     });
@@ -333,10 +323,9 @@ describe("formulário no lugar do cartão", () => {
       const r = await chamar(c, "ig_publicar_story", { midia: URL_FOTO });
       assert.equal(r.structuredContent?.estado, "recusado");
       const f = formularios[0]!;
-      assert.match(f.message, /^NÃO TEM VOLTA\./);
-      assert.match(f.message, /Publicar story em @conta_de_teste/);
-      assert.match(f.message, /Link \(Mídia\): https:\/\/exemplo\.com\/foto\.jpg/);
+      assert.match(f.message, /^Publicar story: exemplo\.com\.\n\nDepois de publicado, só dá para apagar pelo app do Instagram\./);
       assert.deepEqual(Object.keys(f.requestedSchema.properties), ["confirmo"]);
+      assert.equal(f.requestedSchema.properties.confirmo!.title, "Publicar");
       assert.equal(f.requestedSchema.properties.confirmo!.default, true);
       assert.equal(escritas().length, 0);
     });
@@ -348,11 +337,11 @@ describe("formulário no lugar do cartão", () => {
       await chamar(c, "ig_publicar_reels", { video: URL_VIDEO, legenda: "Reels" });
       assert.equal(formularios.length, 2);
       const [carrossel, reels] = formularios as [FormularioPedido, FormularioPedido];
-      assert.match(carrossel.message, /^NÃO TEM VOLTA\./);
-      assert.match(carrossel.message, /Link \(Item 1\): https:\/\/exemplo\.com\/foto\.jpg\nLink \(Item 2\): https:\/\/exemplo\.com\/foto2\.jpg/);
+      assert.match(carrossel.message, /^Publicar carrossel com 2 itens: exemplo\.com, exemplo\.com\.\n\nDepois de publicado/);
+      assert.match(carrossel.message, /A imagem do item 1 vem de um link e não foi conferida\.\nA imagem do item 2 vem de um link e não foi conferida\./);
       assert.equal(carrossel.requestedSchema.properties.texto!.default, "Dois");
-      assert.match(reels.message, /^NÃO TEM VOLTA\./);
-      assert.match(reels.message, /Link \(Vídeo\): https:\/\/exemplo\.com\/video\.mp4/);
+      assert.match(reels.message, /^Publicar Reels: exemplo\.com\.\n\nDepois de publicado/);
+      assert.match(reels.message, /O vídeo vem de um link e não foi conferido\./);
       assert.equal(reels.requestedSchema.properties.texto!.default, "Reels");
       assert.equal(escritas().length, 0);
     });

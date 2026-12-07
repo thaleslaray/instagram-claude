@@ -12,7 +12,7 @@ import { basename } from "node:path";
 import type { McpServer } from "@modelcontextprotocol/server";
 import * as z from "zod/v4";
 import { executarEscritaDireta } from "../escrita-direta.ts";
-import { IdSchema, IgsidSchema, expandirCaminho, nomeDaConta, semNada } from "./comum.ts";
+import { AVISO_DE_TAMANHO, IdSchema, IgsidSchema, expandirCaminho, nomeDaConta, pertoDoLimite, semNada } from "./comum.ts";
 import type { Preparo, Previa } from "../confirmacao.ts";
 import type { Contexto } from "../contexto.ts";
 import { calcularJanela, janelaDoUsuario, type Janela } from "../janela.ts";
@@ -35,6 +35,7 @@ const TIPOS: ReadonlyArray<TipoDeAnexo> = ["image", "video", "audio", "file"];
 const ROTULO_DO_TIPO: Record<TipoDeAnexo, string> = { image: "imagem", video: "vídeo", audio: "áudio", file: "arquivo" };
 
 const dataLocal = new Intl.DateTimeFormat("pt-BR", { timeZone: "America/Sao_Paulo", day: "2-digit", month: "2-digit", hour: "2-digit", minute: "2-digit", hourCycle: "h23" });
+const horaLocal = new Intl.DateTimeFormat("pt-BR", { timeZone: "America/Sao_Paulo", hour: "2-digit", minute: "2-digit", hourCycle: "h23" });
 const dataCompleta = new Intl.DateTimeFormat("pt-BR", { timeZone: "America/Sao_Paulo", day: "2-digit", month: "2-digit", year: "numeric", hour: "2-digit", minute: "2-digit", hourCycle: "h23" });
 
 interface JanelaAberta {
@@ -79,6 +80,24 @@ export async function exigirJanelaAberta(ctx: Contexto, usuarioId: string, signa
   }
   return { conversa_id: achada.conversa_id, usuario_id: achada.usuario_id, username: achada.username, janela: { ...janela, aberta: true, ate: janela.ate }, nome };
 }
+
+/** Quanto falta para a janela de 24 h fechar, abaixo do qual o dono é avisado (0.8.2). */
+const AVISO_DA_JANELA_MS = 2 * 3_600_000;
+
+/** `@fulano`, ou nada quando a conversa não trouxe o @ (o formulário não mostra IGSID). */
+const arrobaDoAlvo = (alvo: Pick<JanelaAberta, "username">): string | undefined => (alvo.username ? `@${alvo.username}` : undefined);
+
+/** Os avisos de DM que mudam a decisão: a janela fecha em menos de 2 h, ou o texto está perto do limite (0.8.2). */
+function avisosDeDm(alvo: JanelaAberta, tamanhoDoTexto: number | null): string[] {
+  const fecha = new Date(alvo.janela.ate).getTime();
+  return [
+    ...(fecha - Date.now() < AVISO_DA_JANELA_MS ? [`A janela ${arrobaDoAlvo(alvo) ? `de ${arrobaDoAlvo(alvo)} ` : ""}fecha às ${horaLocal.format(new Date(fecha))}.`] : []),
+    ...(tamanhoDoTexto !== null && pertoDoLimite(tamanhoDoTexto, LIMITE_DE_TEXTO_BYTES) ? [AVISO_DE_TAMANHO] : []),
+  ];
+}
+
+/** O tamanho do arquivo, como o dono lê: "1,2 MB" ou "340 KB". */
+const tamanhoLegivel = (bytes: number): string => (bytes >= 1024 * 1024 ? `${(bytes / 1024 / 1024).toFixed(1).replace(".", ",")} MB` : `${Math.max(1, Math.round(bytes / 1024))} KB`);
 
 const caminhoDeEnvio = (ctx: Contexto): string => `${ctx.config.contaId}/messages`;
 
@@ -160,6 +179,12 @@ export async function prepararRespostaDeDm(ctx: Contexto, args: { usuario_id: st
         texto,
         detalhes: [`Janela aberta até ${dataLocal.format(new Date(alvo.janela.ate))}`, `Tamanho: ${Buffer.byteLength(texto, "utf8")} de ${LIMITE_DE_TEXTO_BYTES} bytes`],
         botao: "Enviar",
+        formulario: {
+          blocos: [[`Responder ${arrobaDoAlvo(alvo) ?? "esta pessoa"} por DM.`]],
+          avisos: avisosDeDm(alvo, Buffer.byteLength(texto, "utf8")),
+          campo: "Mensagem",
+          quem: arrobaDoAlvo(alvo) ?? "Esta pessoa",
+        },
       };
     },
     enviar: (c) => ctx.graph.post<Record<string, unknown>>(caminhoDeEnvio(ctx), c as unknown as Record<string, unknown>),
@@ -238,7 +263,7 @@ export function registrarDmsEscrita(server: McpServer, ctx: Contexto): void {
     {
       title: "Responder DM",
       description:
-        "Responde com texto uma DM de quem escreveu para a conta (até 1.000 bytes em UTF-8). Só dá para responder até 24 h depois da última mensagem da pessoa: fora disso a ferramenta recusa e não abre prévia. " +
+        "Responde com texto uma DM de quem escreveu para a conta (até 1.000 bytes em UTF-8). Cumprimente pelo primeiro nome do perfil quando houver (\"Oi, Gisele!\"), nunca pelo @ (\"Oi @giselesarinhoia!\"): o @ só entra em resposta pública a comentário. Só dá para responder até 24 h depois da última mensagem da pessoa: fora disso a ferramenta recusa e não abre prévia. " +
         "Pede o sim do dono da conta e SÓ envia depois dele: no formulário do app (aba Code), com o texto já preenchido para editar. Só existe na aba Code: na conversa comum não aparece e responde \"Bloqueado\". " +
         "Exceção: com uma autorização ativa (o dono a deu antes, com ig_autorizar_respostas), envia direto, sem formulário, contando no limite dela, e só uma resposta por pessoa; veja ig_estado_da_autorizacao. " +
         'Exemplos: "responde o @fulano com o link do material", "manda um obrigado para quem escreveu agora".',
@@ -286,6 +311,8 @@ export function registrarDmsEscrita(server: McpServer, ctx: Contexto): void {
 
       // 1. validar a entrada
       let origem: string;
+      /** O nome e o tamanho do arquivo, como o formulário os mostra. */
+      let oQueVai: string;
       /** Onde está o arquivo, para o formulário (que não mostra a mídia). */
       let onde: string;
       let local: CorpoDeAnexoLocal["arquivo_local"] | null = null;
@@ -295,6 +322,7 @@ export function registrarDmsEscrita(server: McpServer, ctx: Contexto): void {
         const { tamanho, formato } = await validarArquivoDeDm(tipo, caminho);
         origem = `Arquivo local: ${basename(caminho)} (${Math.max(1, Math.round(tamanho / 1000))} KB, ${formato.ext})`;
         onde = `Caminho: ${caminho}`;
+        oQueVai = `${basename(caminho)} (${tamanhoLegivel(tamanho)})`;
         local = { tipo, caminho, mime: formato.tipo, extensao: formato.ext, sha256: await sha256DoArquivo(caminho) };
       } else {
         const alvoUrl = urlHttpsValida(args.url!);
@@ -302,6 +330,7 @@ export function registrarDmsEscrita(server: McpServer, ctx: Contexto): void {
         url = alvoUrl.toString();
         origem = `URL: ${alvoUrl.origin}${alvoUrl.pathname}${alvoUrl.search ? " (com parâmetros, não mostrados)" : ""}`;
         onde = `Link: ${alvoUrl.origin}${alvoUrl.pathname}${alvoUrl.search ? " (com parâmetros, não mostrados)" : ""}`;
+        oQueVai = alvoUrl.pathname.split("/").filter(Boolean).pop() ?? alvoUrl.host;
       }
 
       // 2. janela de 24 h: fechada, recusa sem abrir confirmação
@@ -316,6 +345,11 @@ export function registrarDmsEscrita(server: McpServer, ctx: Contexto): void {
         detalhes: [`Janela aberta até ${dataLocal.format(new Date(alvo.janela.ate))}`, origem],
         arquivos: [onde],
         botao: "Enviar",
+        formulario: {
+          blocos: [[`Enviar por DM${arrobaDoAlvo(alvo) ? ` para ${arrobaDoAlvo(alvo)}` : ""}: ${oQueVai}.`]],
+          avisos: avisosDeDm(alvo, null),
+          campo: "Enviar",
+        },
       });
       if (local !== null) {
         const corpo: CorpoDeAnexoLocal = { recipient: { id: alvo.usuario_id }, arquivo_local: local };

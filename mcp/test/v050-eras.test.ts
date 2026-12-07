@@ -138,7 +138,7 @@ describe("a ordem de quem confirma", () => {
     const { cliente } = await ligar({});
     const primeira = await chamar(cliente, "ig_responder_dm", ARGS);
     const f: FormularioPedido = formularioDe(primeira);
-    assert.match(f.message, /Responder DM em nome de @conta_de_teste/);
+    assert.match(f.message, /^Responder @fulano por DM\.$/);
     assert.equal(envios().length, 0);
     const r = await voltar(cliente, "ig_responder_dm", ARGS, primeira, aceitar({ texto: "Oi, Fulano" }));
     assert.equal(r.isError, undefined, textoDe(r));
@@ -197,7 +197,7 @@ describe("o servidor de verdade (stdio, Graph falsa em 127.0.0.1)", () => {
       const r = (await cliente.callTool({ name: "ig_responder_dm", arguments: ARGS })) as unknown as { isError?: boolean; structuredContent?: Record<string, unknown>; content: Array<{ text?: string }> };
       assert.equal(r.isError, undefined, JSON.stringify(r));
       assert.equal(formularios.length, 1, "um formulário");
-      assert.match(formularios[0]!.message, /Responder DM em nome de @conta_de_teste/);
+      assert.match(formularios[0]!.message, /^Responder @fulano por DM\.$/);
       assert.equal(formularios[0]!.requestedSchema.properties.texto!.default, "Oi, Fulano");
       const envios = m.graphFalsa.pedidos.filter((p) => p.metodo === "POST").slice(antes);
       assert.equal(envios.length, 1, "envio único");
