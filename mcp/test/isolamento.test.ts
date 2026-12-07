@@ -45,4 +45,18 @@ describe("isolamento dos testes", () => {
     assert.match(fonte("sincronia.ts"), /ehBaseLocal\(config\.graphBase\)\) return null/);
     assert.match(fonte("stdio.ts"), /sincronizarComACodeTab\(config, \{ executar: executarReal, env: ambienteDoProcesso\(\) \}\)/);
   });
+
+  it("nenhum teste lê ou grava a pasta de dados real: sem caminho padrão, sem lerContaSalva() solto", () => {
+    for (const nome of readdirSync(PASTA_DOS_TESTES).filter((n) => n.endsWith(".ts") && n !== "isolamento.test.ts")) {
+      const texto = readFileSync(join(PASTA_DOS_TESTES, nome), "utf8");
+      assert.doesNotMatch(texto, /CAMINHO_[A-Z_]+_PADRAO|pastaDeDados\(\)|lerContaSalva\(\s*\)|gravarContaSalva\(\s*[^,)]+\s*\)/, `${nome} usa a pasta de dados real`);
+    }
+  });
+
+  it("o autoteste sobe o servidor sempre com HOME, USERPROFILE e APPDATA isolados", () => {
+    const texto = readFileSync(new URL("../scripts/autoteste.mjs", import.meta.url), "utf8");
+    assert.match(texto, /ISOLADO = \{ HOME: CASA_TEMPORARIA, USERPROFILE: CASA_TEMPORARIA, APPDATA:/);
+    assert.equal((texto.match(/\.\.\.ISOLADO/g) ?? []).length, 2, "os dois jeitos de subir o servidor (conectar e rodarAteSair) usam o ambiente isolado");
+    assert.match(texto, /rmSync\(CASA_TEMPORARIA/);
+  });
 });

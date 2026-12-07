@@ -10,7 +10,8 @@
 import { strict as assert } from "node:assert";
 import { spawn } from "node:child_process";
 import { randomBytes } from "node:crypto";
-import { existsSync, readFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { Client } from "@modelcontextprotocol/client";
@@ -29,6 +30,12 @@ if (!existsSync(BUILD)) {
   process.exit(1);
 }
 
+// Pasta de dados isolada: HOME (Mac e Linux), USERPROFILE e APPDATA (Windows) apontam para uma pasta temporária, apagada no fim.
+// Assim nenhum passo que sobe o servidor lê (nem grava) a pasta de dados real do dono (configuracao.json, autorizacao.json...).
+const CASA_TEMPORARIA = mkdtempSync(join(tmpdir(), "instagram-mcp-autoteste-casa-"));
+const ISOLADO = { HOME: CASA_TEMPORARIA, USERPROFILE: CASA_TEMPORARIA, APPDATA: join(CASA_TEMPORARIA, "AppData", "Roaming") };
+const PASTA_DE_DADOS = process.platform === "darwin" ? join(CASA_TEMPORARIA, "Library", "Application Support", "instagram-mcp") : process.platform === "win32" ? join(ISOLADO.APPDATA, "instagram-mcp") : join(CASA_TEMPORARIA, ".config", "instagram-mcp");
+
 const graphFalsa = new GraphFalsa();
 const base = await graphFalsa.iniciar();
 graphFalsa.rota("GET", `/${CONTA_TESTE.id}`, { corpo: CONTA_TESTE });
@@ -39,7 +46,7 @@ async function conectar(envExtra, capacidades) {
   const transporte = new StdioClientTransport({
     command: process.execPath,
     args: [BUILD],
-    env: { ...getDefaultEnvironment(), IG_ACCOUNT_ID: CONTA_TESTE.id, IG_GRAPH_BASE: base, IG_KEYCHAIN_SERVICO: SERVICO_INEXISTENTE, ...envExtra },
+    env: { ...getDefaultEnvironment(), ...ISOLADO, IG_ACCOUNT_ID: CONTA_TESTE.id, IG_GRAPH_BASE: base, IG_KEYCHAIN_SERVICO: SERVICO_INEXISTENTE, ...envExtra },
     stderr: "pipe",
   });
   cliente.stderrTexto = "";
@@ -51,7 +58,7 @@ async function conectar(envExtra, capacidades) {
 /** Sobe o build e espera ele sair sozinho; devolve o código de saída e o stderr. */
 function rodarAteSair(env) {
   return new Promise((pronto) => {
-    const filho = spawn(process.execPath, [BUILD], { env: { ...getDefaultEnvironment(), ...env }, stdio: ["pipe", "pipe", "pipe"] });
+    const filho = spawn(process.execPath, [BUILD], { env: { ...getDefaultEnvironment(), ...ISOLADO, ...env }, stdio: ["pipe", "pipe", "pipe"] });
     let erro = "";
     filho.stderr.on("data", (parte) => (erro += parte));
     const relogio = setTimeout(() => filho.kill(), 5_000);
@@ -182,7 +189,17 @@ try {
   const semConta = await rodarAteSair({});
   assert.equal(semConta.codigo, 1);
   assert.match(semConta.erro, /IG_ACCOUNT_ID não configurado/);
-  passo("sem IG_ACCOUNT_ID: não sobe");
+  passo("sem IG_ACCOUNT_ID e sem configuração salva: não sobe");
+
+  // 5. Com configuracao.json (o IG ID que a extensão guarda) na pasta de dados isolada, o servidor sem IG_ACCOUNT_ID passa da
+  // configuração e usa esse ID. O token de teste com a Graph de verdade o faz parar logo depois, sem rede e sem tocar no Keychain.
+  mkdirSync(PASTA_DE_DADOS, { recursive: true });
+  writeFileSync(join(PASTA_DE_DADOS, "configuracao.json"), JSON.stringify({ conta_id: CONTA_TESTE.id }));
+  const comSalva = await rodarAteSair({ IG_TESTE_TOKEN: TOKEN });
+  assert.equal(comSalva.codigo, 1);
+  assert.doesNotMatch(comSalva.erro, /IG_ACCOUNT_ID não configurado/, "não usou o IG ID salvo");
+  assert.match(comSalva.erro, /IG_TESTE_TOKEN só vale nos testes/, "deveria ter passado da configuração");
+  passo("sem IG_ACCOUNT_ID, com configuracao.json salva: usa o IG ID dela");
 
   for (const nome of passos) console.error(`  ok  ${nome}`);
   console.error(`Autoteste passou (${passos.length} verificações).`);
@@ -192,4 +209,5 @@ try {
   process.exitCode = 1;
 } finally {
   await graphFalsa.parar();
+  rmSync(CASA_TEMPORARIA, { recursive: true, force: true });
 }
