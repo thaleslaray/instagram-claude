@@ -3,7 +3,7 @@
 
 import type { Cofre } from "./cofre.ts";
 import type { Config } from "./config.ts";
-import { Autorizacoes, ComentariosVistos, ConversasVistas } from "./autorizacao.ts";
+import { Autorizacoes, CAMINHO_AUTORIZACAO_PADRAO, ComentariosVistos, ConversasVistas } from "./autorizacao.ts";
 import { Pedidos } from "./confirmacao.ts";
 import { criarContadorPorHora, criarEspacador, criarEspacadorDeComentario, criarEspacadorDeEnvio, criarEspacadorDeEnvioDeMidia, type ContadorPorHora, type Espacador } from "./espacador.ts";
 import { ErroGraph } from "./erros.ts";
@@ -41,7 +41,7 @@ export interface Contexto {
   pedidos: Pedidos;
   /** Registro local de ações (acoes.jsonl). */
   registro: RegistroAcoes;
-  /** 0.6.0: a autorização em massa de respostas de DM (só em memória, uma ativa por vez). */
+  /** 0.8.0: a autorização em massa de respostas (DMs e comentários), uma ativa por vez, guardada num arquivo do usuário (autorizacao.json). */
   autorizacoes: Autorizacoes;
   /** 0.6.0: conversa e hora da última mensagem de quem a listagem `sem_resposta` já viu (só em memória). */
   conversasVistas: ConversasVistas;
@@ -63,6 +63,8 @@ export interface OpcoesContexto {
   caminhoPrivados?: string;
   /** Caminho do publicacoes.json (padrão: ~/Library/Application Support/instagram-mcp/publicacoes.json). */
   caminhoPublicacoes?: string;
+  /** Caminho do autorizacao.json (padrão: ~/Library/Application Support/instagram-mcp/autorizacao.json). Os testes passam uma pasta temporária. */
+  caminhoAutorizacao?: string;
   /** Relógio dos pedidos (testes de validade). */
   agora?: () => number;
   /** Troca o espaçador de envio (padrão 100 ms; os testes passam um falso). */
@@ -97,7 +99,7 @@ export function criarContexto(
     privadosPorHora: opcoes.privadosPorHora ?? criarContadorPorHora(),
     pedidos: new Pedidos(registro, opcoes.agora),
     registro,
-    autorizacoes: new Autorizacoes(registro, opcoes.agora),
+    autorizacoes: new Autorizacoes(registro, opcoes.caminhoAutorizacao ?? CAMINHO_AUTORIZACAO_PADRAO, opcoes.agora),
     conversasVistas: new ConversasVistas(opcoes.agora),
     comentariosVistos: new ComentariosVistos(opcoes.agora),
     caminhoPrivados: opcoes.caminhoPrivados ?? CAMINHO_PRIVADOS_PADRAO,

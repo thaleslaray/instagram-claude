@@ -205,6 +205,7 @@ export async function enviarDmAutorizado(ctx: Contexto, autorizacao: string, arg
   const antes = await ctx.autorizacoes.conferir(args.usuario_id);
   if (!antes.ok) return pulado(antes.motivo);
   let reservado: string | undefined;
+  let reservadoPor: string | undefined;
   try {
     const p = await prepararRespostaDeDm(ctx, args, signal, { ...(args.conversa_id !== undefined ? { conversa_id: args.conversa_id } : {}) });
     const previa = p.previa(p.corpo);
@@ -213,15 +214,16 @@ export async function enviarDmAutorizado(ctx: Contexto, autorizacao: string, arg
     const reserva = await ctx.autorizacoes.reservar(idReal);
     if (!reserva.ok) return pulado(reserva.motivo);
     reservado = idReal;
+    reservadoPor = reserva.id;
     // ENVIO (Send API, POST em /messages): espaçador de 100 ms. A leitura da conversa, se precisar, usa o de 500 ms dentro de `prepararRespostaDeDm`.
     await ctx.espacadorEnvio.esperar(signal);
     const resultado = await p.enviar(p.corpo, { pedido: `autorizacao-${autorizacao}` });
     reservado = undefined;
-    await ctx.autorizacoes.confirmarEnvio(idReal, previa.conteudo_de_terceiros?.username ?? null);
+    await ctx.autorizacoes.confirmarEnvio(idReal, previa.conteudo_de_terceiros?.username ?? null, "dm", reservadoPor);
     await ctx.registro.gravar({ evento: "enviado", ...noRegistro, resultado });
     return { usuario_id: args.usuario_id, estado: "enviado", resultado, frase: `${quem}: enviado.` };
   } catch (e) {
-    if (reservado !== undefined) ctx.autorizacoes.liberar(reservado);
+    if (reservado !== undefined) await ctx.autorizacoes.liberar(reservado, "dm", reservadoPor).catch(() => undefined);
     const erro = semNada(e);
     await ctx.registro.gravar({ evento: "erro", ...noRegistro, resultado: { erro } });
     return { usuario_id: args.usuario_id, estado: "erro", erro, frase: `${quem}: erro: ${erro}` };
@@ -248,7 +250,7 @@ export function registrarDmsEscrita(server: McpServer, ctx: Contexto): void {
     async (args, mcp, escrever) => {
       // 0.6.0: com uma autorização ativa (dada pelo dono no formulário, com limite e prazo), a resposta sai direto, contando nela.
       const autorizacao = await ctx.autorizacoes.ativa();
-      if (autorizacao) {
+      if (autorizacao?.dm) {
         const r = await enviarDmAutorizado(ctx, autorizacao.id, args, mcp.mcpReq.signal, "ig_responder_dm");
         if (r.estado === "erro") throw new Error(r.erro);
         const saldo = await ctx.autorizacoes.ultima();

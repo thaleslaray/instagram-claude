@@ -8,14 +8,14 @@
 // 0.5.0: um pedido pode ser de FORMULÁRIO (app que declara elicitation, modo form: a aba Code). Cada pedido só aceita o
 // seu jeito de confirmar: o do cartão ou da janela, só com código ou clique; o de formulário, só com a resposta do dono
 // no formulário (`responderFormulario`): o pedido é achado pelo `requestState` (versão, id e um segredo de 256 bits que
-// só existe aqui), e só vale para a mesma ferramenta, com os mesmos argumentos (hash), uma vez, em 10 minutos. O registro
+// só existe aqui), e só vale para a mesma ferramenta, com os mesmos argumentos (hash), uma vez, em 30 minutos (0.8.0: eram 10, e o dono perdia formulário de lote). O registro
 // de ações de um pedido de formulário nunca leva o texto: só o tamanho e a marca de editado.
 
 import { createHash, randomBytes, timingSafeEqual } from "node:crypto";
 import { destinatario } from "../ui/edicao.js";
 import type { RegistroAcoes } from "./registro-acoes.ts";
 
-export const VALIDADE_MS = 10 * 60 * 1000;
+export const VALIDADE_MS = 30 * 60 * 1000;
 export const MAX_ERROS_DE_CODIGO = 3;
 
 /** Por onde veio o clique que autorizou o envio (vai para o registro de ações). */
@@ -469,7 +469,7 @@ export class Pedidos {
         pedido.estado = "expirado";
         await this.#registrar(pedido, "recusado", caminho, { motivo: "pedido vencido" });
       }
-      return { ok: false, motivo: `Pedido ${id} venceu (10 minutos). Peça a prévia de novo. Nada foi enviado.` };
+      return { ok: false, motivo: `Pedido ${id} venceu (${Math.round(VALIDADE_MS / 60_000)} minutos). Peça a prévia de novo. Nada foi enviado.` };
     }
     return pedido;
   }

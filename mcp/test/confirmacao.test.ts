@@ -177,7 +177,7 @@ describe("tela de confirmação (cliente com MCP Apps)", () => {
     assert.equal(previa.alvo, "@fulano");
     assert.equal(previa.texto, TEXTO);
     assert.equal(previa.botao, "Enviar");
-    assert.equal(previa.valido_por_minutos, 10);
+    assert.equal(previa.valido_por_minutos, 30); // 0.8.0: eram 10
     assert.match(previa.valido_ate, /^\d{4}-\d{2}-\d{2}T/);
     assert.equal(previa.miniaturas, 0);
     assert.equal(resultado._meta?.codigo, codigo);

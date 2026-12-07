@@ -1,30 +1,44 @@
-// 0.6.0: a autorização em massa. O dono da conta diz sim UMA vez, no formulário do app (ig_autorizar_respostas), e o Claude
-// passa a responder DMs de texto sem formulário, dentro de um limite e de um prazo que o dono escolheu ali.
+// A autorização em massa. O dono da conta diz sim UMA vez, no formulário do app (ig_autorizar_respostas), e o Claude passa a
+// responder DMs de texto e comentários sem formulário, dentro de um limite e de um prazo que o dono escolheu ali.
 //
-// Só vive em memória deste processo (a cópia do Claude Code): reiniciar o servidor encerra a autorização, e uma cópia sem
-// formulário nunca a tem. Uma resposta por pessoa (IGSID) por autorização. O limite e o prazo são conferidos antes de cada
-// envio. O registro de ações (acoes.jsonl) leva só números, nunca o texto das instruções nem o das respostas.
+// 0.8.0: UMA autorização só, para DMs e comentários de todos os posts (ou de uma lista deles). Uma nova substitui a anterior.
+// O limite conta DMs e comentários juntos. Uma resposta por pessoa (IGSID) na DM e uma por comentário.
 //
-// 0.7.0: há dois tipos, independentes entre si: `dm` (a da 0.6.0, sem mudança) e `comentario` (resposta pública a comentários de
-// UMA publicação, com um texto modelo que o dono aprova e onde o servidor só troca `{usuario}` pelo @ de quem comentou).
-// Só uma ativa por tipo; uma nova do mesmo tipo substitui a anterior do mesmo tipo. No tipo `comentario`, a "pessoa" da
-// regra "uma por pessoa" é o comentário: uma resposta por comentário.
+// 0.8.0: a autorização vive num ARQUIVO do usuário (autorizacao.json, permissão 600), não só na memória: reiniciar o servidor não a
+// apaga, e várias cópias do servidor (Desktop e Claude Code, várias sessões) dividem o mesmo arquivo. Cada reserva de envio e cada
+// confirmação passam por uma transação: trava de arquivo (criada com `wx`), leitura, mudança e escrita atômica (arquivo temporário e
+// rename). Assim duas cópias não passam do limite nem respondem duas vezes à mesma pessoa. Os textos (instruções e modelo) ficam
+// SÓ nesse arquivo: o registro de ações (acoes.jsonl) leva números, nunca o texto.
+//
+// Vencida ou parada: o arquivo é apagado. Esgotada: o arquivo fica, só como aviso de que acabou, até o prazo.
 
 import { randomBytes } from "node:crypto";
+import { mkdir, open, readFile, rename, rm, stat, writeFile } from "node:fs/promises";
+import { homedir } from "node:os";
+import { dirname, join } from "node:path";
+import { log } from "./log.ts";
 import type { RegistroAcoes } from "./registro-acoes.ts";
 
-export const LIMITE_PADRAO = 300;
-export const LIMITE_MAXIMO = 500;
-export const HORAS_PADRAO = 3;
-export const HORAS_MAXIMAS = 12;
+export const LIMITE_PADRAO = 500;
+export const LIMITE_MAXIMO = 1000;
+export const HORAS_PADRAO = 6;
+export const HORAS_MAXIMAS = 24;
 export const MAXIMO_DE_CARACTERES_DAS_INSTRUCOES = 2_000;
+/** Quantos posts a autorização aceita numa lista (cada um é conferido com a Meta antes do formulário). */
+export const MAXIMO_DE_POSTS = 20;
+
+/** Onde mora a autorização do dono (a mesma pasta do privados.json). Os testes e o autoteste passam outra. */
+export const CAMINHO_AUTORIZACAO_PADRAO = join(homedir(), "Library", "Application Support", "instagram-mcp", "autorizacao.json");
 
 export type MotivoDoFim = "parada" | "vencida" | "esgotada" | "substituida";
 
-export type TipoDeAutorizacao = "dm" | "comentario";
-export const TIPOS_DE_AUTORIZACAO: readonly TipoDeAutorizacao[] = ["dm", "comentario"];
+/** O que uma resposta é: a DM de uma pessoa ou o comentário de um post. Cada um tem a sua lista de "já respondidos". */
+export type TipoDeItem = "dm" | "comentario";
 
-/** O marcador do texto modelo da autorização de comentário: vira o @ de quem comentou. */
+/** Quais posts valem para os comentários: todos os da conta ou só os desta lista. */
+export type Publicacoes = "todos" | string[];
+
+/** O marcador do texto modelo da resposta de comentário: vira o @ de quem comentou. */
 export const MARCADOR_DO_USUARIO = "{usuario}";
 /** Um @ do Instagram tem até 30 caracteres, só letras, números, ponto e sublinhado. */
 export const MAXIMO_DO_ARROBA = 30;
@@ -39,59 +53,66 @@ export const montarResposta = (modelo: string, username: string): string => mode
 /** Quantas vezes o marcador aparece no modelo. */
 export const quantasVezesTemOMarcador = (modelo: string): number => modelo.split(MARCADOR_DO_USUARIO).length - 1;
 
-export interface Respondido {
-  usuario_id: string;
-  /** `@fulano`, quando a conversa trouxe o @ (é dado de terceiro). */
+/** O que o dono liberou. É o que o formulário mostra e o que fica no arquivo. */
+export interface Escopo {
+  /** Responder DMs de texto. */
+  dm: boolean;
+  /** Responder comentários de primeiro nível. */
+  comentarios: boolean;
+  posts: Publicacoes;
+  /** O que responder e em que tom (DM; e comentário quando não há modelo). Vazio quando nada usa. */
+  instrucoes: string;
+  /** Texto fixo da resposta de comentário, com {usuario} uma vez; null quando o Claude escreve cada resposta. */
+  modelo: string | null;
+  limite: number;
+  horas: number;
+}
+
+interface Resposta {
+  t: TipoDeItem;
+  /** O IGSID (DM) ou o id do comentário. */
+  id: string;
+  /** `@fulano`, quando a conversa ou a listagem trouxe o @ (é dado de terceiro). */
   username: string | null;
   quando: number;
 }
 
-/** O que só a autorização de comentário tem: de qual publicação, o texto modelo e o que mostrar do post. */
-export interface DadosDeComentario {
-  midia_id: string;
-  modelo: string;
-  permalink: string | null;
-  /** O começo da legenda do post, só para o dono se situar. */
-  legenda: string | null;
+interface Reserva {
+  t: TipoDeItem;
+  id: string;
+  /** Quando foi reservada (ms). Uma reserva velha demais é de um processo que caiu: deixa de contar. */
+  ts: number;
 }
 
-interface Autorizacao {
+/** O que fica no arquivo. */
+interface Gravado extends Escopo {
+  versao: 1;
   id: string;
-  tipo: TipoDeAutorizacao;
-  comentario: DadosDeComentario | undefined;
-  instrucoes: string;
-  limite: number;
-  horas: number;
   criadaEm: number;
   ateMs: number;
-  usadas: number;
-  respondidos: Map<string, Respondido>;
-  /** IGSIDs com envio em andamento: contam no limite e não se repetem, mas só viram "respondido" se o envio der certo. */
-  emUso: Set<string>;
-  fim: MotivoDoFim | undefined;
+  respondidas: Resposta[];
+  reservas: Reserva[];
+  /** Só "esgotada" fica no arquivo: parada e vencida apagam o arquivo. */
+  fim?: "esgotada";
 }
 
 /** Como a autorização está, para as frases e para `ig_estado_da_autorizacao`. */
-export interface Retrato {
+export interface Retrato extends Escopo {
   id: string;
-  tipo: TipoDeAutorizacao;
-  /** Só no tipo `comentario`. */
-  comentario?: DadosDeComentario;
   ativa: boolean;
   /** Por que acabou (só quando não está ativa). */
   encerrada_por?: MotivoDoFim;
-  /** Só no tipo `dm` (no `comentario`, o texto é o modelo, e aqui vem vazio). */
-  instrucoes: string;
-  limite: number;
-  horas: number;
   usadas: number;
   restantes: number;
   criada_em: string;
   ate: string;
+  /** As DMs respondidas. */
   respondidos: Array<{ usuario_id: string; username: string | null; quando: string }>;
+  /** Os comentários respondidos (o `usuario_id` aqui é o id do comentário). */
+  comentarios_respondidos: Array<{ usuario_id: string; username: string | null; quando: string }>;
 }
 
-export type Reserva = { ok: true } | { ok: false; motivo: string; /** A autorização não vale mais para nenhum item (acabou, venceu, parou). */ definitivo: boolean };
+export type Reservado = { ok: true; /** A autorização que deu a vaga (quem confirma ou libera cita este id). */ id: string } | { ok: false; motivo: string; /** A autorização não vale mais para nenhum item (acabou, venceu, parou, ou não existe). */ definitivo: boolean };
 
 const FRASE_DO_FIM: Record<MotivoDoFim, string> = {
   parada: "a autorização foi encerrada pelo dono",
@@ -100,156 +121,357 @@ const FRASE_DO_FIM: Record<MotivoDoFim, string> = {
   substituida: "a autorização foi trocada por outra",
 };
 
+/** Uma reserva de envio que ninguém confirmou nem liberou em 5 minutos é de um processo que caiu: deixa de contar. */
+export const RESERVA_VALIDA_MS = 5 * 60_000;
+/** Uma trava de arquivo mais velha que isto é de um processo que caiu: pode ser tomada. */
+const TRAVA_VELHA_MS = 10_000;
+/** Quanto esperar pela trava antes de desistir (as transações duram milissegundos). */
+const ESPERA_MAXIMA_DA_TRAVA_MS = 15_000;
+
+const usadasDe = (g: Gravado): number => g.respondidas.length;
+const reservasValidas = (g: Gravado, agora: number): Reserva[] => g.reservas.filter((r) => agora - r.ts < RESERVA_VALIDA_MS);
+const vencida = (g: Gravado, agora: number): boolean => agora >= g.ateMs;
+
+const ehTexto = (v: unknown): v is string => typeof v === "string";
+const ehNumero = (v: unknown): v is number => typeof v === "number" && Number.isFinite(v);
+
+/** O que foi lido do arquivo: confere o formato inteiro. Arquivo fora do formato é tratado como "sem autorização" (nunca libera nada). */
+function lerGravado(bruto: unknown): Gravado | null {
+  if (typeof bruto !== "object" || bruto === null) return null;
+  const g = bruto as Record<string, unknown>;
+  const posts = g.posts === "todos" || (Array.isArray(g.posts) && g.posts.every(ehTexto)) ? (g.posts as Publicacoes) : null;
+  if (g.versao !== 1 || !ehTexto(g.id) || typeof g.dm !== "boolean" || typeof g.comentarios !== "boolean" || posts === null) return null;
+  if (!ehTexto(g.instrucoes) || !(g.modelo === null || ehTexto(g.modelo)) || !ehNumero(g.limite) || !ehNumero(g.horas) || !ehNumero(g.criadaEm) || !ehNumero(g.ateMs)) return null;
+  if (!Array.isArray(g.respondidas) || !Array.isArray(g.reservas)) return null;
+  const respondidas = g.respondidas.every((r: unknown) => typeof r === "object" && r !== null && ((r as Resposta).t === "dm" || (r as Resposta).t === "comentario") && ehTexto((r as Resposta).id) && ehNumero((r as Resposta).quando));
+  const reservas = g.reservas.every((r: unknown) => typeof r === "object" && r !== null && ((r as Reserva).t === "dm" || (r as Reserva).t === "comentario") && ehTexto((r as Reserva).id) && ehNumero((r as Reserva).ts));
+  if (!respondidas || !reservas) return null;
+  if (g.fim !== undefined && g.fim !== "esgotada") return null;
+  return g as unknown as Gravado;
+}
+
 export class Autorizacoes {
+  readonly caminho: string;
   readonly #registro: RegistroAcoes;
   readonly #agora: () => number;
-  /** A última autorização de cada tipo (ativa ou já encerrada). Os tipos não se atrapalham. */
-  readonly #atual = new Map<TipoDeAutorizacao, Autorizacao>();
+  /** Transações deste processo, uma depois da outra (a trava de arquivo cuida das outras cópias). */
+  #fila: Promise<void> = Promise.resolve();
+  /** A última autorização que este processo viu, para dizer como acabou quando o arquivo some. */
+  #ultimo: Retrato | undefined;
 
-  constructor(registro: RegistroAcoes, agora: () => number = Date.now) {
+  constructor(registro: RegistroAcoes, caminho: string = CAMINHO_AUTORIZACAO_PADRAO, agora: () => number = Date.now) {
     this.#registro = registro;
+    this.caminho = caminho;
     this.#agora = agora;
   }
 
   /**
-   * Cria a autorização (a anterior do MESMO tipo, se houver e ainda ativa, acaba agora). `pedido` é o id do formulário que a liberou.
-   * Sem `tipo`, é a de DM (a da 0.6.0). A de comentário leva `comentario` (a publicação e o modelo) e não leva instruções.
+   * Cria a autorização (a anterior, se houver e ainda ativa, acaba agora). `pedido` é o id do formulário que a liberou.
+   * O texto das instruções e o do modelo vão só para o arquivo; o registro leva os tamanhos.
    */
-  async criar(dados: { tipo?: TipoDeAutorizacao; instrucoes?: string; limite: number; horas: number; pedido?: string; comentario?: DadosDeComentario }): Promise<Retrato> {
-    const tipo = dados.tipo ?? "dm";
-    await this.#conferirPrazo(tipo);
-    const anterior = this.#atual.get(tipo);
-    const anteriorAtiva = anterior !== undefined && anterior.fim === undefined;
-    if (anteriorAtiva) anterior.fim = "substituida";
-    const agora = this.#agora();
-    const nova: Autorizacao = {
-      id: randomBytes(4).toString("hex"),
-      tipo,
-      comentario: tipo === "comentario" ? dados.comentario : undefined,
-      instrucoes: dados.instrucoes ?? "",
-      limite: dados.limite,
-      horas: dados.horas,
-      criadaEm: agora,
-      ateMs: agora + dados.horas * 3_600_000,
-      usadas: 0,
-      respondidos: new Map(),
-      emUso: new Set(),
-      fim: undefined,
-    };
-    this.#atual.set(tipo, nova);
-    if (anteriorAtiva) await this.#registro.gravar({ evento: "autorizacao_encerrada", tipo, autorizacao: anterior.id, motivo: "substituida", usadas: anterior.usadas, limite: anterior.limite });
-    await this.#registro.gravar({
-      evento: "autorizacao_criada",
-      tipo,
-      autorizacao: nova.id,
-      ...(dados.pedido ? { pedido: dados.pedido } : {}),
-      limite: nova.limite,
-      horas: nova.horas,
-      // Nunca o texto: só o tamanho (e, no comentário, de qual publicação).
-      ...(tipo === "comentario" ? { midia: nova.comentario?.midia_id, caracteres_do_modelo: [...(nova.comentario?.modelo ?? "")].length } : { caracteres_das_instrucoes: [...nova.instrucoes].length }),
-      ...(anteriorAtiva ? { substituiu: anterior.id } : {}),
+  async criar(dados: Escopo & { pedido?: string }): Promise<Retrato> {
+    return this.#transacao((g, agora) => {
+      const anteriorAtiva = g !== undefined && g.fim === undefined && !vencida(g, agora);
+      const nova: Gravado = {
+        versao: 1,
+        id: randomBytes(4).toString("hex"),
+        dm: dados.dm,
+        comentarios: dados.comentarios,
+        posts: dados.posts === "todos" ? "todos" : [...dados.posts],
+        instrucoes: dados.instrucoes,
+        modelo: dados.modelo,
+        limite: dados.limite,
+        horas: dados.horas,
+        criadaEm: agora,
+        ateMs: agora + dados.horas * 3_600_000,
+        respondidas: [],
+        reservas: [],
+      };
+      return {
+        gravar: nova,
+        resultado: this.#retrato(nova, agora),
+        eventos: [
+          ...(anteriorAtiva ? [{ evento: "autorizacao_encerrada", autorizacao: g.id, motivo: "substituida", usadas: usadasDe(g), limite: g.limite }] : []),
+          {
+            evento: "autorizacao_criada",
+            autorizacao: nova.id,
+            ...(dados.pedido ? { pedido: dados.pedido } : {}),
+            dm: nova.dm,
+            comentarios: nova.comentarios,
+            posts: nova.posts === "todos" ? "todos" : nova.posts,
+            limite: nova.limite,
+            horas: nova.horas,
+            // Nunca o texto: só o tamanho.
+            caracteres_das_instrucoes: [...nova.instrucoes].length,
+            ...(nova.modelo !== null ? { caracteres_do_modelo: [...nova.modelo].length } : {}),
+            ...(anteriorAtiva ? { substituiu: g.id } : {}),
+          },
+        ],
+      };
     });
-    return this.#retrato(nova);
-  }
-
-  /** A autorização ativa agora (venceu e esgotou são conferidos aqui), ou undefined. */
-  async ativa(tipo: TipoDeAutorizacao = "dm"): Promise<Retrato | undefined> {
-    await this.#conferirPrazo(tipo);
-    const a = this.#atual.get(tipo);
-    return a && a.fim === undefined ? this.#retrato(a) : undefined;
-  }
-
-  /** A última autorização do tipo, ativa ou já encerrada (para o estado e para a frase de "sem autorização ativa"). */
-  async ultima(tipo: TipoDeAutorizacao = "dm"): Promise<Retrato | undefined> {
-    await this.#conferirPrazo(tipo);
-    const a = this.#atual.get(tipo);
-    return a ? this.#retrato(a) : undefined;
   }
 
   /**
-   * Confere limite, prazo e "uma por pessoa" e RESERVA a vaga desta pessoa (sem reservar, dois envios em paralelo passariam do
-   * limite). Quem reservou chama `confirmarEnvio` se o envio deu certo, ou `liberar` se não deu.
-   * No tipo `comentario`, `usuarioId` é o id do comentário.
+   * Lê o arquivo ao subir: retoma a autorização se ainda está no prazo; vencida, apaga. Devolve a autorização ativa, se houver.
+   * (Todas as outras operações também leem o arquivo na hora de usar: este é só o passo explícito da partida.)
    */
-  async reservar(usuarioId: string, tipo: TipoDeAutorizacao = "dm"): Promise<Reserva> {
-    await this.#conferirPrazo(tipo);
-    return this.#reservarAgora(tipo, usuarioId);
+  async retomar(): Promise<Retrato | undefined> {
+    return this.ativa();
   }
 
-  /** Só confere, sem reservar (para pular um item antes de gastar chamadas na Meta). */
-  async conferir(usuarioId: string, tipo: TipoDeAutorizacao = "dm"): Promise<Reserva> {
-    await this.#conferirPrazo(tipo);
-    return this.#reservarAgora(tipo, usuarioId, false);
+  /** A autorização ativa agora (venceu e esgotou são conferidos aqui), ou undefined. */
+  async ativa(): Promise<Retrato | undefined> {
+    const r = await this.#atual();
+    return r?.ativa ? r : undefined;
   }
 
-  #reservarAgora(tipo: TipoDeAutorizacao, usuarioId: string, reservar = true): Reserva {
-    const a = this.#atual.get(tipo);
-    if (!a) return { ok: false, motivo: "não há autorização ativa", definitivo: true };
-    if (a.fim !== undefined) return { ok: false, motivo: FRASE_DO_FIM[a.fim], definitivo: true };
-    if (a.respondidos.has(usuarioId) || a.emUso.has(usuarioId)) return { ok: false, motivo: "já respondida nesta autorização", definitivo: false };
-    if (a.usadas + a.emUso.size >= a.limite) return { ok: false, motivo: `o limite de ${a.limite} respostas desta autorização foi atingido`, definitivo: a.usadas >= a.limite };
-    if (reservar) a.emUso.add(usuarioId);
-    return { ok: true };
+  /** A última autorização, ativa ou já encerrada (para o estado e para a frase de "sem autorização ativa"). */
+  async ultima(): Promise<Retrato | undefined> {
+    return this.#atual();
+  }
+
+  /**
+   * Confere limite, prazo, escopo e "uma por pessoa" e RESERVA a vaga desta pessoa (sem reservar, dois envios em paralelo
+   * passariam do limite, e duas cópias do servidor também). Quem reservou chama `confirmarEnvio` se o envio deu certo, ou
+   * `liberar` se não deu. No tipo `comentario`, `usuarioId` é o id do comentário.
+   */
+  async reservar(usuarioId: string, tipo: TipoDeItem = "dm"): Promise<Reservado> {
+    return this.#transacao<Reservado>((g, agora) => {
+      // Venceu desde a última vez que alguém olhou: apaga o arquivo e recusa.
+      if (g && g.fim === undefined && vencida(g, agora)) {
+        this.#ultimo = { ...this.#retrato(g, agora), ativa: false, encerrada_por: "vencida" };
+        return { gravar: null, resultado: { ok: false, motivo: FRASE_DO_FIM.vencida, definitivo: true }, eventos: this.#eventoDeVencida(g, agora) };
+      }
+      const motivo = this.#negar(g, agora, tipo, usuarioId);
+      if (motivo) return { resultado: motivo };
+      const novo: Gravado = { ...g!, reservas: [...reservasValidas(g!, agora), { t: tipo, id: usuarioId, ts: agora }] };
+      return { gravar: novo, resultado: { ok: true, id: g!.id } };
+    });
+  }
+
+  /** Só confere, sem reservar (para pular um item antes de gastar chamadas na Meta). Não trava o arquivo. */
+  async conferir(usuarioId: string, tipo: TipoDeItem = "dm"): Promise<Reservado> {
+    const agora = this.#agora();
+    const g = await this.#lerArquivo();
+    // Venceu: a limpeza (apagar o arquivo, registrar) é de `#atual`.
+    if (g && vencida(g, agora)) await this.#atual();
+    return this.#negar(g, agora, tipo, usuarioId) ?? { ok: true, id: g!.id };
   }
 
   /** O envio deu certo: conta na autorização e marca a pessoa como respondida. Ao bater o limite, a autorização acaba. */
-  async confirmarEnvio(usuarioId: string, username: string | null, tipo: TipoDeAutorizacao = "dm"): Promise<Retrato | undefined> {
-    const a = this.#atual.get(tipo);
-    if (!a) return undefined;
-    a.emUso.delete(usuarioId);
-    a.respondidos.set(usuarioId, { usuario_id: usuarioId, username, quando: this.#agora() });
-    a.usadas++;
-    if (a.fim === undefined && a.usadas >= a.limite) {
-      a.fim = "esgotada";
-      await this.#registro.gravar({ evento: "autorizacao_encerrada", tipo, autorizacao: a.id, motivo: "esgotada", usadas: a.usadas, limite: a.limite });
-    }
-    return this.#retrato(a);
+  async confirmarEnvio(usuarioId: string, username: string | null, tipo: TipoDeItem = "dm", autorizacao?: string): Promise<Retrato | undefined> {
+    return this.#transacao((g, agora) => {
+      if (!g || (autorizacao !== undefined && g.id !== autorizacao)) return { resultado: undefined };
+      const reservas = g.reservas.filter((r) => !(r.t === tipo && r.id === usuarioId));
+      const respondidas = g.respondidas.some((r) => r.t === tipo && r.id === usuarioId) ? g.respondidas : [...g.respondidas, { t: tipo, id: usuarioId, username, quando: agora }];
+      const novo: Gravado = { ...g, reservas, respondidas };
+      const eventos: Array<Record<string, unknown>> = [];
+      if (novo.fim === undefined && usadasDe(novo) >= novo.limite) {
+        novo.fim = "esgotada";
+        novo.reservas = [];
+        eventos.push({ evento: "autorizacao_encerrada", autorizacao: novo.id, motivo: "esgotada", usadas: usadasDe(novo), limite: novo.limite });
+      }
+      return { gravar: novo, resultado: this.#retrato(novo, agora), eventos };
+    });
   }
 
   /** O envio não deu certo: a pessoa pode ser tentada de novo e a vaga volta. */
-  liberar(usuarioId: string, tipo: TipoDeAutorizacao = "dm"): void {
-    this.#atual.get(tipo)?.emUso.delete(usuarioId);
+  async liberar(usuarioId: string, tipo: TipoDeItem = "dm", autorizacao?: string): Promise<void> {
+    await this.#transacao((g) => {
+      if (!g || (autorizacao !== undefined && g.id !== autorizacao)) return { resultado: undefined };
+      return { gravar: { ...g, reservas: g.reservas.filter((r) => !(r.t === tipo && r.id === usuarioId)) }, resultado: undefined };
+    });
   }
 
-  /** Encerra a autorização ativa do tipo na hora. Devolve como ficou, ou undefined se não havia nenhuma ativa. */
-  async parar(tipo: TipoDeAutorizacao = "dm"): Promise<Retrato | undefined> {
-    await this.#conferirPrazo(tipo);
-    const a = this.#atual.get(tipo);
-    if (!a || a.fim !== undefined) return undefined;
-    a.fim = "parada";
-    await this.#registro.gravar({ evento: "autorizacao_encerrada", tipo, autorizacao: a.id, motivo: "parada", usadas: a.usadas, limite: a.limite });
-    return this.#retrato(a);
+  /** Encerra a autorização ativa na hora e apaga o arquivo. Devolve como ficou, ou undefined se não havia nenhuma ativa. */
+  async parar(): Promise<Retrato | undefined> {
+    return this.#transacao((g, agora) => {
+      if (!g) return { resultado: undefined };
+      // Esgotada ou vencida: já tinha acabado. Só limpa o arquivo.
+      if (g.fim !== undefined || vencida(g, agora)) return { gravar: null, resultado: undefined, eventos: this.#eventoDeVencida(g, agora) };
+      const resultado: Retrato = { ...this.#retrato(g, agora), ativa: false, encerrada_por: "parada" };
+      this.#ultimo = resultado;
+      return { gravar: null, resultado, eventos: [{ evento: "autorizacao_encerrada", autorizacao: g.id, motivo: "parada", usadas: usadasDe(g), limite: g.limite }] };
+    });
   }
 
-  async #conferirPrazo(tipo: TipoDeAutorizacao): Promise<void> {
-    const a = this.#atual.get(tipo);
-    if (a && a.fim === undefined && this.#agora() >= a.ateMs) {
-      a.fim = "vencida";
-      await this.#registro.gravar({ evento: "autorizacao_encerrada", tipo, autorizacao: a.id, motivo: "vencida", usadas: a.usadas, limite: a.limite });
+  // ---- por dentro ----
+
+  /** Por que este item não pode ser respondido agora; undefined se pode. */
+  #negar(g: Gravado | undefined, agora: number, tipo: TipoDeItem, usuarioId: string): Extract<Reservado, { ok: false }> | undefined {
+    if (!g) return { ok: false, motivo: "não há autorização ativa", definitivo: true };
+    if (g.fim !== undefined) return { ok: false, motivo: FRASE_DO_FIM[g.fim], definitivo: true };
+    if (vencida(g, agora)) return { ok: false, motivo: FRASE_DO_FIM.vencida, definitivo: true };
+    if (tipo === "dm" && !g.dm) return { ok: false, motivo: "esta autorização não libera responder DMs", definitivo: false };
+    if (tipo === "comentario" && !g.comentarios) return { ok: false, motivo: "esta autorização não libera responder comentários", definitivo: false };
+    if (g.respondidas.some((r) => r.t === tipo && r.id === usuarioId) || reservasValidas(g, agora).some((r) => r.t === tipo && r.id === usuarioId)) {
+      return { ok: false, motivo: "já respondida nesta autorização", definitivo: false };
+    }
+    const emUso = reservasValidas(g, agora).length;
+    if (usadasDe(g) + emUso >= g.limite) return { ok: false, motivo: `o limite de ${g.limite} respostas desta autorização foi atingido`, definitivo: usadasDe(g) >= g.limite };
+    return undefined;
+  }
+
+  #retrato(g: Gravado, agora: number): Retrato {
+    const usadas = usadasDe(g);
+    const lista = (t: TipoDeItem) => g.respondidas.filter((r) => r.t === t).map((r) => ({ usuario_id: r.id, username: r.username, quando: new Date(r.quando).toISOString() }));
+    const ativa = g.fim === undefined && !vencida(g, agora);
+    return {
+      id: g.id,
+      ativa,
+      ...(g.fim !== undefined ? { encerrada_por: g.fim } : vencida(g, agora) ? { encerrada_por: "vencida" as const } : {}),
+      dm: g.dm,
+      comentarios: g.comentarios,
+      posts: g.posts === "todos" ? "todos" : [...g.posts],
+      instrucoes: g.instrucoes,
+      modelo: g.modelo,
+      limite: g.limite,
+      horas: g.horas,
+      usadas,
+      restantes: Math.max(0, g.limite - usadas),
+      criada_em: new Date(g.criadaEm).toISOString(),
+      ate: new Date(g.ateMs).toISOString(),
+      respondidos: lista("dm"),
+      comentarios_respondidos: lista("comentario"),
+    };
+  }
+
+  #eventoDeVencida(g: Gravado, agora: number): Array<Record<string, unknown>> {
+    return g.fim === undefined && vencida(g, agora) ? [{ evento: "autorizacao_encerrada", autorizacao: g.id, motivo: "vencida", usadas: usadasDe(g), limite: g.limite }] : [];
+  }
+
+  /** Lê o arquivo, sem travar (a escrita é atômica: o que se lê é sempre um arquivo inteiro). */
+  async #lerArquivo(): Promise<Gravado | undefined> {
+    let texto: string;
+    try {
+      texto = await readFile(this.caminho, "utf8");
+    } catch (erro) {
+      if ((erro as NodeJS.ErrnoException).code === "ENOENT") return undefined;
+      throw new Error(`Não consegui ler ${this.caminho}: ${erro instanceof Error ? erro.message : String(erro)}`);
+    }
+    let bruto: unknown;
+    try {
+      bruto = JSON.parse(texto);
+    } catch {
+      log(`[instagram-mcp] ${this.caminho} está ilegível: tratei como "sem autorização". Apague-o ou peça uma nova.`);
+      return undefined;
+    }
+    const g = lerGravado(bruto);
+    if (!g) log(`[instagram-mcp] ${this.caminho} está fora do formato: tratei como "sem autorização". Apague-o ou peça uma nova.`);
+    return g ?? undefined;
+  }
+
+  /** A autorização como está agora (ativa ou não). Se venceu, apaga o arquivo. Se o arquivo sumiu, diz como a última acabou. */
+  async #atual(): Promise<Retrato | undefined> {
+    const agora = this.#agora();
+    const g = await this.#lerArquivo();
+    if (g && !(vencida(g, agora))) {
+      const r = this.#retrato(g, agora);
+      this.#ultimo = r;
+      return r;
+    }
+    if (g) {
+      // Venceu (ativa ou esgotada): limpa o arquivo, se ainda é a mesma autorização.
+      return this.#transacao((atual, t) => {
+        if (!atual || atual.id !== g.id) return { resultado: this.#ultimo };
+        const r: Retrato = { ...this.#retrato(atual, t), ativa: false, encerrada_por: atual.fim ?? "vencida" };
+        this.#ultimo = r;
+        return { gravar: null, resultado: r, eventos: this.#eventoDeVencida(atual, t) };
+      });
+    }
+    // Sem arquivo: parada (por esta ou por outra cópia), vencida e apagada, ou nunca houve.
+    if (this.#ultimo?.ativa) this.#ultimo = { ...this.#ultimo, ativa: false, encerrada_por: agora >= Date.parse(this.#ultimo.ate) ? "vencida" : "parada" };
+    return this.#ultimo;
+  }
+
+  /** Uma transação: trava, lê, muda, escreve de forma atômica e solta. Os eventos vão ao registro depois de soltar a trava. */
+  async #transacao<T>(corpo: (g: Gravado | undefined, agora: number) => { gravar?: Gravado | null; resultado: T; eventos?: Array<Record<string, unknown>> }): Promise<T> {
+    const anterior = this.#fila;
+    let soltar!: () => void;
+    this.#fila = new Promise<void>((pronto) => (soltar = pronto));
+    await anterior;
+    let eventos: Array<Record<string, unknown>> = [];
+    try {
+      return await this.#comTrava(async (aindaMinha) => {
+        const g = await this.#lerArquivo();
+        const r = corpo(g, this.#agora());
+        eventos = r.eventos ?? [];
+        if (r.gravar !== undefined) {
+          if (!(await aindaMinha())) throw new Error("Perdi a trava do arquivo da autorização no meio de uma mudança (outra cópia a tomou). Tente de novo. Nada foi mudado.");
+          if (r.gravar === null) await rm(this.caminho, { force: true });
+          else await this.#escrever(r.gravar);
+        }
+        return r.resultado;
+      });
+    } finally {
+      soltar();
+      for (const e of eventos) await this.#registro.gravar(e);
     }
   }
 
-  #retrato(a: Autorizacao): Retrato {
-    return {
-      id: a.id,
-      tipo: a.tipo,
-      ...(a.comentario ? { comentario: a.comentario } : {}),
-      ativa: a.fim === undefined,
-      ...(a.fim !== undefined ? { encerrada_por: a.fim } : {}),
-      instrucoes: a.instrucoes,
-      limite: a.limite,
-      horas: a.horas,
-      usadas: a.usadas,
-      restantes: Math.max(0, a.limite - a.usadas),
-      criada_em: new Date(a.criadaEm).toISOString(),
-      ate: new Date(a.ateMs).toISOString(),
-      respondidos: [...a.respondidos.values()].map((r) => ({ usuario_id: r.usuario_id, username: r.username, quando: new Date(r.quando).toISOString() })),
+  /** Escrita atômica: arquivo temporário (permissão 600) e rename por cima do arquivo. */
+  async #escrever(g: Gravado): Promise<void> {
+    const temporario = `${this.caminho}.${process.pid}.${randomBytes(4).toString("hex")}.tmp`;
+    try {
+      await writeFile(temporario, `${JSON.stringify(g)}\n`, { mode: 0o600 });
+      await rename(temporario, this.caminho);
+    } catch (erro) {
+      await rm(temporario, { force: true });
+      throw erro;
+    }
+  }
+
+  /**
+   * A trava de arquivo: `autorizacao.json.lock`, criado com `wx` (só um processo consegue). Uma trava mais velha que 10 s é de um
+   * processo que caiu e é tomada. `aindaMinha` diz se a trava ainda é esta (confere antes de escrever).
+   */
+  async #comTrava<T>(corpo: (aindaMinha: () => Promise<boolean>) => Promise<T>): Promise<T> {
+    await mkdir(dirname(this.caminho), { recursive: true, mode: 0o700 });
+    const trava = `${this.caminho}.lock`;
+    const dono = randomBytes(8).toString("hex");
+    const inicio = Date.now();
+    for (;;) {
+      try {
+        const arquivo = await open(trava, "wx", 0o600);
+        try {
+          await arquivo.writeFile(dono);
+        } finally {
+          await arquivo.close();
+        }
+        break;
+      } catch (erro) {
+        if ((erro as NodeJS.ErrnoException).code !== "EEXIST") throw erro;
+        try {
+          const s = await stat(trava);
+          if (Date.now() - s.mtimeMs > TRAVA_VELHA_MS) {
+            await rm(trava, { force: true });
+            continue;
+          }
+        } catch {
+          continue; // sumiu entre o erro e o stat: tenta de novo
+        }
+        if (Date.now() - inicio > ESPERA_MAXIMA_DA_TRAVA_MS) throw new Error(`Não consegui a trava do arquivo da autorização (${trava}) em ${ESPERA_MAXIMA_DA_TRAVA_MS / 1000} s. Se nenhuma outra cópia está usando, apague esse arquivo.`);
+        await new Promise((r) => setTimeout(r, 3 + Math.random() * 12));
+      }
+    }
+    const aindaMinha = async (): Promise<boolean> => {
+      try {
+        return (await readFile(trava, "utf8")) === dono;
+      } catch {
+        return false;
+      }
     };
+    try {
+      return await corpo(aindaMinha);
+    } finally {
+      if (await aindaMinha()) await rm(trava, { force: true });
+    }
   }
 }
 
 /** O motivo do fim em português, para as frases. */
 export const fraseDoFim = (motivo: MotivoDoFim): string => FRASE_DO_FIM[motivo];
+
 
 /** Quanto tempo vale o que uma listagem viu (a última mensagem da pessoa e a conversa dela). */
 export const VALIDADE_DO_VISTO_MS = 60 * 60_000;

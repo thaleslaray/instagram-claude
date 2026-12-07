@@ -230,29 +230,34 @@ export interface ResultadoDeComentarioAutorizado {
 }
 
 /**
- * 0.7.0: UMA resposta pública com a autorização de comentário, sem formulário. O texto é o modelo que o dono aprovou, com
- * `{usuario}` trocado pelo @ de quem comentou: o Claude não manda texto, e o texto do comentário nunca é usado. Reaproveita
- * `prepararRespostaDeComentario` (tamanho, comentário oculto, prévia) e a conferência de segredos da prévia.
+ * UMA resposta pública com a autorização, sem formulário. Com `modelo` na autorização, o texto é o modelo que o dono aprovou, com
+ * `{usuario}` trocado pelo @ de quem comentou: o Claude não manda texto, e o `texto` do item é ignorado. Sem `modelo` (0.8.0), o
+ * texto é o que o Claude escreveu no item. Nos dois casos o texto de quem comentou nunca é usado, e a resposta passa pelas mesmas
+ * regras de `ig_responder_comentario`: `prepararRespostaDeComentario` (tamanho, comentário oculto, prévia) e a conferência de
+ * segredos da prévia.
  *
- * Antes de gastar chamadas, confere a autorização (prazo, limite, uma por comentário). Depois confere o comentário com o dado
- * da listagem (até 60 minutos; sem chamada) ou, sem ele, com UMA leitura: é de primeiro nível, é da publicação autorizada,
- * não está oculto, não é da própria conta e a conta ainda não o respondeu. Só então reserva a vaga, espera o espaçador de 200 ms,
- * envia, e conta na autorização só se deu certo. Nunca lança: o item vira "pulado" ou "erro" e quem chama segue.
+ * Antes de gastar chamadas, confere a autorização (prazo, limite, escopo, uma por comentário). Depois confere o comentário com o dado
+ * da listagem (até 60 minutos; sem chamada) ou, sem ele, com UMA leitura: é de primeiro nível, é de um post coberto pela autorização
+ * (todos, ou os da lista), não está oculto, não é da própria conta e a conta ainda não o respondeu. Só então reserva a vaga, espera o
+ * espaçador de 200 ms, envia, e conta na autorização só se deu certo. Nunca lança: o item vira "pulado" ou "erro" e quem chama segue.
  * O registro leva `confirmacao: "autorizacao"`, o tipo, o id da autorização, o id do comentário e o tamanho, nunca o texto.
  */
-export async function enviarComentarioAutorizado(ctx: Contexto, autorizacao: Retrato, comentarioId: string, signal: AbortSignal, via: string): Promise<ResultadoDeComentarioAutorizado> {
+export async function enviarComentarioAutorizado(ctx: Contexto, autorizacao: Retrato, item: { comentario_id: string; texto?: string | undefined }, signal: AbortSignal, via: string): Promise<ResultadoDeComentarioAutorizado> {
+  const comentarioId = item.comentario_id;
   const quem = `comentário ${comentarioId}`;
   const pulado = (motivo: string): ResultadoDeComentarioAutorizado => ({ comentario_id: comentarioId, estado: "pulado", motivo, frase: `${quem}: pulado, ${motivo}.` });
+  const falhou = (erro: string): ResultadoDeComentarioAutorizado => ({ comentario_id: comentarioId, estado: "erro", erro, frase: `${quem}: erro: ${erro}` });
   const noRegistro = { ferramenta: "ig_responder_comentario", via, tipo: "comentario", autorizacao: autorizacao.id, alvo: quem, confirmacao: "autorizacao" };
-  const modelo = autorizacao.comentario?.modelo;
-  const midiaAutorizada = autorizacao.comentario?.midia_id;
-  if (modelo === undefined || midiaAutorizada === undefined) return { comentario_id: comentarioId, estado: "erro", erro: "Esta não é uma autorização de comentário.", frase: `${quem}: erro: esta não é uma autorização de comentário.` };
+  if (!autorizacao.comentarios) return falhou("Esta autorização não libera responder comentários.");
+  const modelo = autorizacao.modelo;
+  const textoLivre = item.texto;
+  if (modelo === null && (textoLivre === undefined || textoLivre.trim() === "")) return falhou("A autorização não tem modelo: este item precisa de `texto`.");
   const arroba = arrobaDaConta(ctx);
-  if (arroba === null) return { comentario_id: comentarioId, estado: "erro", erro: "Não conferi o @ da conta (preciso dele para não responder a mim mesmo nem repetir uma resposta). Chame ig_conta e tente de novo.", frase: `${quem}: erro: não conferi o @ da conta.` };
+  if (arroba === null) return falhou("Não conferi o @ da conta (preciso dele para não responder a mim mesmo nem repetir uma resposta). Chame ig_conta e tente de novo.");
 
   const antes = await ctx.autorizacoes.conferir(comentarioId, "comentario");
   if (!antes.ok) return pulado(antes.motivo === "já respondida nesta autorização" ? "já respondido nesta autorização" : antes.motivo);
-  let reservado = false;
+  let reservadoPor: string | undefined;
   try {
     // O dado da listagem (sem chamada) ou, sem ele, uma leitura só do comentário.
     const guardado = ctx.comentariosVistos.obter(comentarioId);
@@ -280,33 +285,36 @@ export async function enviarComentarioAutorizado(ctx: Contexto, autorizacao: Ret
       jaRespondeu = contaJaRespondeu(ctx, c);
       if (jaRespondeu === null) return pulado("tem respostas demais para eu conferir se a conta já respondeu");
     }
-    if (midia === null) return pulado("a Meta não disse de qual publicação é");
-    if (midia !== midiaAutorizada) return pulado("é de outra publicação (esta autorização vale só para a do formulário)");
+    // Com lista de posts, o comentário precisa ser de um deles. Com "todos", vale o de qualquer publicação da conta.
+    if (autorizacao.posts !== "todos") {
+      if (midia === null) return pulado("a Meta não disse de qual publicação é");
+      if (!autorizacao.posts.includes(midia)) return pulado("é de outra publicação (esta autorização vale só para os posts que o dono escolheu)");
+    }
     if (respostaDeOutro) return pulado("é resposta a outro comentário (só os de primeiro nível)");
     if (oculto) return pulado("está oculto (a Meta não deixa responder)");
     if (autorEhAConta) return pulado("é da própria conta");
     if (jaRespondeu === true) return pulado("a conta já respondeu este comentário");
     if (!arrobaValido(username)) return pulado("não sei o @ de quem comentou");
 
-    const texto = montarResposta(modelo, username);
+    const texto = modelo !== null ? montarResposta(modelo, username) : textoLivre!;
     // Sem `text` no comentário lido: o texto de quem comentou nunca entra na prévia nem na resposta.
     const p = await prepararRespostaDeComentario(ctx, { comentario_id: comentarioId, texto }, signal, { id: comentarioId, hidden: false, username });
     conferirPrevia(p.previa(p.corpo));
     const reserva = await ctx.autorizacoes.reservar(comentarioId, "comentario");
     if (!reserva.ok) return pulado(reserva.motivo === "já respondida nesta autorização" ? "já respondido nesta autorização" : reserva.motivo);
-    reservado = true;
+    reservadoPor = reserva.id;
     await ctx.espacadorComentarios.esperar(signal);
     const resultado = await p.enviar(p.corpo, { pedido: `autorizacao-${autorizacao.id}` });
-    reservado = false;
-    await ctx.autorizacoes.confirmarEnvio(comentarioId, `@${username}`, "comentario");
+    reservadoPor = undefined;
+    await ctx.autorizacoes.confirmarEnvio(comentarioId, `@${username}`, "comentario", reserva.id);
     ctx.comentariosVistos.marcarRespondido(comentarioId);
     await ctx.registro.gravar({ evento: "enviado", ...noRegistro, caracteres: [...texto].length, resultado });
     return { comentario_id: comentarioId, estado: "enviado", resultado, frase: `${quem}: enviado.` };
   } catch (e) {
-    if (reservado) ctx.autorizacoes.liberar(comentarioId, "comentario");
+    if (reservadoPor !== undefined) await ctx.autorizacoes.liberar(comentarioId, "comentario", reservadoPor).catch(() => undefined);
     const erro = semNada(e);
     await ctx.registro.gravar({ evento: "erro", ...noRegistro, resultado: { erro } });
-    return { comentario_id: comentarioId, estado: "erro", erro, frase: `${quem}: erro: ${erro}` };
+    return falhou(erro);
   }
 }
 

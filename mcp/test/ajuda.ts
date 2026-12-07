@@ -25,6 +25,8 @@ export interface Montagem {
   caminhoPrivados: string;
   /** Caminho do publicacoes.json da montagem (pasta temporária, nunca a cota real). */
   caminhoPublicacoes: string;
+  /** Caminho do autorizacao.json da montagem (pasta temporária, nunca o arquivo real do dono). */
+  caminhoAutorizacao: string;
   fechar(): Promise<void>;
 }
 
@@ -54,6 +56,7 @@ export async function montar(opcoes: OpcoesMontagem = {}): Promise<Montagem> {
   const caminhoRegistro = join(pasta, "acoes.jsonl");
   const caminhoPrivados = join(pasta, "privados.json");
   const caminhoPublicacoes = join(pasta, "publicacoes.json");
+  const caminhoAutorizacao = join(pasta, "autorizacao.json");
   // Sem espera real entre chamadas (leitura, envio e mídia); os testes do espaçamento usam relógio falso.
   const ctx = criarContexto(config, graph, cofre, null, criarEspacador({ intervaloMs: 0 }), {
     espacadorEnvio: criarEspacador({ intervaloMs: 0 }),
@@ -62,6 +65,7 @@ export async function montar(opcoes: OpcoesMontagem = {}): Promise<Montagem> {
     caminhoRegistro,
     caminhoPrivados,
     caminhoPublicacoes,
+    caminhoAutorizacao,
     executar: opcoes.executar ?? executorQueFalha,
     ...(opcoes.agora ? { agora: opcoes.agora } : {}),
   });
@@ -73,6 +77,7 @@ export async function montar(opcoes: OpcoesMontagem = {}): Promise<Montagem> {
     caminhoRegistro,
     caminhoPrivados,
     caminhoPublicacoes,
+    caminhoAutorizacao,
     fechar: async () => {
       await graphFalsa.parar();
       rmSync(pasta, { recursive: true, force: true });

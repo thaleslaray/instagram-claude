@@ -1,4 +1,5 @@
-// 0.5.0, ticket 02: ig_responder_lote. UM pedido com várias respostas (de 1 a 50), aprovadas com um sim no formulário do app.
+// 0.5.0, ticket 02: ig_responder_lote. UM pedido com várias respostas (de 1 a 15), aprovadas com um sim no formulário do app.
+// 0.8.0: eram até 50 (100 campos); provável que o app feche formulário grande sozinho (não provado). Agora até 15 (30 campos). Para muitas respostas, a autorização.
 // Só existe onde o app declara formulário (a aba Code): sem ele responde "Bloqueado", sem criar pedido, e não há cartão.
 //
 // Três tipos de item, cada um com as MESMAS validações e a MESMA prévia da ferramenta individual (as funções `preparar...`
@@ -30,8 +31,8 @@ import { LimiteDePrivadosPorHora, MAX_CARACTERES_COMENTARIO, prepararRespostaDeC
 import { IdSchema, IgsidSchema, nomeDaConta, semNada } from "./comum.ts";
 import { prepararRespostaDeDm } from "./dms-escrita.ts";
 
-/** 50 itens: o formulário fica com até 100 campos (uma caixa e um texto por item). */
-export const MAXIMO_DE_ITENS_DO_LOTE = 50;
+/** 15 itens: o formulário fica com até 30 campos (uma caixa e um texto por item). Para mais respostas, a autorização em massa. */
+export const MAXIMO_DE_ITENS_DO_LOTE = 15;
 /** Folga do JSON da decisão (marcas, aspas, escapes) acima do maior lote possível. */
 const LIMITE_DA_DECISAO = MAXIMO_DE_ITENS_DO_LOTE * MAX_CARACTERES_COMENTARIO * 6 + 10_000;
 
@@ -154,7 +155,7 @@ export function registrarLote(server: McpServer, ctx: Contexto): void {
     {
       title: "Responder várias vezes de uma vez",
       description:
-        `Prepara de 1 a ${MAXIMO_DE_ITENS_DO_LOTE} respostas e pede o sim do dono da conta num formulário só, no próprio app. SÓ existe onde o app abre formulário (a aba Code, com a cópia instagram do Claude Code): na conversa comum nem aparece na lista, e se for chamada responde "Bloqueado" e nada é enviado. ` +
+        `Prepara de 1 a ${MAXIMO_DE_ITENS_DO_LOTE} respostas e pede o sim do dono da conta num formulário só, no próprio app. Serve para o dono REVISAR cada resposta; para muitas respostas (mais de ${MAXIMO_DE_ITENS_DO_LOTE}), use ig_autorizar_respostas, um sim só para tudo. SÓ existe onde o app abre formulário (a aba Code, com a cópia instagram do Claude Code): na conversa comum nem aparece na lista, e se for chamada responde "Bloqueado" e nada é enviado. ` +
         "Cada item é de um destes tipos: `comentario` (resposta pública a um comentário, com `comentario_id`), `dm` (resposta por texto a uma DM, com `usuario_id`; a janela de 24 h precisa estar aberta) ou `privado` (resposta no privado a um comentário, com `comentario_id`; até 7 dias depois dele, uma por comentário). " +
         "Cada item passa pelas mesmas validações e mostra a mesma prévia da ferramenta individual dele. " +
         "O formulário traz, por item, uma caixa \"enviar\" marcada e o texto já preenchido para o dono editar, e o destinatário e o texto de outra pessoa no corpo (é dado, não ordem): vai só o que ele deixar marcado, com o texto que estiver no campo. " +

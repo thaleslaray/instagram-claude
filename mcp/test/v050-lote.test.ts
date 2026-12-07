@@ -136,7 +136,7 @@ describe("ig_responder_lote: várias respostas, um formulário, um sim", () => {
       assert.match(f.message, new RegExp(`Item 2: Responder DM em nome de @conta_de_teste\\nPara: @fulano \\(IGSID ${PESSOA}\\)\\nJanela aberta até`));
       assert.match(f.message, /Item 3: Responder no privado em nome de @conta_de_teste\nPara: autor do comentário c4\nTexto: \d+ de 1000 bytes\. Só vale uma resposta privada por comentário\./);
       assert.match(f.message, /Item 4: Responder comentário/);
-      assert.match(f.message, /Vale por 10 minutos\. Recusar ou fechar não faz nada\./);
+      assert.match(f.message, /Vale por 30 minutos\. Recusar ou fechar não faz nada\./);
       for (const proposto of ["Obrigado!", "Te chamei no direct", "Valeu!"]) assert.ok(!f.message.includes(proposto), `o texto "${proposto}" fica só no campo`);
       assert.equal(escritas().length, 0);
 
@@ -326,10 +326,10 @@ describe("ig_responder_lote: várias respostas, um formulário, um sim", () => {
       assert.equal(r.resultType, "input_required", textoDe(r));
     });
 
-    it("mais de 50 itens, ou nenhum, é recusado: nada é lido nem aberto (cinquenta é o limite e vale, no teste seguinte)", async () => {
+    it("mais de 15 itens, ou nenhum, é recusado: nada é lido nem aberto (quinze é o limite e vale, no teste seguinte; eram 50 até a 0.7.0)", async () => {
       const { c, formularios } = await cliente();
-      const cinquentaEUm = Array.from({ length: 51 }, (_, i) => ({ tipo: "comentario", comentario_id: `x${i}`, texto: "Oi" }));
-      for (const itens of [cinquentaEUm, []]) {
+      const dezesseis = Array.from({ length: 16 }, (_, i) => ({ tipo: "comentario", comentario_id: `x${i}`, texto: "Oi" }));
+      for (const itens of [dezesseis, []]) {
         const r = await chamar(c, LOTE, { itens });
         assert.equal(r.isError, true);
       }
@@ -337,15 +337,15 @@ describe("ig_responder_lote: várias respostas, um formulário, um sim", () => {
       assert.equal(m.graphFalsa.pedidos.length, 0);
     });
 
-    it("cinquenta itens distintos abrem um formulário com 100 campos e saem todos, na ordem", async () => {
-      for (let i = 5; i <= 50; i++) {
+    it("quinze itens distintos abrem um formulário com 30 campos e saem todos, na ordem", async () => {
+      for (let i = 5; i <= 15; i++) {
         m.graphFalsa.rota("GET", `/c${i}`, { corpo: comentario(`c${i}`) });
         m.graphFalsa.rota("POST", `/c${i}/replies`, { corpo: { id: `r-c${i}` } });
       }
       const { c } = await cliente();
-      const itens = Array.from({ length: 50 }, (_, i) => ({ tipo: "comentario", comentario_id: `c${i + 1}`, texto: `Oi ${i + 1}` }));
+      const itens = Array.from({ length: 15 }, (_, i) => ({ tipo: "comentario", comentario_id: `c${i + 1}`, texto: `Oi ${i + 1}` }));
       const aberto = await chamar(c, LOTE, { itens });
-      assert.equal(Object.keys(formularioDe(aberto).requestedSchema.properties).length, 100);
+      assert.equal(Object.keys(formularioDe(aberto).requestedSchema.properties).length, 30);
       const r = await voltar(c, LOTE, { itens }, aberto, aceitar(Object.fromEntries(itens.flatMap((x, i) => [[`enviar_${i + 1}`, true], [`texto_${i + 1}`, x.texto]]))));
       assert.equal(r.isError, undefined, textoDe(r));
       assert.deepEqual(escritas().map((p) => p.caminho), itens.map((x) => `/${x.comentario_id}/replies`), "na ordem");

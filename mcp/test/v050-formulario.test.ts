@@ -112,7 +112,7 @@ describe("formulário no lugar do cartão", () => {
       assert.match(f.message, /Janela aberta até/);
       assert.match(f.message, /está no campo abaixo/);
       assert.doesNotMatch(f.message, /NÃO TEM VOLTA/);
-      assert.match(f.message, /Vale por 10 minutos\. Recusar ou fechar não faz nada\./);
+      assert.match(f.message, /Vale por 30 minutos\. Recusar ou fechar não faz nada\./);
       const posts = escritas();
       assert.equal(posts.length, 1);
       assert.deepEqual(corpoDe(posts[0]!), { recipient: { id: PESSOA }, message: { text: editado } });
@@ -425,7 +425,7 @@ describe("formulário no lugar do cartão", () => {
       assert.match(JSON.stringify(repetida), /já foi usado/);
       assert.equal(escritas().length, 1, "uma vez só");
 
-      // Outro pedido, respondido depois dos 10 minutos.
+      // Outro pedido, respondido depois dos 30 minutos.
       const segunda = await chamar(c, "ig_responder_dm", ARGS);
       agora += VALIDADE_MS + 1;
       const vencida = await voltar(c, "ig_responder_dm", ARGS, segunda, aceitar({ texto: "Oi, Fulano" }));
@@ -434,8 +434,8 @@ describe("formulário no lugar do cartão", () => {
       assert.equal(escritas().length, 1);
     });
 
-    it("o `agora` dos pedidos é o relógio do teste (a validade de 10 minutos conta nele)", () => {
-      assert.equal(VALIDADE_MS, 10 * 60 * 1000);
+    it("o `agora` dos pedidos é o relógio do teste (a validade de 30 minutos conta nele; eram 10 até a 0.7.0)", () => {
+      assert.equal(VALIDADE_MS, 30 * 60 * 1000);
       assert.equal(MAX_ERROS_DE_CODIGO, 3);
     });
 
