@@ -36,7 +36,6 @@ const TIPOS: ReadonlyArray<TipoDeAnexo> = ["image", "video", "audio", "file"];
 const ROTULO_DO_TIPO: Record<TipoDeAnexo, string> = { image: "imagem", video: "vídeo", audio: "áudio", file: "arquivo" };
 
 const dataLocal = new Intl.DateTimeFormat("pt-BR", { timeZone: "America/Sao_Paulo", day: "2-digit", month: "2-digit", hour: "2-digit", minute: "2-digit", hourCycle: "h23" });
-const horaLocal = new Intl.DateTimeFormat("pt-BR", { timeZone: "America/Sao_Paulo", hour: "2-digit", minute: "2-digit", hourCycle: "h23" });
 const dataCompleta = new Intl.DateTimeFormat("pt-BR", { timeZone: "America/Sao_Paulo", day: "2-digit", month: "2-digit", year: "numeric", hour: "2-digit", minute: "2-digit", hourCycle: "h23" });
 
 interface JanelaAberta {
@@ -82,19 +81,16 @@ export async function exigirJanelaAberta(ctx: Contexto, usuarioId: string, signa
   return { conversa_id: achada.conversa_id, usuario_id: achada.usuario_id, username: achada.username, janela: { ...janela, aberta: true, ate: janela.ate }, nome };
 }
 
-/** Quanto falta para a janela de 24 h fechar, abaixo do qual o dono é avisado (0.8.2). */
-const AVISO_DA_JANELA_MS = 2 * 3_600_000;
-
 /** `@fulano`, ou nada quando a conversa não trouxe o @ (o formulário não mostra IGSID). */
 const arrobaDoAlvo = (alvo: Pick<JanelaAberta, "username">): string | undefined => (alvo.username ? `@${alvo.username}` : undefined);
 
-/** Os avisos de DM que mudam a decisão: a janela fecha em menos de 2 h, ou o texto está perto do limite (0.8.2). */
-function avisosDeDm(alvo: JanelaAberta, tamanhoDoTexto: number | null): string[] {
-  const fecha = new Date(alvo.janela.ate).getTime();
-  return [
-    ...(fecha - Date.now() < AVISO_DA_JANELA_MS ? [`A janela ${arrobaDoAlvo(alvo) ? `de ${arrobaDoAlvo(alvo)} ` : ""}fecha às ${horaLocal.format(new Date(fecha))}.`] : []),
-    ...(tamanhoDoTexto !== null && pertoDoLimite(tamanhoDoTexto, LIMITE_DE_TEXTO_BYTES) ? [AVISO_DE_TAMANHO] : []),
-  ];
+/**
+ * Os avisos de DM que mudam a decisão: só o texto perto do limite (0.8.2). A hora em que a janela de 24 h fecha saiu do
+ * formulário na 0.8.4 (pedido do dono: dado técnico que não muda a decisão); se ela fechar antes do envio, o resultado
+ * daquela pessoa já diz.
+ */
+function avisosDeDm(_alvo: JanelaAberta, tamanhoDoTexto: number | null): string[] {
+  return tamanhoDoTexto !== null && pertoDoLimite(tamanhoDoTexto, LIMITE_DE_TEXTO_BYTES) ? [AVISO_DE_TAMANHO] : [];
 }
 
 /** O tamanho do arquivo, como o dono lê: "1,2 MB" ou "340 KB". */

@@ -219,18 +219,15 @@ describe("0.8.2: formulários enxutos", () => {
   });
 
   describe("os avisos aparecem só nas condições", () => {
-    it("janela da DM: fecha em 30 minutos, sim; fecha em 3 horas, não", async () => {
+    it("janela da DM: o formulário não mostra a hora em que ela fecha, nem perto de fechar (0.8.4)", async () => {
       const g = m.graphFalsa;
       const ultima = Date.now() - 24 * H + 30 * MIN;
       g.rota("GET", "/conv1", { corpo: { messages: { data: [{ id: "mid.1", created_time: data(ultima), from: { id: PESSOA, username: "fulano" } }] } } });
       const fecha = await formulario("janela-perto", "ig_responder_dm", { usuario_id: PESSOA, texto: "Oi" });
-      assert.equal(fecha.message, `Responder @fulano por DM.\n\nA janela de @fulano fecha às ${horaLocal.format(new Date(ultima + 24 * H))}.`);
+      assert.equal(fecha.message, "Responder @fulano por DM.");
       const lote = await formulario("janela-perto-lote", "ig_responder_lote", { itens: [{ tipo: "dm", usuario_id: PESSOA, texto: "Oi" }, { tipo: "dm", usuario_id: PESSOA_2, texto: "Olá" }] });
-      assert.equal(lote.message, `2 respostas por DM.\n\nDesmarque quem não deve receber. O texto pode ser editado.\n\nA janela de @fulano fecha às ${horaLocal.format(new Date(ultima + 24 * H))}.`);
-
-      g.rota("GET", "/conv1", { corpo: { messages: { data: [{ id: "mid.1", created_time: data(Date.now() - 21 * H), from: { id: PESSOA, username: "fulano" } }] } } });
-      const folga = await formulario("janela-folga", "ig_responder_dm", { usuario_id: PESSOA, texto: "Oi" });
-      assert.equal(folga.message, "Responder @fulano por DM.");
+      assert.equal(lote.message, "2 respostas por DM.\n\nDesmarque quem não deve receber. O texto pode ser editado.");
+      assert.ok(!/janela/i.test(fecha.message) && !/janela/i.test(lote.message));
     });
 
     it("texto perto do limite: 91% sim, 50% não (DM em bytes; comentário em caracteres)", async () => {
