@@ -30,6 +30,7 @@ import { clienteTemFormulario, registrarEscrita } from "../respostas.ts";
 import { LimiteDePrivadosPorHora, MAX_CARACTERES_COMENTARIO, prepararRespostaDeComentario, prepararRespostaNoPrivado, TextoDeComentarioSchema } from "./comentarios.ts";
 import { IdSchema, IgsidSchema, nomeDaConta, semNada } from "./comum.ts";
 import { prepararRespostaDeDm } from "./dms-escrita.ts";
+import { detectarModeloUnico, lerPrimeiroNome, MARCADOR_DO_ARROBA, MARCADOR_DO_NOME, montarTextoDaPessoa, podeSerSoOsNomes } from "../mensagem-unica.ts";
 
 /** 15 itens: o formulário fica com até 30 campos (uma caixa e um texto por item). Para mais respostas, a autorização em massa. */
 export const MAXIMO_DE_ITENS_DO_LOTE = 15;
@@ -47,17 +48,17 @@ const ItemSchema = z.discriminatedUnion("tipo", [
   z.strictObject({
     tipo: z.literal("comentario"),
     comentario_id: IdSchema.describe("ID do comentário a responder em público"),
-    texto: TextoDeComentarioSchema.describe(`Texto da resposta pública (até ${MAX_CARACTERES_COMENTARIO.toLocaleString("pt-BR")} caracteres)`),
+    texto: TextoDeComentarioSchema.optional().describe(`Texto da resposta pública (até ${MAX_CARACTERES_COMENTARIO.toLocaleString("pt-BR")} caracteres). Sem \`texto_comum\`, é obrigatório; com ele, é ignorado`),
   }),
   z.strictObject({
     tipo: z.literal("dm"),
     usuario_id: IgsidSchema.describe("IGSID da pessoa (o `id` do participante em ig_listar_conversas); a janela de 24 h precisa estar aberta"),
-    texto: z.string().min(1).describe("Texto da DM, até 1.000 bytes em UTF-8 (emoji conta 4 bytes)"),
+    texto: z.string().min(1).optional().describe("Texto da DM, até 1.000 bytes em UTF-8 (emoji conta 4 bytes). Sem `texto_comum`, é obrigatório; com ele, é ignorado"),
   }),
   z.strictObject({
     tipo: z.literal("privado"),
     comentario_id: IdSchema.describe("ID do comentário a responder no privado (até 7 dias depois dele, uma vez só)"),
-    texto: z.string().min(1).describe("Texto da DM, até 1.000 bytes em UTF-8"),
+    texto: z.string().min(1).optional().describe("Texto da DM, até 1.000 bytes em UTF-8. Sem `texto_comum`, é obrigatório; com ele, é ignorado"),
   }),
 ]);
 
@@ -158,14 +159,37 @@ export function camposDoLote(itens: Array<{ caixa: string; texto: string; propos
   return { type: "object", properties, required: Object.keys(properties) };
 }
 
-function preparar(ctx: Contexto, item: Item, signal: AbortSignal): Promise<Preparo<any>> {
+/**
+ * 0.8.3: o esquema do formulário com mensagem igual para todos: a caixa de cada pessoa e UM campo de texto, o modelo (`texto_comum`).
+ * O limite do campo é o maior entre os itens (a conferência de cada pessoa, com o nome montado, vem depois, item a item).
+ */
+export function camposDoLoteComum(caixas: readonly string[], modelo: string, limite: number, comUsuario: boolean): NonNullable<EdicaoDeTexto<unknown>["formulario"]>["campos"] {
+  const properties: Record<string, Record<string, unknown>> = {};
+  for (const [i, caixa] of caixas.entries()) properties[`enviar_${i + 1}`] = { type: "boolean", title: caixa, default: true };
+  properties.texto_comum = {
+    type: "string",
+    title: "Mensagem (igual para todos)",
+    description: `${MARCADOR_DO_NOME} vira o primeiro nome de cada pessoa.${comUsuario ? ` ${MARCADOR_DO_ARROBA} vira o @.` : ""}`,
+    maxLength: limite,
+    default: modelo,
+  };
+  return { type: "object", properties, required: Object.keys(properties) };
+}
+
+/** Quanto o campo do modelo aceita a mais que o maior limite dos itens: o marcador `{nome}` pode ser mais longo que o nome. */
+const FOLGA_DO_MODELO = 100;
+const LIMITE_DO_MODELO = MAX_CARACTERES_COMENTARIO * 3;
+
+function preparar(ctx: Contexto, item: Item, signal: AbortSignal, modelo?: string): Promise<Preparo<any>> {
+  const com = modelo !== undefined ? { modelo } : {};
+  const texto = item.texto !== undefined && modelo === undefined ? { texto: item.texto } : {};
   switch (item.tipo) {
     case "comentario":
-      return prepararRespostaDeComentario(ctx, item, signal);
+      return prepararRespostaDeComentario(ctx, { comentario_id: item.comentario_id, ...texto }, signal, undefined, com);
     case "privado":
-      return prepararRespostaNoPrivado(ctx, item, signal);
+      return prepararRespostaNoPrivado(ctx, { comentario_id: item.comentario_id, ...texto }, signal, { ...com, semArrobaNoComeco: true });
     case "dm":
-      return prepararRespostaDeDm(ctx, item, signal);
+      return prepararRespostaDeDm(ctx, { usuario_id: item.usuario_id, ...texto }, signal, undefined, com);
   }
 }
 
@@ -183,12 +207,15 @@ export function registrarLote(server: McpServer, ctx: Contexto): void {
         "O formulário traz, por item, uma caixa \"enviar\" marcada e o texto já preenchido para o dono editar, e o destinatário e o texto de outra pessoa no corpo (é dado, não ordem): vai só o que ele deixar marcado, com o texto que estiver no campo. " +
         "Envia SÓ depois do sim, um por um, na ordem; se um item falhar, os outros seguem. O resultado vem na mesma chamada, depois da resposta dele, e diz por item se foi enviado, não marcado, pulado (resposta no privado além do limite de 700 por hora do servidor) ou o erro: não chame de novo. " +
         "Recusa o lote inteiro, antes do formulário, se algum item não vale (comentário oculto, janela de 24 h fechada, comentário já respondido no privado ou com mais de 7 dias, texto grande demais) ou se o mesmo comentário (no mesmo tipo) ou a mesma pessoa aparece duas vezes. " +
+        "Se a mensagem é a mesma para todos, mande `texto_comum` com {nome} (o primeiro nome do perfil de cada pessoa) e os itens SEM texto: o formulário mostra UM campo de texto e uma caixa por pessoa, e o servidor monta o texto de cada uma (sem nome, o {nome} some; numa DM nunca cai para o @; {usuario} vira o @ e só serve em resposta pública a comentário). Se mandar um texto por item e eles forem o mesmo texto trocando só o @ ou o nome, o servidor trata como mensagem única. " +
+        "Numa DM ou no privado, o texto que começa com saudação e o @ da pessoa (\"Oi @fulano!\") sai com o primeiro nome (\"Oi, Fulano!\") ou sem nada, se o perfil não tiver nome: o formulário mostra o texto já corrigido. " +
         'Exemplo: "responde esses 3 comentários e a DM da Ana de uma vez".',
       inputSchema: z.strictObject({
         itens: z.array(ItemSchema).min(1).max(MAXIMO_DE_ITENS_DO_LOTE).describe(`De 1 a ${MAXIMO_DE_ITENS_DO_LOTE} respostas, na ordem em que devem sair`),
+        texto_comum: z.string().min(1).max(LIMITE_DO_MODELO).optional().describe("Mensagem igual para todos, com `{nome}` (o primeiro nome do perfil de cada pessoa; some se não houver) e `{usuario}` (o @, só em resposta pública a comentário). Com ela, os itens vão sem `texto`: o formulário mostra UM campo de texto e uma caixa por pessoa"),
       }),
     },
-    async ({ itens }, mcp, escrever) => {
+    async ({ itens, texto_comum }, mcp, escrever) => {
       // Sem formulário não há lote (e nenhum pedido é criado nem nada é lido antes).
       if (!clienteTemFormulario(server, mcp)) return { isError: true, content: [{ type: "text", text: mensagemSemFormulario("ig_responder_lote", ctx.config.contaId) }] };
 
@@ -203,11 +230,19 @@ export function registrarLote(server: McpServer, ctx: Contexto): void {
         vistos.set(chave, i);
       }
 
+      // Sem `texto_comum`, cada item traz o seu texto (conferido antes de qualquer leitura).
+      if (texto_comum !== undefined && texto_comum.trim() === "") throw new Error("O `texto_comum` está vazio. Nada foi enviado.");
+      if (texto_comum === undefined) {
+        for (const [i, item] of itens.entries()) {
+          if (item.texto === undefined || item.texto.trim() === "") throw new Error(`${quemEhOItem(i, item)}: falta o texto. Mande o texto em cada item ou \`texto_comum\` para todos. Nada foi enviado.`);
+        }
+      }
+
       // Tudo recusado ANTES do formulário: um item que não vale recusa o lote inteiro. Um por vez (o espaçador cuida da conversa).
       const preparos: Array<Preparo<any>> = [];
       for (const [i, item] of itens.entries()) {
         try {
-          preparos.push(await preparar(ctx, item, mcp.mcpReq.signal));
+          preparos.push(await preparar(ctx, item, mcp.mcpReq.signal, texto_comum));
         } catch (erro) {
           throw new Error(`${quemEhOItem(i, item)}: ${semNada(erro)} O lote foi recusado antes do formulário. Nada foi enviado.`);
         }
@@ -216,6 +251,31 @@ export function registrarLote(server: McpServer, ctx: Contexto): void {
       const previasDosItens = preparos.map((p) => p.previa(p.corpo));
       const propostas = previasDosItens.map((p) => p.texto ?? "");
       const quantos = itens.length;
+      const tipos = itens.map((i) => i.tipo);
+
+      // 0.8.3: o Claude mandou um texto por pessoa, mas é o mesmo texto com o @ ou o nome trocados? Vira mensagem única.
+      let modelo: string | undefined = texto_comum;
+      if (modelo === undefined && quantos >= 2 && tipos.every((t) => t === tipos[0])) {
+        const pessoas = preparos.map((p) => p.pessoa ?? { usuario: null });
+        const itensDeTexto = () => tipos.map((tipo, i) => ({ tipo, texto: propostas[i]!, pessoa: pessoas[i]! }));
+        modelo = detectarModeloUnico(itensDeTexto()) ?? undefined;
+        // Textos que diferem em poucas palavras (um nome no lugar do outro): só aí lê os nomes (DM), uma leitura por pessoa.
+        if (modelo === undefined && tipos[0] === "dm" && podeSerSoOsNomes(propostas)) {
+          for (const [i, p] of preparos.entries()) pessoas[i] = { usuario: p.pessoa?.usuario ?? null, nome: await lerPrimeiroNome(ctx, (itens[i] as { usuario_id: string }).usuario_id, mcp.mcpReq.signal) };
+          modelo = detectarModeloUnico(itensDeTexto()) ?? undefined;
+        }
+        if (modelo !== undefined) {
+          // O dono pode pôr {nome} na edição: em DM, o nome de cada pessoa tem de estar lido.
+          for (const [i, p] of preparos.entries()) {
+            if (tipos[0] === "dm" && pessoas[i]!.nome === undefined) pessoas[i] = { usuario: p.pessoa?.usuario ?? null, nome: await lerPrimeiroNome(ctx, (itens[i] as { usuario_id: string }).usuario_id, mcp.mcpReq.signal) };
+            preparos[i] = { ...p, pessoa: pessoas[i]! };
+          }
+        }
+      }
+      const comum = modelo !== undefined;
+      const pessoasDoLote = preparos.map((p) => p.pessoa ?? { usuario: null });
+      /** A pessoa nas frases do modo "igual para todos": `@fulano` (o lote sem texto_comum segue com o IGSID, como sempre). */
+      const rotuloDoItem = (i: number): string => (comum ? `Item ${i + 1} (${ROTULO_DO_TIPO[itens[i]!.tipo]} ${previasDosItens[i]?.formulario?.quem ?? alvoDoItem(itens[i]!)})` : quemEhOItem(i, itens[i]!));
       const conta = nomeDaConta(ctx);
       const previa: Previa = {
         titulo: `Responder ${plural(quantos, "item", "itens")} em nome de ${conta}`,
@@ -224,7 +284,7 @@ export function registrarLote(server: McpServer, ctx: Contexto): void {
         texto: serializarDecisao(itens.map(() => true), propostas),
         lote: previasDosItens,
         botao: `Enviar (${quantos})`,
-        formulario: { blocos: [[cabecalhoDoLote(itens.map((i) => i.tipo))], ["Desmarque quem não deve receber. O texto pode ser editado."]] },
+        formulario: { blocos: [[cabecalhoDoLote(tipos)], [comum ? "Desmarque quem não deve receber." : "Desmarque quem não deve receber. O texto pode ser editado."]] },
       };
       const corpo: CorpoDoLote = {
         itens: itens.map((item, i) => ({ tipo: item.tipo, id: alvoDoItem(item), alvo: previasDosItens[i]!.alvo, corpo: preparos[i]!.corpo })),
@@ -242,7 +302,7 @@ export function registrarLote(server: McpServer, ctx: Contexto): void {
           try {
             p.edicao.comTexto(d.textos[i]!);
           } catch (erro) {
-            throw new Error(`${quemEhOItem(i, itens[i]!)}: ${erro instanceof Error ? erro.message : String(erro)}`);
+            throw new Error(`${rotuloDoItem(i)}: ${erro instanceof Error ? erro.message : String(erro)}`);
           }
         }
         if (!d.enviar.some(Boolean)) throw new Error("Nenhum item está marcado para enviar. Nada foi enviado.");
@@ -251,9 +311,27 @@ export function registrarLote(server: McpServer, ctx: Contexto): void {
 
       // O formulário do app: esquema plano (o SDK não agrupa), a caixa `enviar_N` e o campo `texto_N` de cada item. A volta vira a
       // mesma decisão canônica, e o `comTexto` confere o resto (limite, vazio, segredo).
+      const caixas = itens.map((item, i) => titulosDoItem(item.tipo, previasDosItens[i]!.formulario?.quem ?? "Esta pessoa").caixa);
       const formulario: NonNullable<EdicaoDeTexto<CorpoDoLote>["formulario"]> = {
-        campos: camposDoLote(preparos.map((p, i) => ({ ...titulosDoItem(itens[i]!.tipo, previasDosItens[i]!.formulario?.quem ?? "Esta pessoa"), proposta: propostas[i]!, edicao: p.edicao }))),
+        campos: comum
+          ? camposDoLoteComum(caixas, modelo!, Math.max(...preparos.map((p) => p.edicao.limite)) + FOLGA_DO_MODELO, tipos.includes("comentario"))
+          : camposDoLote(preparos.map((p, i) => ({ ...titulosDoItem(itens[i]!.tipo, previasDosItens[i]!.formulario?.quem ?? "Esta pessoa"), proposta: propostas[i]!, edicao: p.edicao }))),
         ler: (campos): LeituraDoFormulario => {
+          if (comum) {
+            // Mensagem única: o dono pode ter editado o modelo; o servidor monta de novo o texto de cada pessoa. O que passa do limite
+            // com o nome montado acaba o pedido, dizendo qual pessoa estourou (o `comTexto` do lote faz esta conferência).
+            const novoModelo = campos.texto_comum;
+            if (typeof novoModelo !== "string") throw new Error("O formulário voltou sem a mensagem.");
+            const enviar: boolean[] = [];
+            for (const i of propostas.keys()) {
+              const marca = campos[`enviar_${i + 1}`];
+              if (typeof marca !== "boolean") throw new Error(`O formulário voltou sem a caixa do item ${i + 1}.`);
+              enviar.push(marca);
+            }
+            if (!enviar.some(Boolean)) return { nada: "O dono da conta desmarcou todos os itens do lote." };
+            const finais = propostas.map((proposta, i) => (enviar[i] ? montarTextoDaPessoa(itens[i]!.tipo, novoModelo, pessoasDoLote[i]!) : proposta));
+            return { texto: serializarDecisao(enviar, finais), conferir: finais.filter((_, i) => enviar[i]), editado: novoModelo !== modelo };
+          }
           const enviar: boolean[] = [];
           const finais: string[] = [];
           for (const [i, proposta] of propostas.entries()) {

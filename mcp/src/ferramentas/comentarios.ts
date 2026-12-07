@@ -13,6 +13,7 @@ import { conferirPrevia } from "../escrita.ts";
 import { AVISO_DE_TAMANHO, entreAspas, IdSchema, nomeDaConta, pertoDoLimite, semNada, semVazios } from "./comum.ts";
 import { ErroGraph, FRASES } from "../erros.ts";
 import { log } from "../log.ts";
+import { corrigirSaudacaoComArroba, montarTextoDaPessoa } from "../mensagem-unica.ts";
 import { gravarRespondidoNoPrivado, jaRespondidoNoPrivado } from "../privados.ts";
 import { executarEscritaDireta } from "../escrita-direta.ts";
 import { paginaNoTeto, registrarEscrita, registrarEscritaDireta, registrarLeitura, respostaJson } from "../respostas.ts";
@@ -111,17 +112,29 @@ type CorpoDeRespostaPrivada = { caminho: string; mensagem: { recipient: { commen
  * Valida e monta tudo de `ig_responder_comentario` (a ferramenta e o lote usam esta mesma função): o texto, o comentário
  * que existe, não oculto, e a prévia. Não envia nada.
  */
-export async function prepararRespostaDeComentario(ctx: Contexto, { comentario_id, texto }: { comentario_id: string; texto: string }, signal?: AbortSignal, jaLido?: ComentarioCru): Promise<Preparo<CorpoDeResposta>> {
+export async function prepararRespostaDeComentario(ctx: Contexto, { comentario_id, texto: textoDoItem }: { comentario_id: string; texto?: string }, signal?: AbortSignal, jaLido?: ComentarioCru, opcoes: { modelo?: string } = {}): Promise<Preparo<CorpoDeResposta>> {
   const conta = () => nomeDaConta(ctx);
-  conferirTextoDeComentario(texto);
+  const modelo = opcoes.modelo;
+  // 0.8.3: com `modelo` (mensagem igual para todos) o texto sai depois de ler quem comentou; sem ele, é o do item, conferido já.
+  if (modelo === undefined) conferirTextoDeComentario(textoDoItem ?? "");
   // 0.7.0: o envio autorizado já leu (ou já tinha da listagem) o comentário: não lê de novo. Sem `jaLido`, a leitura de sempre.
   const original = jaLido ?? (await lerComentarioDe(ctx, comentario_id, CAMPOS_COMENTARIO, signal));
   if (original.hidden === true) {
     throw new Error("Esse comentário está oculto e a Meta não deixa responder a comentário oculto. Mostre-o antes com ig_esconder_comentario (esconder: false) se quiser responder.");
   }
+  const usuario = arrobaValido(original.username) ? original.username : null;
+  const texto = modelo !== undefined ? montarTextoDaPessoa("comentario", modelo, { usuario, nome: null }) : textoDoItem ?? "";
+  if (modelo !== undefined) {
+    try {
+      conferirTextoDeComentario(texto);
+    } catch (erro) {
+      throw new Error(`Para @${original.username ?? "?"}: ${erro instanceof Error ? erro.message : String(erro)}`);
+    }
+  }
   const corpo: CorpoDeResposta = { caminho: `${comentario_id}/replies`, mensagem: { message: texto } };
   return {
     corpo,
+    pessoa: { usuario, nome: null },
     previa: (c): Previa => ({
       titulo: `Responder comentário em nome de ${conta()}`,
       conta: conta(),
@@ -150,9 +163,10 @@ export async function prepararRespostaDeComentario(ctx: Contexto, { comentario_i
  * Valida e monta tudo de `ig_responder_no_privado` (a ferramenta e o lote usam esta mesma função): o texto, se o comentário
  * já recebeu resposta no privado, se passou de 7 dias, e a prévia. O envio confere de novo se o comentário já foi respondido.
  */
-export async function prepararRespostaNoPrivado(ctx: Contexto, { comentario_id, texto }: { comentario_id: string; texto: string }, signal?: AbortSignal): Promise<Preparo<CorpoDeRespostaPrivada>> {
+export async function prepararRespostaNoPrivado(ctx: Contexto, { comentario_id, texto: textoDoItem }: { comentario_id: string; texto?: string }, signal?: AbortSignal, opcoes: { modelo?: string; semArrobaNoComeco?: boolean } = {}): Promise<Preparo<CorpoDeRespostaPrivada>> {
   const conta = () => nomeDaConta(ctx);
-  conferirTextoDePrivado(texto);
+  const modelo = opcoes.modelo;
+  if (modelo === undefined) conferirTextoDePrivado(textoDoItem ?? "");
   const jaRespondido = () => jaRespondidoNoPrivado(ctx.caminhoPrivados, comentario_id);
   const jaTem = FRASES.privadoRepetido;
   const gravar = () =>
@@ -165,16 +179,29 @@ export async function prepararRespostaNoPrivado(ctx: Contexto, { comentario_id, 
   if (quando !== null && Date.now() - quando > DIAS_DA_RESPOSTA_PRIVADA * 86_400_000) {
     throw new Error(`Esse comentário tem mais de ${DIAS_DA_RESPOSTA_PRIVADA} dias (${original.timestamp}): a Meta só aceita resposta privada até ${DIAS_DA_RESPOSTA_PRIVADA} dias depois do comentário.`);
   }
+  // 0.8.3: o perfil de quem só comentou não dá o nome (a Meta só libera o perfil de quem já escreveu): sem nome, o marcador some.
+  const usuario = arrobaValido(original.username) ? original.username : null;
+  let texto = modelo !== undefined ? montarTextoDaPessoa("privado", modelo, { usuario, nome: null }) : textoDoItem ?? "";
+  // Resposta no privado é DM: não começa com o @ da pessoa (só no lote, que pede isto).
+  if (modelo === undefined && opcoes.semArrobaNoComeco === true) texto = corrigirSaudacaoComArroba(texto, usuario, null);
+  if (modelo !== undefined || texto !== textoDoItem) {
+    try {
+      conferirTextoDePrivado(texto);
+    } catch (erro) {
+      throw new Error(`Para @${original.username ?? "?"}: ${erro instanceof Error ? erro.message : String(erro)}`);
+    }
+  }
   const corpo: CorpoDeRespostaPrivada = { caminho: `${ctx.config.contaId}/messages`, mensagem: { recipient: { comment_id: comentario_id }, message: { text: texto } } };
   return {
     corpo,
+    pessoa: { usuario, nome: null },
     previa: (c): Previa => ({
       titulo: `Responder no privado em nome de ${conta()}`,
       conta: conta(),
       alvo: `autor do comentário ${comentario_id}`,
       texto: c.mensagem.message.text,
       conteudo_de_terceiros: doOriginal(original),
-      detalhes: [`Texto: ${bytes(texto)} de ${MAX_BYTES_PRIVADO} bytes. Só vale uma resposta privada por comentário.`],
+      detalhes: [`Texto: ${bytes(c.mensagem.message.text)} de ${MAX_BYTES_PRIVADO} bytes. Só vale uma resposta privada por comentário.`],
       botao: "Enviar",
       formulario: {
         blocos: [[linhaDoComentario(original), "A resposta vai por DM, uma vez só."]],

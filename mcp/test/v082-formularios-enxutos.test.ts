@@ -225,7 +225,7 @@ describe("0.8.2: formulários enxutos", () => {
       g.rota("GET", "/conv1", { corpo: { messages: { data: [{ id: "mid.1", created_time: data(ultima), from: { id: PESSOA, username: "fulano" } }] } } });
       const fecha = await formulario("janela-perto", "ig_responder_dm", { usuario_id: PESSOA, texto: "Oi" });
       assert.equal(fecha.message, `Responder @fulano por DM.\n\nA janela de @fulano fecha às ${horaLocal.format(new Date(ultima + 24 * H))}.`);
-      const lote = await formulario("janela-perto-lote", "ig_responder_lote", { itens: [{ tipo: "dm", usuario_id: PESSOA, texto: "Oi" }, { tipo: "dm", usuario_id: PESSOA_2, texto: "Oi" }] });
+      const lote = await formulario("janela-perto-lote", "ig_responder_lote", { itens: [{ tipo: "dm", usuario_id: PESSOA, texto: "Oi" }, { tipo: "dm", usuario_id: PESSOA_2, texto: "Olá" }] });
       assert.equal(lote.message, `2 respostas por DM.\n\nDesmarque quem não deve receber. O texto pode ser editado.\n\nA janela de @fulano fecha às ${horaLocal.format(new Date(ultima + 24 * H))}.`);
 
       g.rota("GET", "/conv1", { corpo: { messages: { data: [{ id: "mid.1", created_time: data(Date.now() - 21 * H), from: { id: PESSOA, username: "fulano" } }] } } });

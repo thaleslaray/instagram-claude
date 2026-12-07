@@ -21,6 +21,7 @@ import { conferirExtensaoDaUrl, validarArquivoDeDm, type TipoDeAnexo } from "../
 import { sha256DoArquivo } from "../publicacao.ts";
 import { conferirPrevia } from "../escrita.ts";
 import { registrarEscrita, registrarEscritaDireta, respostaJson } from "../respostas.ts";
+import { comecaComSaudacaoEArroba, corrigirSaudacaoComArroba, lerPrimeiroNome, montarTextoDaPessoa } from "../mensagem-unica.ts";
 
 export const LIMITE_DE_TEXTO_BYTES = 1000;
 
@@ -154,8 +155,10 @@ function urlHttpsValida(bruta: string): URL {
  * Valida e monta tudo de `ig_responder_dm` (a ferramenta e o lote usam esta mesma função): o texto, a conversa e a janela de
  * 24 h (fechada: recusa), e a prévia. `reconferir` (só o lote usa) olha a janela de novo logo antes de enviar o item.
  */
-export async function prepararRespostaDeDm(ctx: Contexto, args: { usuario_id: string; texto: string }, signal: AbortSignal, autorizado?: { conversa_id?: string }): Promise<Preparo<CorpoDeDm>> {
-  conferirTextoDeDm(args.texto);
+export async function prepararRespostaDeDm(ctx: Contexto, args: { usuario_id: string; texto?: string }, signal: AbortSignal, autorizado?: { conversa_id?: string }, opcoes: { modelo?: string } = {}): Promise<Preparo<CorpoDeDm>> {
+  const modelo = opcoes.modelo;
+  // Com `modelo` (0.8.3, mensagem igual para todos) o texto sai depois de achar a pessoa; sem ele, é o texto do item, conferido já.
+  if (modelo === undefined) conferirTextoDeDm(args.texto ?? "");
 
   // 0.6.0 (só com autorização): usa o que a listagem `sem_resposta` viu da pessoa, se tiver até 60 minutos; senão, a busca de sempre.
   let vista: { vista: ConversaVista; fresca: boolean } | undefined;
@@ -166,9 +169,31 @@ export async function prepararRespostaDeDm(ctx: Contexto, args: { usuario_id: st
     }
   }
   const alvo = await exigirJanelaAberta(ctx, args.usuario_id, signal, autorizado ? { ...(vista?.fresca ? { vista: vista.vista } : {}), dicaDaListagem: true } : {});
-  const corpo: CorpoDeDm = { recipient: { id: alvo.usuario_id }, message: { text: args.texto } };
+  // 0.8.3: o primeiro nome vem do perfil (uma leitura). Com modelo, sempre (o dono pode pôr {nome} na edição); sem modelo, só quando o
+  // texto começa com saudação e o @ da pessoa, que vira o nome ("Oi @fulano!" vira "Oi, Fulano!", ou "Oi!" se não há nome).
+  let nome: string | null | undefined;
+  let texto: string;
+  if (modelo !== undefined) {
+    nome = await lerPrimeiroNome(ctx, alvo.usuario_id, signal);
+    texto = montarTextoDaPessoa("dm", modelo, { usuario: alvo.username, nome });
+  } else {
+    texto = args.texto ?? "";
+    if (comecaComSaudacaoEArroba(texto, alvo.username)) {
+      nome = await lerPrimeiroNome(ctx, alvo.usuario_id, signal);
+      texto = corrigirSaudacaoComArroba(texto, alvo.username, nome);
+    }
+  }
+  try {
+    conferirTextoDeDm(texto);
+  } catch (erro) {
+    // No texto montado com o nome, o dono precisa saber qual pessoa estourou.
+    if (modelo !== undefined) throw new Error(`Para ${alvo.nome}: ${erro instanceof Error ? erro.message : String(erro)}`);
+    throw erro;
+  }
+  const corpo: CorpoDeDm = { recipient: { id: alvo.usuario_id }, message: { text: texto } };
   return {
     corpo,
+    pessoa: { usuario: alvo.username, nome },
     previa: (c): Previa => {
       const texto = "text" in c.message ? c.message.text : "";
       return {
@@ -223,17 +248,20 @@ export interface ResultadoAutorizado {
  * e conta na autorização só se o envio deu certo. Nunca lança: o item vira "pulado" ou "erro" e quem chama segue.
  * O registro leva `confirmacao: "autorizacao"`, o id da autorização, o IGSID e o tamanho do texto, nunca o texto.
  */
-export async function enviarDmAutorizado(ctx: Contexto, autorizacao: string, args: { usuario_id: string; texto: string; conversa_id?: string }, signal: AbortSignal, via: string): Promise<ResultadoAutorizado> {
+export async function enviarDmAutorizado(ctx: Contexto, autorizacao: string, args: { usuario_id: string; texto?: string; conversa_id?: string }, signal: AbortSignal, via: string, modelo?: string): Promise<ResultadoAutorizado> {
   const quem = `IGSID ${args.usuario_id}`;
   const pulado = (motivo: string): ResultadoAutorizado => ({ usuario_id: args.usuario_id, estado: "pulado", motivo, frase: `${quem}: pulado, ${motivo}.` });
-  const noRegistro = { ferramenta: "ig_responder_dm", via, autorizacao, alvo: quem, confirmacao: "autorizacao", caracteres: [...args.texto].length };
+  const registroBase = { ferramenta: "ig_responder_dm", via, autorizacao, alvo: quem, confirmacao: "autorizacao" };
+  let noRegistro: Record<string, unknown> = { ...registroBase, ...(args.texto !== undefined && modelo === undefined ? { caracteres: [...args.texto].length } : {}) };
   const antes = await ctx.autorizacoes.conferir(args.usuario_id);
   if (!antes.ok) return pulado(antes.motivo);
   let reservado: string | undefined;
   let reservadoPor: string | undefined;
   try {
-    const p = await prepararRespostaDeDm(ctx, args, signal, { ...(args.conversa_id !== undefined ? { conversa_id: args.conversa_id } : {}) });
+    const p = await prepararRespostaDeDm(ctx, args, signal, { ...(args.conversa_id !== undefined ? { conversa_id: args.conversa_id } : {}) }, modelo !== undefined ? { modelo } : {});
     const previa = p.previa(p.corpo);
+    // O tamanho do texto que vai sair (montado com o nome, ou corrigido), nunca o texto.
+    noRegistro = { ...registroBase, caracteres: [...("text" in p.corpo.message ? p.corpo.message.text : "")].length };
     conferirPrevia(previa);
     const idReal = p.corpo.recipient.id;
     const reserva = await ctx.autorizacoes.reservar(idReal);
@@ -263,7 +291,7 @@ export function registrarDmsEscrita(server: McpServer, ctx: Contexto): void {
     {
       title: "Responder DM",
       description:
-        "Responde com texto uma DM de quem escreveu para a conta (até 1.000 bytes em UTF-8). Cumprimente pelo primeiro nome do perfil quando houver (\"Oi, Gisele!\"), nunca pelo @ (\"Oi @giselesarinhoia!\"): o @ só entra em resposta pública a comentário. Só dá para responder até 24 h depois da última mensagem da pessoa: fora disso a ferramenta recusa e não abre prévia. " +
+        "Responde com texto uma DM de quem escreveu para a conta (até 1.000 bytes em UTF-8). Cumprimente pelo primeiro nome do perfil quando houver (\"Oi, Gisele!\"), nunca pelo @ (\"Oi @giselesarinhoia!\"): o @ só entra em resposta pública a comentário. Se o texto começar com saudação e o @ da pessoa, o servidor troca o @ pelo primeiro nome do perfil (ou tira, se não houver) e o formulário mostra o texto já corrigido. Só dá para responder até 24 h depois da última mensagem da pessoa: fora disso a ferramenta recusa e não abre prévia. " +
         "Pede o sim do dono da conta e SÓ envia depois dele: no formulário do app (aba Code), com o texto já preenchido para editar. Só existe na aba Code: na conversa comum não aparece e responde \"Bloqueado\". " +
         "Exceção: com uma autorização ativa (o dono a deu antes, com ig_autorizar_respostas), envia direto, sem formulário, contando no limite dela, e só uma resposta por pessoa; veja ig_estado_da_autorizacao. " +
         'Exemplos: "responde o @fulano com o link do material", "manda um obrigado para quem escreveu agora".',

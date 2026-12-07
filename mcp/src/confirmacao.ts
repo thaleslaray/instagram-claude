@@ -100,6 +100,8 @@ export interface Preparo<Corpo> {
   enviar: Enviar<Corpo>;
   edicao: EdicaoDeTexto<Corpo>;
   reconferir?: () => Promise<void>;
+  /** 0.8.3: quem recebe (o @ e, em DM, o primeiro nome que o perfil deu). O lote monta o texto de cada pessoa a partir dele. */
+  pessoa?: { usuario: string | null; nome?: string | null | undefined };
 }
 
 /**
