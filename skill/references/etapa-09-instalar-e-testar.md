@@ -38,14 +38,14 @@ Peça ao aluno para abrir uma **conversa nova** (chat ou aba Code), depois do Cm
 Só a **aba Code** abre o formulário em que o aluno confirma. A extensão que o Claude Desktop abre **não** recebe o formulário, então na conversa comum as ações de publicar, responder e apagar nem aparecem (o Claude só lê). A aba Code usa uma segunda cópia do mesmo programa, ligada ao Claude Code com o nome `instagram`.
 
 1. Veja se ela já existe: `claude mcp list`. Se `instagram` aparecer conectado, pule para o 9f.
-2. Se não existir, rode no Terminal (troque `<IG ID>` pelo número da etapa 8 e `<pasta da extensão>` pela pasta da extensão; no Mac é `~/Library/Application Support/Claude/Claude Extensions/local.mcpb.thales-laray.instagram-mcp`, e no comando vale o caminho completo, sem o `~`):
+2. Se não existir, rode no Terminal (troque `<pasta da extensão>` pela pasta da extensão; no Mac é `~/Library/Application Support/Claude/Claude Extensions/local.mcpb.thales-laray.instagram-mcp`, e no comando vale o caminho completo, sem o `~`; no Windows é a pasta `Claude Extensions\local.mcpb.thales-laray.instagram-mcp` dentro de `%APPDATA%\Claude`, com o caminho completo do `server/index.mjs`. O comando não leva o IG ID nem o token: a extensão os guarda):
 
 ```bash
-claude mcp add-json --scope user instagram '{"type":"stdio","command":"node","args":["<pasta da extensão>/server/index.mjs"],"env":{"IG_ACCOUNT_ID":"<IG ID>"}}'
+claude mcp add-json --scope user instagram '{"type":"stdio","command":"node","args":["<pasta da extensão>/server/index.mjs"]}'
 ```
 
-3. Essa cópia lê o token do **Keychain** do Mac (serviço `instagram-mcp`), não do campo da extensão. Se o token ainda não está lá, ele é gravado por `npm run guardar-token`, na pasta `mcp/` do projeto: o comando pega o token da área de transferência, sem aparecer na tela. Você nunca pede, lê nem repete o token.
-4. Abra uma **sessão nova** na aba Code. Se o Claude disser "Bloqueado" ao tentar publicar ou responder, a própria resposta traz esse comando com o IG ID da conta.
+3. Essa cópia não lê o campo da extensão, mas a extensão guarda o token e o IG ID para ela quando o Claude Desktop abre (no Mac, no Keychain; no Windows, num arquivo cifrado pelo Windows). Se o aluno já colou o token no campo da extensão (etapa 9a), **reinicie o Claude Desktop** (Cmd+Q no Mac, sair pela bandeja no Windows) e abra uma sessão nova na aba Code. `ig_estado_do_token` na conversa do Desktop mostra `keychain_sincronizado: true`. O `npm run guardar-token` (na pasta `mcp/`, pega o token da área de transferência) é só uma alternativa para o Mac, para quem instalou sem a extensão. Você nunca pede, lê nem repete o token.
+4. Abra uma **sessão nova** na aba Code. Se o Claude disser "Bloqueado" ao tentar publicar ou responder, a própria resposta traz esse comando.
 
 ## 9f. Responder pelo Claude
 
@@ -66,7 +66,7 @@ A resposta enviada pelo formulário chega no outro perfil, no celular.
 | `(#10)` "Essa mensagem foi enviada fora do período permitido" (código 10, subcódigo 2534022) | Se a pessoa escreveu há mais de 24 horas, peça uma mensagem nova dela e tente de novo. Se a pessoa **não é testadora** do app, é a etapa 11 (assinatura do webhook e modo Live). Se o erro vem segundos depois da mensagem e a pessoa é testadora, é o bloqueio de conta descrito na etapa 0: teste com outra conta. |
 | A conversa não aparece na lista | Está em Solicitações ou Pedidos ocultos (passo 9d.3). |
 | O Claude diz "Bloqueado" ou não acha a ação de responder | Está na conversa comum, que só lê, ou a cópia `instagram` da aba Code não está ligada. Peça na aba Code e, se preciso, faça o passo 9e. |
-| Na aba Code, a cópia `instagram` aparece mas dá "Token não cadastrado" | O token ainda não está no Keychain (passo 9e, item 3). |
+| Na aba Code, a cópia `instagram` aparece mas dá "Token não cadastrado" | O token ainda não foi guardado para essa cópia: cole-o no campo da extensão e reinicie o Claude Desktop (passo 9e, item 3). |
 | Dois servidores `instagram` na mesma sessão | Veja "Nome repetido" no passo 9b. |
 | `(#10)` "account type is not business or creator" | A conta é pessoal. Converter para profissional nas configurações do Instagram. |
 | `(#200)` "owner has disabled access to Instagram Direct Messaging Outside of Instagram App" | Ligar **Permitir acesso às mensagens** (etapa 0, item 3). |

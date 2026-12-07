@@ -40,11 +40,13 @@ A API oficial não oferece estas ações, ou elas não valem para este login e e
 
 ## Antes de instalar: token (e, se quiser, a chave do Uploadcare)
 
-Nada de segredo em arquivo, variável de ambiente ou campo do Claude. Tudo vai para o Keychain do macOS, serviço `instagram-mcp`, e o servidor lê com `security find-generic-password`.
+O caminho principal é o campo "Token do Instagram" da extensão no Claude Desktop (o Desktop o guarda no cofre dele). Para a cópia da aba Code, a extensão grava o token, na partida, no cofre do computador: no Mac, o Keychain do macOS (serviço `instagram-mcp`, conta `token-suat`, lido com `security find-generic-password`); no Windows, o arquivo `%APPDATA%\instagram-mcp\token.dpapi`, cifrado com a DPAPI do Windows (escopo do usuário; lido e gravado pelo `powershell.exe`, com o token pela entrada padrão, nunca na linha de comando). Só grava se estiver ausente ou diferente. O IG ID do campo vai para `configuracao.json` na pasta de dados (`~/Library/Application Support/instagram-mcp/` no Mac, `%APPDATA%\instagram-mcp\` no Windows, permissão 600): a cópia sem `IG_ACCOUNT_ID` no ambiente usa esse ID, e o do ambiente vence. Nada disso roda com a Graph falsa nem nos testes (os testes usam executor falso).
 
 Pré-requisitos: Node 22 ou mais novo, `npm install` dentro da pasta do projeto e `npm run build`.
 
 ### Token do Instagram
+
+Quem instala a extensão não precisa deste passo: cole o token no campo da extensão e reinicie o Claude Desktop. O `npm run guardar-token` abaixo é a alternativa **só para o Mac**, para quem instala sem a extensão (no Windows não existe: use o campo da extensão).
 
 1. No painel da Meta, gere o token do usuário do sistema (login unificado) e **copie**.
 2. No terminal, dentro da pasta do projeto:
@@ -107,13 +109,13 @@ Se algo der errado, volte o backup (`cp ~/.claude.json.bak-… ~/.claude.json`).
 
 Só a aba Code abre o formulário do app, então é só nela que as onze ações de confirmação (as dez de `FERRAMENTAS_COM_FORMULARIO` e o `ig_responder_lote`) existem. Medido: a extensão aberta pelo Claude Desktop **não** recebe formulário (o Desktop declara MCP Apps, não `elicitation`); a mesma extensão aberta pelo Claude Code (configuração geral, nome `instagram`) recebe. Na aba Code o Claude enxerga as duas cópias, então as ações somem da cópia sem formulário (`esconderSemFormulario`, em `src/respostas.ts`, no handler de `tools/list`, nas duas eras do protocolo, pela mesma leitura de capacidades do formulário) e uma chamada direta a elas responde "Bloqueado". Leitura, as ações diretas (esconder comentário, reagir, ligar ou desligar comentários), `ig_estado_do_token` e `ig_status_publicacao` aparecem sempre. `ig_estado_do_token` traz `este_app: {formulario, cartao}` e, sem formulário, a frase para o Claude com o comando abaixo.
 
-Para ligar a cópia do Claude Code (uma vez, na configuração geral, sem `IG_INSTALACAO=extensao`):
+Para ligar a cópia do Claude Code (uma vez, na configuração geral, sem `IG_INSTALACAO=extensao`; sem token nem IG ID no comando, porque a extensão os guarda quando o Claude Desktop abre):
 
 ```bash
-claude mcp add-json --scope user instagram '{"type":"stdio","command":"node","args":["<pasta da extensão>/server/index.mjs"],"env":{"IG_ACCOUNT_ID":"<IG ID>"}}'
+claude mcp add-json --scope user instagram '{"type":"stdio","command":"node","args":["<pasta da extensão>/server/index.mjs"]}'
 ```
 
-No Mac, a pasta padrão da extensão é `~/Library/Application Support/Claude/Claude Extensions/local.mcpb.thales-laray.instagram-mcp` (no comando, o caminho completo). Essa cópia lê o token do **Keychain** (serviço `instagram-mcp`, conta `token-suat`), gravado por `npm run guardar-token`; o campo seguro da extensão (`IG_TOKEN`) só chega à cópia que o Claude Desktop abre. A trava de teste `cartaoSemFormulario` (opção de `fabricaDeServidor`) mantém as onze ações e o cartão nos testes; o `stdio.ts` nunca a liga.
+No Mac, a pasta padrão da extensão é `~/Library/Application Support/Claude/Claude Extensions/local.mcpb.thales-laray.instagram-mcp` (no comando, o caminho completo). Essa cópia lê o token do cofre do computador (Keychain no Mac, serviço `instagram-mcp`, conta `token-suat`; arquivo DPAPI no Windows), gravado pela cópia da extensão na partida (ou, só no Mac, por `npm run guardar-token`); no Windows, o caminho no comando é o do `server/index.mjs` da extensão. O campo seguro da extensão (`IG_TOKEN`) só chega à cópia que o Claude Desktop abre. A trava de teste `cartaoSemFormulario` (opção de `fabricaDeServidor`) mantém as onze ações e o cartão nos testes; o `stdio.ts` nunca a liga.
 
 ## Autorização em massa (0.6.0, única e em arquivo desde a 0.8.0)
 
