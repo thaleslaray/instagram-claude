@@ -1,0 +1,113 @@
+// 0.8.1: a cópia da extensão (a que recebe o token do campo "Token do Instagram") deixa o token e o IG ID onde a cópia
+// da aba Code os acha, para quem instala só a extensão não precisar de `npm run guardar-token` nem de IG_ACCOUNT_ID no comando.
+// - Token: Keychain no Mac (serviço `instagram-mcp`, conta `token-suat`, o mesmo lugar do guardar-token); no Windows o
+//   arquivo DPAPI (cofre-windows.ts). Só grava se estiver ausente ou diferente. O valor nunca é impresso nem devolvido.
+// - IG ID: configuracao.json na pasta de dados do usuário (permissão 600). A cópia da aba Code o usa quando o ambiente
+//   não traz IG_ACCOUNT_ID; o do ambiente vence.
+// Tudo por executor injetável. Não roda com a Graph falsa (127.0.0.1) nem em outro sistema que não Mac e Windows.
+
+import { chmodSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
+import { dirname, join } from "node:path";
+import { gravarNoKeychain } from "./cadastro.ts";
+import { CofreKeychain, CONTA_TOKEN, type Cofre } from "./cofre.ts";
+import { CofreWindows, gravarNoCofreDoWindows } from "./cofre-windows.ts";
+import { ehBaseLocal, ehExtensao, lerCampo, pastaDeDados, type Config } from "./config.ts";
+import { log as logar } from "./log.ts";
+import { limpar } from "./segredos.ts";
+import type { Executor } from "./sistema.ts";
+
+export const CAMINHO_CONFIGURACAO_PADRAO = join(pastaDeDados(), "configuracao.json");
+
+export interface ResultadoSincronia {
+  /** O token do campo está no cofre do computador (já estava igual, ou foi gravado agora). */
+  keychain_sincronizado: boolean;
+  /** Só quando falhou algo: o que o dono precisa saber (sem nenhum valor secreto). */
+  aviso?: string;
+}
+
+export const AVISO_SEM_SINCRONIA =
+  "Não consegui guardar o token no cofre do computador: a aba Code pode não achar o token. Reinicie o Claude Desktop para tentar de novo.";
+export const AVISO_SEM_ID =
+  "Não consegui guardar o IG ID da conta: a aba Code pode pedir o IG_ACCOUNT_ID no comando que liga a cópia dela.";
+
+/** O IG ID guardado pela extensão, ou null (arquivo ausente, ilegível ou com ID inválido). */
+export function lerContaSalva(caminho: string = CAMINHO_CONFIGURACAO_PADRAO): string | null {
+  try {
+    const dados = JSON.parse(readFileSync(caminho, "utf8")) as { conta_id?: unknown };
+    return typeof dados.conta_id === "string" && /^\d+$/.test(dados.conta_id) ? dados.conta_id : null;
+  } catch {
+    return null;
+  }
+}
+
+/** Grava o IG ID em configuracao.json (pasta 700, arquivo 600, troca atômica). Só grava se mudou. */
+export function gravarContaSalva(contaId: string, caminho: string = CAMINHO_CONFIGURACAO_PADRAO): void {
+  if (lerContaSalva(caminho) === contaId) return;
+  mkdirSync(dirname(caminho), { recursive: true, mode: 0o700 });
+  const temporario = `${caminho}.${process.pid}.tmp`;
+  writeFileSync(temporario, `${JSON.stringify({ conta_id: contaId }, null, 2)}\n`, { mode: 0o600 });
+  renameSync(temporario, caminho);
+  try {
+    chmodSync(caminho, 0o600);
+  } catch {
+    // No Windows o chmod quase não faz nada; a pasta já é do usuário (%APPDATA%).
+  }
+}
+
+export interface DependenciasSincronia {
+  executar: Executor;
+  /** Padrão: o sistema em que o processo roda. */
+  plataforma?: string;
+  /** O ambiente do processo (o stdio passa o do processo). */
+  env: Record<string, string | undefined>;
+  /** Padrão: configuracao.json na pasta de dados. */
+  caminhoConfiguracao?: string;
+  /** Troca o arquivo do token no Windows (só os testes). */
+  caminhoTokenWindows?: string;
+  /** Padrão: log do servidor (stderr). */
+  log?: (linha: string) => void;
+}
+
+/**
+ * Roda na partida da cópia da extensão. Devolve null quando não se aplica (não é a extensão, sem token no campo, Graph falsa,
+ * sistema sem cofre). Nunca lança: falha vira `keychain_sincronizado: false` e uma linha no stderr, sem o valor.
+ */
+export async function sincronizarComACodeTab(config: Config, deps: DependenciasSincronia): Promise<ResultadoSincronia | null> {
+  const env = deps.env;
+  const plataforma = deps.plataforma ?? process.platform;
+  const dizer = deps.log ?? logar;
+  if (!ehExtensao(env) || ehBaseLocal(config.graphBase)) return null;
+  if (plataforma !== "darwin" && plataforma !== "win32") return null;
+  const token = lerCampo(env, "IG_TOKEN");
+  if (token === "" || !token.startsWith("EAA")) return null;
+
+  let resultado: ResultadoSincronia;
+  try {
+    const cofre: Cofre =
+      plataforma === "darwin"
+        ? new CofreKeychain({ executar: deps.executar })
+        : new CofreWindows({ executar: deps.executar, ...(deps.caminhoTokenWindows ? { caminho: deps.caminhoTokenWindows } : {}) });
+    let atual: string | null = null;
+    try {
+      atual = await cofre.ler(CONTA_TOKEN);
+    } catch {
+      // Não deu para ler: tenta gravar; a gravação confere sozinha.
+    }
+    if (atual !== token) {
+      if (plataforma === "darwin") await gravarNoKeychain(CONTA_TOKEN, token, { executar: deps.executar });
+      else await gravarNoCofreDoWindows(token, { executar: deps.executar, ...(deps.caminhoTokenWindows ? { caminho: deps.caminhoTokenWindows } : {}) });
+    }
+    resultado = { keychain_sincronizado: true };
+  } catch (erro) {
+    dizer(`[instagram-mcp] ${limpar(`não consegui guardar o token no cofre do computador: ${erro instanceof Error ? erro.message : String(erro)}`)}`);
+    resultado = { keychain_sincronizado: false, aviso: AVISO_SEM_SINCRONIA };
+  }
+
+  try {
+    gravarContaSalva(config.contaId, deps.caminhoConfiguracao);
+  } catch (erro) {
+    dizer(`[instagram-mcp] não consegui guardar o IG ID da conta: ${limpar(erro instanceof Error ? erro.message : String(erro))}`);
+    resultado = { ...resultado, aviso: [resultado.aviso, AVISO_SEM_ID].filter(Boolean).join(" ") };
+  }
+  return resultado;
+}

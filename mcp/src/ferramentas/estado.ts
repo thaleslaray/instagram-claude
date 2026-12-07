@@ -17,6 +17,8 @@ const EstadoSchema = z.object({
   perfil: z.string().describe("Perfil de ferramentas ativo (IG_PERFIL)"),
   grupos_so_leitura: z.array(z.string()),
   problemas: z.array(z.string()),
+  keychain_sincronizado: z.boolean().optional().describe("Só na cópia da extensão: o token do campo está guardado no cofre do computador (Keychain no Mac, arquivo cifrado no Windows), onde a aba Code o procura"),
+  aviso_keychain: z.string().optional().describe("Só quando a gravação falhou: a aba Code pode não achar o token"),
   este_app: z
     .object({
       formulario: z.boolean().describe("Este app abre formulário (a aba Code)? Só onde abre, as ações de escrita aparecem e rodam"),
@@ -27,12 +29,12 @@ const EstadoSchema = z.object({
 });
 
 /** Para o Claude: neste app a conversa só lê; as ações de escrita estão na cópia `instagram` do Claude Code (aba Code). */
-function fraseSemFormulario(contaId: string): string {
+function fraseSemFormulario(): string {
   return (
     "Este app não abre formulário, então publicar, responder (inclusive em lote) e apagar não aparecem aqui: a conversa só lê. " +
     "Essas ações estão na cópia `instagram` do Claude Code, na aba Code, onde o dono da conta confirma num formulário. " +
-    "Se essa cópia não existir, mostre a ele este comando para rodar no Terminal, uma vez (precisa do token no Keychain, gravado por `npm run guardar-token` na pasta mcp do projeto; depois, abrir uma sessão nova na aba Code): " +
-    comandoParaLigarNoClaudeCode(contaId, process.argv[1])
+    "Se essa cópia não existir, mostre a ele este comando para rodar no Terminal, uma vez (o token e o IG ID já são guardados pela extensão quando o Claude Desktop abre, então basta ter colado o token no campo da extensão e reiniciado o Claude Desktop; depois, abrir uma sessão nova na aba Code): " +
+    comandoParaLigarNoClaudeCode(process.argv[1])
   );
 }
 
@@ -43,7 +45,8 @@ export function registrarEstado(server: McpServer, ctx: Contexto, politica: Poli
     {
       title: "Estado do token e da conta",
       description:
-        "Confere se o token está cadastrado no Keychain, qual conta ele abre, quais permissões a Meta concedeu, a versão da Graph e o perfil de ferramentas ativo. " +
+        "Confere se o token está cadastrado no cofre do computador (Keychain no Mac, arquivo cifrado no Windows), qual conta ele abre, quais permissões a Meta concedeu, a versão da Graph e o perfil de ferramentas ativo. " +
+        "Na cópia da extensão traz também `keychain_sincronizado` (o token do campo foi guardado onde a aba Code o procura) e, se falhou, `aviso_keychain`. " +
         "Nunca mostra o token. Use quando uma ferramenta falhar por permissão ou token, ou para saber o que este servidor pode fazer. " +
         "Traz também `este_app` ({formulario, cartao}: o que o app que está conversando declarou) e, num app sem formulário, uma frase dizendo que as ações de escrita estão na cópia `instagram` do Claude Code (aba Code) e o comando para ligá-la. " +
         'Exemplos: "o token está valendo?", "que permissões eu tenho?".',
@@ -57,7 +60,7 @@ export function registrarEstado(server: McpServer, ctx: Contexto, politica: Poli
         EstadoSchema.parse({
           ...estado,
           este_app: { formulario, cartao: clienteTemTela(server, mcp) },
-          ...(formulario ? {} : { para_o_claude: fraseSemFormulario(ctx.config.contaId) }),
+          ...(formulario ? {} : { para_o_claude: fraseSemFormulario() }),
         }),
       );
     },

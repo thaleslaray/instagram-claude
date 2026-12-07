@@ -9,7 +9,8 @@ import { conectarCliente, montar } from "./ajuda.ts";
 import { erroMeta } from "./graph-falsa.ts";
 
 const SEM_TOKEN_EXTENSAO = "Token não cadastrado: abra as configurações da extensão Instagram no Claude Desktop e cole o token no campo dele.";
-const SEM_TOKEN_TERMINAL = "Token não cadastrado: rode `npm run guardar-token` no terminal.";
+const SEM_TOKEN_TERMINAL =
+  "Token não cadastrado: cole o token no campo da extensão Instagram no Claude Desktop e reinicie o Claude Desktop. Sem a extensão (só no Mac): rode `npm run guardar-token` no terminal.";
 
 type Resultado = { isError?: boolean; content: Array<{ text?: string }> };
 const textoDe = (r: Resultado): string => r.content.map((b) => b.text ?? "").join("\n");
@@ -38,7 +39,7 @@ describe("frases do token conforme a instalação", () => {
 
   it("fora da extensão: as frases de hoje", async () => {
     assert.equal(await chamarComToken(null, "ig_conta", {}), SEM_TOKEN_TERMINAL);
-    assert.ok(INSTRUCOES.includes("rodar `npm run guardar-token` no terminal dele"));
+    assert.ok(INSTRUCOES.includes("colar o token no campo da extensão Instagram no Claude Desktop e reiniciar o Claude Desktop (sem a extensão, só no Mac: `npm run guardar-token` no terminal dele)"));
     const t190 = await chamarComToken("EAAtokenfalso", "ig_conta", {}, (m) => m.graphFalsa.padrao(erroMeta(190, "Invalid OAuth access token")));
     assert.ok(t190.startsWith(FRASES.token), t190);
   });

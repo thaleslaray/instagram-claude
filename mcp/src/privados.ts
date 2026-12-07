@@ -2,10 +2,10 @@
 // Fica em ~/Library/Application Support/instagram-mcp/privados.json. O ID só é gravado depois do sucesso.
 
 import { mkdir, readFile, rename, writeFile } from "node:fs/promises";
-import { homedir } from "node:os";
+import { pastaDeDados } from "./config.ts";
 import { dirname, join } from "node:path";
 
-export const CAMINHO_PRIVADOS_PADRAO = join(homedir(), "Library", "Application Support", "instagram-mcp", "privados.json");
+export const CAMINHO_PRIVADOS_PADRAO = join(pastaDeDados(), "privados.json");
 
 async function ler(caminho: string): Promise<Record<string, string>> {
   let texto: string;

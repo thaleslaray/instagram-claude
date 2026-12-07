@@ -24,7 +24,7 @@ export async function rodarDoctor(entrada: EntradaDoctor): Promise<number> {
   };
 
   const estado = await verificarEstado(entrada.contexto, entrada.politica);
-  linha(estado.keychain.token_cadastrado, estado.keychain.token_cadastrado ? "token no Keychain" : "token não cadastrado (`npm run guardar-token`)");
+  linha(estado.keychain.token_cadastrado, estado.keychain.token_cadastrado ? "token no cofre do computador" : "token não cadastrado (cole no campo da extensão e reinicie o Claude Desktop; só no Mac, sem a extensão: `npm run guardar-token`)");
   if (estado.conta) linha("username" in estado.conta, "username" in estado.conta ? `conta @${estado.conta.username} (${estado.conta.id})` : `conta: ${estado.conta.erro}`);
   if (estado.permissoes) {
     linha("concedidas" in estado.permissoes, "concedidas" in estado.permissoes ? `permissões: ${estado.permissoes.concedidas.join(", ") || "(nenhuma)"}` : `permissões: ${estado.permissoes.erro}`);

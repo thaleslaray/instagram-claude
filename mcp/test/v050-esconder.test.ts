@@ -189,33 +189,32 @@ describe("chamar direto uma ação escondida: Bloqueado, e nada acontece", () =>
     }
   }
 
-  it("o comando de ligar leva o IG ID desta conta e o caminho desta cópia (ou a pasta padrão da extensão)", async () => {
+  it("o comando de ligar leva o caminho desta cópia (ou a pasta padrão da extensão)", async () => {
     const { cliente } = await conectarComFormulario(m.ctx, { comFormulario: false, comTela: true, moderno: false, manual: false });
     fechamentos.push(async () => void 0);
     const r = await chamar(cliente, "ig_publicar_post", ARGUMENTOS.ig_publicar_post);
     const t = textoDe(r);
-    assert.ok(t.includes(JSON.stringify(IG)), "o IG ID da conta");
+    assert.ok(!t.includes(JSON.stringify(IG)), "o comando não leva o IG ID: a extensão o guarda");
     // Sob o corredor de testes, o arquivo em execução não é o index.mjs da extensão: vale a pasta padrão do Mac.
     assert.ok(t.includes(`${homedir()}/Library/Application Support/Claude/Claude Extensions/local.mcpb.thales-laray.instagram-mcp/server/index.mjs`));
     assert.equal(t, mensagemSemFormulario("ig_publicar_post", IG, process.argv[1]));
     await cliente.close();
   });
 
-  it("comandoParaLigarNoClaudeCode: JSON válido numa aspa simples, na configuração geral, sem IG_INSTALACAO nem token", () => {
-    const comando = comandoParaLigarNoClaudeCode("17841400000000123", undefined, "/Users/fulano");
+  it("comandoParaLigarNoClaudeCode: JSON válido numa aspa simples, na configuração geral, sem IG_INSTALACAO, token nem IG_ACCOUNT_ID (a extensão guarda o ID)", () => {
+    const comando = comandoParaLigarNoClaudeCode(undefined, "/Users/fulano");
     const m1 = /^claude mcp add-json --scope user instagram '(.*)'$/.exec(comando);
     assert.ok(m1, comando);
     assert.deepEqual(JSON.parse(m1![1]!), {
       type: "stdio",
       command: "node",
       args: ["/Users/fulano/Library/Application Support/Claude/Claude Extensions/local.mcpb.thales-laray.instagram-mcp/server/index.mjs"],
-      env: { IG_ACCOUNT_ID: "17841400000000123" },
     });
-    assert.ok(!/IG_INSTALACAO|IG_TOKEN/.test(comando), "a cópia do Claude Code lê o token do Keychain");
+    assert.ok(!/IG_INSTALACAO|IG_TOKEN|IG_ACCOUNT_ID|"env"/.test(comando), "a cópia do Claude Code lê o token do Keychain");
     // O arquivo desta cópia, quando o processo é o index.mjs, ganha da pasta padrão; aspa simples no caminho é protegida.
-    const daCopia = comandoParaLigarNoClaudeCode("1", "/Users/o'neil/ext/server/index.mjs");
+    const daCopia = comandoParaLigarNoClaudeCode("/Users/o'neil/ext/server/index.mjs");
     assert.ok(daCopia.includes("/Users/o'\\''neil/ext/server/index.mjs"), daCopia);
-    assert.match(comandoParaLigarNoClaudeCode(undefined, undefined, "/u"), /"IG_ACCOUNT_ID":"<IG ID>"/);
+    assert.ok(!comandoParaLigarNoClaudeCode(undefined, "/u").includes("<IG ID>"));
   });
 
   it("com formulário a chamada segue como antes: formulário, resposta, um envio (a trava não pega quem tem formulário)", async () => {

@@ -207,7 +207,7 @@ describe("o token só entra por onde deve", () => {
   });
 
   it("o código só lê estas variáveis de ambiente (o token só pelo campo seguro do .mcpb; nada de ACCESS_TOKEN ou .env)", () => {
-    const permitidas = new Set(["IG_PROTOCOLO", "IG_TOKEN", "IG_ACCOUNT_ID", "IG_GRAPH_VERSION", "IG_GRAPH_BASE", "IG_TESTE_TOKEN", "IG_KEYCHAIN_SERVICO", "IG_PERFIL", "IG_GRUPOS_SO_LEITURA"]);
+    const permitidas = new Set(["IG_PROTOCOLO", "IG_TOKEN", "IG_ACCOUNT_ID", "IG_GRAPH_VERSION", "IG_GRAPH_BASE", "IG_TESTE_TOKEN", "IG_KEYCHAIN_SERVICO", "IG_PERFIL", "IG_GRUPOS_SO_LEITURA", "IG_INSTALACAO", "APPDATA"]);
     for (const { caminho, texto } of fontes) {
       for (const m of texto.matchAll(/\benv\.([A-Za-z_][A-Za-z0-9_]*)/g)) {
         assert.ok(permitidas.has(m[1]!), `${caminho} lê a variável ${m[1]}`);

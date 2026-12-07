@@ -1,11 +1,14 @@
 // De onde vem cada segredo (spec 5.1), em ordem:
 // 1. Os campos seguros do Claude Desktop (`.mcpb`, `"sensitive": true`): o Desktop guarda o valor
 //    no cofre do sistema (Mac ou Windows) e entrega ao servidor como IG_TOKEN. Decisão do autor em 10/11/2026: o .mcpb é o caminho principal.
-// 2. O Keychain do macOS, serviço `instagram-mcp` (instalação pelo `~/.claude.json` + `guardar-token`).
+// 2. O cofre do computador, onde a cópia da extensão grava o token na partida (0.8.1) para a cópia da aba Code achar:
+//    no Mac o Keychain (serviço `instagram-mcp`; `guardar-token` também grava lá, só Mac); no Windows o arquivo
+//    `%APPDATA%\instagram-mcp\token.dpapi`, cifrado com a DPAPI do Windows (cofre-windows.ts).
 // Nada de .env nem parâmetro de ferramenta. `IG_TESTE_TOKEN` só vale com a Graph falsa em 127.0.0.1.
 
 import { ehBaseLocal, ehExtensao, ErroConfig, lerCampo, type Config } from "./config.ts";
 import { registrar } from "./segredos.ts";
+import { CofreWindows } from "./cofre-windows.ts";
 import { executarReal, type Executor } from "./sistema.ts";
 
 export const SERVICO_KEYCHAIN = "instagram-mcp";
@@ -16,7 +19,8 @@ export interface Cofre {
   ler(conta: string): Promise<string | null>;
 }
 
-export const MENSAGEM_SEM_TOKEN = "Token não cadastrado: rode `npm run guardar-token` no terminal.";
+export const MENSAGEM_SEM_TOKEN =
+  "Token não cadastrado: cole o token no campo da extensão Instagram no Claude Desktop e reinicie o Claude Desktop. Sem a extensão (só no Mac): rode `npm run guardar-token` no terminal.";
 export const MENSAGEM_SEM_TOKEN_NA_EXTENSAO = "Token não cadastrado: abra as configurações da extensão Instagram no Claude Desktop e cole o token no campo dele.";
 
 /** A frase de "sem token" que serve à instalação (extensão ou terminal). */
@@ -104,7 +108,7 @@ export function cofreDosCamposDoDesktop(env: Ambiente): CofreEmMemoria | null {
  * SÓ quando `IG_GRAPH_BASE` aponta para 127.0.0.1 (a Graph falsa). Fora disso a partida falha,
  * para nunca mandar um token de variável de ambiente para a Meta.
  */
-export function escolherCofre(config: Config, env: Ambiente = process.env, executar?: Executor): Cofre {
+export function escolherCofre(config: Config, env: Ambiente = process.env, executar?: Executor, plataforma: string = process.platform): Cofre {
   const doDesktop = cofreDosCamposDoDesktop(env);
   if (doDesktop) return doDesktop;
   const tokenTeste = env.IG_TESTE_TOKEN;
@@ -112,7 +116,7 @@ export function escolherCofre(config: Config, env: Ambiente = process.env, execu
     if (!ehBaseLocal(config.graphBase)) {
       throw new ErroConfig(
         "IG_TESTE_TOKEN só vale nos testes, com IG_GRAPH_BASE apontando para http://127.0.0.1. " +
-          "Tire essa variável da configuração: o token de verdade fica no Keychain (`npm run guardar-token`).",
+          "Tire essa variável da configuração: o token de verdade fica no campo da extensão e no cofre do computador.",
       );
     }
     return new CofreEmMemoria(tokenTeste);
@@ -127,5 +131,6 @@ export function escolherCofre(config: Config, env: Ambiente = process.env, execu
     if (!NOME_SEGURO.test(servico)) throw new ErroConfig(`IG_KEYCHAIN_SERVICO inválido (${servico}).`);
     return new CofreKeychain({ servico, ...(executar ? { executar } : {}) });
   }
+  if (plataforma === "win32") return new CofreWindows(executar ? { executar } : {});
   return new CofreKeychain(executar ? { executar } : {});
 }

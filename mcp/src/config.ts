@@ -1,6 +1,9 @@
 // Configuração do servidor, lida das variáveis de ambiente.
 // Nenhum segredo mora aqui: o token vem do Cofre (cofre.ts).
 
+import { homedir } from "node:os";
+import { join } from "node:path";
+
 export const BASE_PADRAO = "https://graph.facebook.com";
 export const VERSAO_PADRAO = "v27.0";
 
@@ -48,11 +51,36 @@ export function lerCampo(env: Record<string, string | undefined>, nome: string):
   return valor.startsWith("${") ? "" : valor;
 }
 
-export function lerConfig(env: Ambiente = process.env): Config {
-  const contaId = lerCampo(env, "IG_ACCOUNT_ID");
+/**
+ * A pasta de dados do usuário, por sistema: no Mac `~/Library/Application Support/instagram-mcp`, no Windows
+ * `%APPDATA%\\instagram-mcp`, nos outros `~/.config/instagram-mcp`. Guarda privados.json, publicacoes.json,
+ * autorizacao.json, configuracao.json (o IG ID vindo do campo da extensão) e, no Windows, token.dpapi.
+ */
+export function pastaDeDados(
+  plataforma: string = process.platform,
+  env: Record<string, string | undefined> = process.env,
+  casa: string = homedir(),
+): string {
+  if (plataforma === "darwin") return join(casa, "Library", "Application Support", "instagram-mcp");
+  if (plataforma === "win32") {
+    const appdata = (env.APPDATA ?? "").trim();
+    return `${appdata !== "" ? appdata.replace(/[\\/]+$/, "") : `${casa}\\AppData\\Roaming`}\\instagram-mcp`;
+  }
+  return join(casa, ".config", "instagram-mcp");
+}
+
+/**
+ * `contaSalva` é o IG ID que a cópia da extensão deixou em configuracao.json: só vale quando o ambiente não traz `IG_ACCOUNT_ID`
+ * (o do ambiente sempre vence).
+ */
+/** O ambiente do processo, para quem não pode ler `process` direto (o stdio). */
+export const ambienteDoProcesso = (): Record<string, string | undefined> => process.env;
+
+export function lerConfig(env: Ambiente = process.env, contaSalva: string | null = null): Config {
+  const contaId = lerCampo(env, "IG_ACCOUNT_ID") || (contaSalva ?? "");
   if (contaId === "") {
     throw new ErroConfig(
-      "IG_ACCOUNT_ID não configurado: informe o IG ID da conta profissional (só números) na configuração do MCP.",
+      "IG_ACCOUNT_ID não configurado: informe o IG ID da conta profissional (só números) na configuração do MCP, ou preencha o campo da extensão Instagram no Claude Desktop e reinicie o Claude Desktop (a extensão guarda o ID para esta cópia).",
     );
   }
   if (!/^\d+$/.test(contaId)) {

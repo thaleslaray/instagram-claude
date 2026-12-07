@@ -231,24 +231,25 @@ const paraOShell = (texto: string): string => `'${texto.replaceAll("'", "'\\''")
 
 /**
  * O comando que liga o servidor no Claude Code, na configuração geral (`--scope user`), com o nome `instagram`. Roda o MESMO
- * `server/index.mjs` da extensão, mas sem `IG_INSTALACAO=extensao`: o token vem do Keychain (serviço `instagram-mcp`, conta
- * `token-suat`, gravado por `npm run guardar-token`), não do campo da extensão. Com `entrada` (o arquivo que está rodando) o
- * caminho é o desta cópia; sem ele, a pasta padrão da extensão no Mac. Sem `contaId`, o marcador `<IG ID>`.
+ * `server/index.mjs` da extensão, mas sem `IG_INSTALACAO=extensao`: o token vem do cofre do computador (Keychain no Mac, serviço
+ * `instagram-mcp`, conta `token-suat`; arquivo DPAPI no Windows), onde a cópia da extensão o grava na partida (0.8.1), e o
+ * IG ID vem do configuracao.json que ela também guarda: o comando não leva IG_ACCOUNT_ID. Com `entrada` (o arquivo que está
+ * rodando) o caminho é o desta cópia; sem ele, a pasta padrão da extensão no Mac (no Windows, passe o caminho de `server/index.mjs`).
  */
-export function comandoParaLigarNoClaudeCode(contaId?: string, entrada?: string, casa = homedir()): string {
+export function comandoParaLigarNoClaudeCode(entrada?: string, casa = homedir()): string {
   const arquivo = entrada !== undefined && basename(entrada) === "index.mjs" ? entrada : `${casa}/${PASTA_DA_EXTENSAO_NO_MAC}/server/index.mjs`;
-  const config = JSON.stringify({ type: "stdio", command: "node", args: [arquivo], env: { IG_ACCOUNT_ID: contaId ?? "<IG ID>" } });
+  const config = JSON.stringify({ type: "stdio", command: "node", args: [arquivo] });
   return `claude mcp add-json --scope user instagram ${paraOShell(config)}`;
 }
 
 /** "Bloqueado" de uma ação que precisa do formulário, num app que não o abre. Não abre cartão nem janela e não cria pedido. */
-export function mensagemSemFormulario(ferramenta: string, contaId?: string, entrada: string | undefined = process.argv[1]): string {
+export function mensagemSemFormulario(ferramenta: string, _contaId?: string, entrada: string | undefined = process.argv[1]): string {
   const rotulo = ROTULO_SO_COM_FORMULARIO[ferramenta];
   return (
     `Bloqueado: ${ferramenta} precisa do formulário do app para o dono da conta confirmar, e este app (a conversa comum do Claude Desktop) não abre formulário. Nada foi enviado, e nenhum cartão nem janela foi aberto. ` +
     `Aqui a conversa só lê: ${rotulo ? `${rotulo}, ` : ""}publicar, responder e apagar só pela aba Code, com a cópia \`instagram\` do Claude Code. ` +
-    "Diga ao dono da conta para pedir de novo na aba Code. Se a cópia \`instagram\` não existir lá, mostre a ele este comando para rodar no Terminal, uma vez (precisa do token no Keychain, gravado por `npm run guardar-token` na pasta mcp do projeto; depois, abrir uma sessão nova na aba Code): " +
-    comandoParaLigarNoClaudeCode(contaId, entrada)
+    "Diga ao dono da conta para pedir de novo na aba Code. Se a cópia \`instagram\` não existir lá, mostre a ele este comando para rodar no Terminal, uma vez (o token e o IG ID já são guardados pela extensão quando o Claude Desktop abre: basta ter colado o token no campo da extensão e reiniciado o Claude Desktop; depois, abrir uma sessão nova na aba Code): " +
+    comandoParaLigarNoClaudeCode(entrada)
   );
 }
 

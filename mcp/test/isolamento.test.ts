@@ -31,4 +31,18 @@ describe("isolamento dos testes", () => {
       assert.doesNotMatch(texto, /new RegistroAcoes\(\s*\)/, `${nome} cria o registro sem caminho`);
     }
   });
+
+  it("só o teste do Keychain real usa o executor de verdade: nenhum outro teste grava no Keychain nem roda PowerShell", () => {
+    for (const nome of readdirSync(PASTA_DOS_TESTES).filter((n) => n.endsWith(".ts") && n !== "isolamento.test.ts")) {
+      const texto = readFileSync(join(PASTA_DOS_TESTES, nome), "utf8");
+      if (nome !== "keychain-real.test.ts") assert.doesNotMatch(texto, /executarReal/, `${nome} usa o executor real`);
+      assert.doesNotMatch(texto, /sincronizarComACodeTab\([^)]*executarReal/, `${nome} sincroniza com o executor real`);
+    }
+  });
+
+  it("a sincronia do token só é chamada pelo stdio.ts, sempre com executor, e nunca roda com a Graph falsa", () => {
+    const fonte = (n: string) => readFileSync(new URL(`../src/${n}`, import.meta.url), "utf8");
+    assert.match(fonte("sincronia.ts"), /ehBaseLocal\(config\.graphBase\)\) return null/);
+    assert.match(fonte("stdio.ts"), /sincronizarComACodeTab\(config, \{ executar: executarReal, env: ambienteDoProcesso\(\) \}\)/);
+  });
 });

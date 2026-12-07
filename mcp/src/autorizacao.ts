@@ -13,8 +13,8 @@
 // Vencida ou parada: o arquivo é apagado. Esgotada: o arquivo fica, só como aviso de que acabou, até o prazo.
 
 import { randomBytes } from "node:crypto";
+import { pastaDeDados } from "./config.ts";
 import { mkdir, open, readFile, rename, rm, stat, writeFile } from "node:fs/promises";
-import { homedir } from "node:os";
 import { dirname, join } from "node:path";
 import { log } from "./log.ts";
 import type { RegistroAcoes } from "./registro-acoes.ts";
@@ -28,7 +28,7 @@ export const MAXIMO_DE_CARACTERES_DAS_INSTRUCOES = 2_000;
 export const MAXIMO_DE_POSTS = 20;
 
 /** Onde mora a autorização do dono (a mesma pasta do privados.json). Os testes e o autoteste passam outra. */
-export const CAMINHO_AUTORIZACAO_PADRAO = join(homedir(), "Library", "Application Support", "instagram-mcp", "autorizacao.json");
+export const CAMINHO_AUTORIZACAO_PADRAO = join(pastaDeDados(), "autorizacao.json");
 
 export type MotivoDoFim = "parada" | "vencida" | "esgotada" | "substituida";
 

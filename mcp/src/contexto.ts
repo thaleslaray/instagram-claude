@@ -14,6 +14,7 @@ import { CAMINHO_PUBLICACOES_PADRAO } from "./contagem-publicacoes.ts";
 import { CAMINHO_PRIVADOS_PADRAO } from "./privados.ts";
 import { RegistroAcoes } from "./registro-acoes.ts";
 import { limpar } from "./segredos.ts";
+import type { ResultadoSincronia } from "./sincronia.ts";
 import { executarReal, type Executor } from "./sistema.ts";
 
 export interface Contexto {
@@ -53,6 +54,8 @@ export interface Contexto {
   caminhoPublicacoes: string;
   /** Roda comandos do sistema (a janela do Mac de reserva). Os testes trocam por um falso. */
   executar: Executor;
+  /** 0.8.1: só na cópia da extensão, a gravação do token do campo no cofre do computador (ver sincronia.ts). Ausente nas outras cópias e nos testes. */
+  sincronia?: Promise<ResultadoSincronia | null>;
 }
 
 export interface OpcoesContexto {

@@ -67,7 +67,7 @@ const SUBCODES_DE_JANELA = new Set([2534022, 2018278]);
 
 export const FRASES = {
   token:
-    "Token inválido ou revogado (190): gere outro no painel da Meta (usuário do sistema do login unificado) e rode `npm run guardar-token` no terminal.",
+    "Token inválido ou revogado (190): gere outro no painel da Meta (usuário do sistema do login unificado) e cole-o no campo da extensão Instagram no Claude Desktop, depois reinicie o Claude Desktop (sem a extensão, só no Mac: `npm run guardar-token` no terminal).",
   permissao:
     "A Meta recusou por permissão (#10): falta uma permissão na configuração do app ou a conta não é profissional (comercial ou de criador).",
   contaNaoProfissional:

@@ -3,11 +3,11 @@
 // O servidor guarda o horário de cada publicação num arquivo e usa o MAIOR dos dois números.
 
 import { mkdir, readFile, rename, writeFile } from "node:fs/promises";
-import { homedir } from "node:os";
+import { pastaDeDados } from "./config.ts";
 import { dirname, join } from "node:path";
 import { log } from "./log.ts";
 
-export const CAMINHO_PUBLICACOES_PADRAO = join(homedir(), "Library", "Application Support", "instagram-mcp", "publicacoes.json");
+export const CAMINHO_PUBLICACOES_PADRAO = join(pastaDeDados(), "publicacoes.json");
 export const JANELA_DA_COTA_MS = 24 * 3_600_000;
 
 export class ContagemPublicacoes {

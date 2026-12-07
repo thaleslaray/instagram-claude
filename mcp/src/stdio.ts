@@ -3,8 +3,10 @@
 
 import { serveStdio, StdioServerTransport } from "@modelcontextprotocol/server/stdio";
 import { escolherCofre } from "./cofre.ts";
+import { lerContaSalva, sincronizarComACodeTab } from "./sincronia.ts";
+import { executarReal } from "./sistema.ts";
 import { CAMINHO_AUTORIZACAO_PADRAO } from "./autorizacao.ts";
-import { ehBaseLocal, lerConfig, servirAsDuasEras } from "./config.ts";
+import { ambienteDoProcesso, ehBaseLocal, lerConfig, servirAsDuasEras } from "./config.ts";
 import { criarContexto, partida } from "./contexto.ts";
 import { ClienteGraph } from "./graph.ts";
 import { tmpdir } from "node:os";
@@ -15,7 +17,8 @@ import { log } from "./log.ts";
 import { fabricaDeServidor, NOME_SERVIDOR } from "./servidor.ts";
 
 function iniciar(): void {
-  const config = lerConfig();
+  // 0.8.1: sem IG_ACCOUNT_ID no ambiente, vale o IG ID que a cópia da extensão guardou (com a Graph falsa, nunca lê o arquivo do dono).
+  const config = lerConfig(ambienteDoProcesso(), ehBaseLocal(ambienteDoProcesso().IG_GRAPH_BASE ?? "") ? null : lerContaSalva());
   const politica = lerPolitica();
   const cofre = escolherCofre(config);
   const hospedagem = criarHospedagemDoAmbiente();
@@ -23,6 +26,8 @@ function iniciar(): void {
   // nada de teste lê, muda ou apaga o arquivo de verdade do dono. Com a Meta de verdade, a pasta do usuário.
   const caminhoAutorizacao = ehBaseLocal(config.graphBase) ? join(tmpdir(), `instagram-mcp-teste-${process.pid}`, "autorizacao.json") : CAMINHO_AUTORIZACAO_PADRAO;
   const ctx = criarContexto(config, new ClienteGraph({ config, cofre }), cofre, hospedagem, undefined, { caminhoAutorizacao });
+  // 0.8.1: a cópia da extensão guarda o token do campo (e o IG ID) onde a cópia da aba Code os acha. Nunca derruba nem imprime o valor.
+  ctx.sincronia = sincronizarComACodeTab(config, { executar: executarReal, env: ambienteDoProcesso() });
   const fabrica = fabricaDeServidor(ctx, [], { politica });
   const moderno = servirAsDuasEras();
   if (moderno) {

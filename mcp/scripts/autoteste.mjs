@@ -165,7 +165,7 @@ try {
   try {
     const resultado = await semToken.callTool({ name: "ig_conta", arguments: {} });
     assert.equal(resultado.isError, true);
-    assert.match(resultado.content[0].text, /Token não cadastrado: rode `npm run guardar-token`/);
+    assert.match(resultado.content[0].text, /Token não cadastrado: cole o token no campo da extensão Instagram no Claude Desktop e reinicie o Claude Desktop/);
     passo("sem token (Keychain real, serviço inexistente): 'Token não cadastrado'");
   } finally {
     await semToken.close();

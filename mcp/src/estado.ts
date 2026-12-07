@@ -17,6 +17,10 @@ export interface EstadoDoToken {
   perfil: string;
   grupos_so_leitura: string[];
   problemas: string[];
+  /** 0.8.1: só na cópia da extensão: o token do campo está no cofre do computador, onde a aba Code o procura? */
+  keychain_sincronizado?: boolean;
+  /** Só quando a sincronia falhou: a aba Code pode não achar o token. */
+  aviso_keychain?: string;
 }
 
 function texto(erro: unknown): string {
@@ -24,7 +28,7 @@ function texto(erro: unknown): string {
 }
 
 /** Só o que a checagem usa do Contexto (o doctor monta isto sem criar o resto). */
-export type ContextoDoEstado = Pick<Contexto, "config" | "graph" | "cofre" | "conta">;
+export type ContextoDoEstado = Pick<Contexto, "config" | "graph" | "cofre" | "conta"> & Partial<Pick<Contexto, "sincronia">>;
 
 export async function verificarEstado(ctx: ContextoDoEstado, politica: Politica, signal?: AbortSignal): Promise<EstadoDoToken> {
   const opcoes = signal ? { signal } : {};
@@ -65,7 +69,9 @@ export async function verificarEstado(ctx: ContextoDoEstado, politica: Politica,
       problemas.push(`Permissões: ${texto(erro)}`);
     }
   }
+  const sincronia = (await ctx.sincronia) ?? null;
   return {
+    ...(sincronia ? { keychain_sincronizado: sincronia.keychain_sincronizado, ...(sincronia.aviso ? { aviso_keychain: sincronia.aviso } : {}) } : {}),
     saudavel: problemas.length === 0,
     keychain: { token_cadastrado: tokenCadastrado },
     conta,
