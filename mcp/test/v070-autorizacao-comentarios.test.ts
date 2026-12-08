@@ -808,7 +808,7 @@ describe("autorização de comentário: um sim só, o texto é o modelo aprovado
     it("as instruções do servidor propõem UMA autorização para DMs e comentários e dizem que, com modelo, o Claude não escreve o texto", async () => {
       const c = await cliente();
       const t = c.getInstructions() ?? "";
-      assert.match(t, /a única exceção é a autorização em massa, de DM de texto ou de resposta pública a comentário/);
+      assert.match(t, /a única exceção é a autorização em massa, de DM, de resposta pública a comentário e de resposta no privado/);
       assert.match(t, /o fluxo padrão é UMA autorização só, para DMs e comentários de todos os posts/);
       assert.match(t, /Não abra um formulário por post nem um por tipo/);
       assert.match(t, /Com modelo, o servidor monta cada resposta de comentário trocando só o @ e você NÃO escreve o texto/);

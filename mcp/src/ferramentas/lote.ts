@@ -31,6 +31,7 @@ import { LimiteDePrivadosPorHora, MAX_CARACTERES_COMENTARIO, prepararRespostaDeC
 import { IdSchema, IgsidSchema, nomeDaConta, semNada } from "./comum.ts";
 import { prepararRespostaDeDm } from "./dms-escrita.ts";
 import { detectarModeloUnico, lerPrimeiroNome, MARCADOR_DO_ARROBA, MARCADOR_DO_NOME, montarTextoDaPessoa, podeSerSoOsNomes } from "../mensagem-unica.ts";
+import { BotoesSchema, CartaoSchema, conferirEnfeites, DESCRICAO_DAS_RESPOSTAS_RAPIDAS, DESCRICAO_DO_CARTAO, DESCRICAO_DOS_BOTOES, ERRO_DE_BOTAO_EM_COMENTARIO, ERRO_DE_RESPOSTA_RAPIDA_EM_COMENTARIO, linhasDosEnfeites, recusarEnfeitesEmComentario, RespostasRapidasSchema, temEnfeite, type Enfeites } from "../botoes-e-cartao.ts";
 
 /** 15 itens: o formulário fica com até 30 campos (uma caixa e um texto por item). Para mais respostas, a autorização em massa. */
 export const MAXIMO_DE_ITENS_DO_LOTE = 15;
@@ -49,16 +50,25 @@ const ItemSchema = z.discriminatedUnion("tipo", [
     tipo: z.literal("comentario"),
     comentario_id: IdSchema.describe("ID do comentário a responder em público"),
     texto: TextoDeComentarioSchema.optional().describe(`Texto da resposta pública (até ${MAX_CARACTERES_COMENTARIO.toLocaleString("pt-BR")} caracteres). Sem \`texto_comum\`, é obrigatório; com ele, é ignorado`),
+    botoes: z.unknown().optional().describe("NÃO aceito: resposta pública não tem botão nem cartão (só DM e privado)"),
+    cartao: z.unknown().optional().describe("NÃO aceito: resposta pública não tem botão nem cartão (só DM e privado)"),
+    respostas_rapidas: z.unknown().optional().describe("NÃO aceito: resposta pública não tem resposta rápida (só DM e privado)"),
   }),
   z.strictObject({
     tipo: z.literal("dm"),
     usuario_id: IgsidSchema.describe("IGSID da pessoa (o `id` do participante em ig_listar_conversas); a janela de 24 h precisa estar aberta"),
-    texto: z.string().min(1).optional().describe("Texto da DM, até 1.000 bytes em UTF-8 (emoji conta 4 bytes). Sem `texto_comum`, é obrigatório; com ele, é ignorado"),
+    texto: z.string().min(1).optional().describe("Texto da DM, até 1.000 bytes em UTF-8 (emoji conta 4 bytes; com botões, até 640 caracteres). Sem `texto_comum`, é obrigatório (menos com `cartao`); com ele, é ignorado"),
+    botoes: BotoesSchema.optional().describe(`${DESCRICAO_DOS_BOTOES}. Só deste item (vale mais que o \`botoes\` do lote)`),
+    cartao: CartaoSchema.optional().describe(`${DESCRICAO_DO_CARTAO}. Só deste item`),
+    respostas_rapidas: RespostasRapidasSchema.optional().describe(`${DESCRICAO_DAS_RESPOSTAS_RAPIDAS}. Só deste item (vale mais que as do lote)`),
   }),
   z.strictObject({
     tipo: z.literal("privado"),
     comentario_id: IdSchema.describe("ID do comentário a responder no privado (até 7 dias depois dele, uma vez só)"),
-    texto: z.string().min(1).optional().describe("Texto da DM, até 1.000 bytes em UTF-8. Sem `texto_comum`, é obrigatório; com ele, é ignorado"),
+    texto: z.string().min(1).optional().describe("Texto da DM, até 1.000 bytes em UTF-8 (com botões, até 640 caracteres). Sem `texto_comum`, é obrigatório (menos com `cartao`); com ele, é ignorado"),
+    botoes: BotoesSchema.optional().describe(`${DESCRICAO_DOS_BOTOES}. Só deste item (vale mais que o \`botoes\` do lote)`),
+    cartao: CartaoSchema.optional().describe(`${DESCRICAO_DO_CARTAO}. Só deste item`),
+    respostas_rapidas: RespostasRapidasSchema.optional().describe(`${DESCRICAO_DAS_RESPOSTAS_RAPIDAS}. Só deste item (vale mais que as do lote)`),
   }),
 ]);
 
@@ -144,10 +154,11 @@ export function cabecalhoDoLote(tipos: readonly TipoDeItem[]): string {
 }
 
 /** O esquema do formulário do lote, na ordem dos itens: a caixa e o campo de cada um. Sem descrições: o limite fica no esquema. */
-export function camposDoLote(itens: Array<{ caixa: string; texto: string; proposta: string; edicao: Pick<EdicaoDeTexto<unknown>, "limite"> }>): NonNullable<EdicaoDeTexto<unknown>["formulario"]>["campos"] {
+export function camposDoLote(itens: Array<{ caixa: string; texto: string; proposta: string; edicao: Pick<EdicaoDeTexto<unknown>, "limite">; /** 0.9.0: item de cartão: não tem texto para editar, só a caixa. */ semTexto?: boolean }>): NonNullable<EdicaoDeTexto<unknown>["formulario"]>["campos"] {
   const properties: Record<string, Record<string, unknown>> = {};
-  for (const [i, { caixa, texto, proposta, edicao }] of itens.entries()) {
+  for (const [i, { caixa, texto, proposta, edicao, semTexto }] of itens.entries()) {
     properties[`enviar_${i + 1}`] = { type: "boolean", title: caixa, default: true };
+    if (semTexto) continue;
     properties[`texto_${i + 1}`] = {
       type: "string",
       title: texto,
@@ -180,16 +191,16 @@ export function camposDoLoteComum(caixas: readonly string[], modelo: string, lim
 const FOLGA_DO_MODELO = 100;
 const LIMITE_DO_MODELO = MAX_CARACTERES_COMENTARIO * 3;
 
-function preparar(ctx: Contexto, item: Item, signal: AbortSignal, modelo?: string): Promise<Preparo<any>> {
+function preparar(ctx: Contexto, item: Item, signal: AbortSignal, modelo?: string, enfeites: Enfeites = {}): Promise<Preparo<any>> {
   const com = modelo !== undefined ? { modelo } : {};
   const texto = item.texto !== undefined && modelo === undefined ? { texto: item.texto } : {};
   switch (item.tipo) {
     case "comentario":
       return prepararRespostaDeComentario(ctx, { comentario_id: item.comentario_id, ...texto }, signal, undefined, com);
     case "privado":
-      return prepararRespostaNoPrivado(ctx, { comentario_id: item.comentario_id, ...texto }, signal, { ...com, semArrobaNoComeco: true });
+      return prepararRespostaNoPrivado(ctx, { comentario_id: item.comentario_id, ...texto }, signal, { ...com, semArrobaNoComeco: true, enfeites });
     case "dm":
-      return prepararRespostaDeDm(ctx, { usuario_id: item.usuario_id, ...texto }, signal, undefined, com);
+      return prepararRespostaDeDm(ctx, { usuario_id: item.usuario_id, ...texto }, signal, undefined, { ...com, enfeites });
   }
 }
 
@@ -208,14 +219,19 @@ export function registrarLote(server: McpServer, ctx: Contexto): void {
         "Envia SÓ depois do sim, um por um, na ordem; se um item falhar, os outros seguem. O resultado vem na mesma chamada, depois da resposta dele, e diz por item se foi enviado, não marcado, pulado (resposta no privado além do limite de 700 por hora do servidor) ou o erro: não chame de novo. " +
         "Recusa o lote inteiro, antes do formulário, se algum item não vale (comentário oculto, janela de 24 h fechada, comentário já respondido no privado ou com mais de 7 dias, texto grande demais) ou se o mesmo comentário (no mesmo tipo) ou a mesma pessoa aparece duas vezes. " +
         "Se a mensagem é a mesma para todos, mande `texto_comum` com {nome} (o primeiro nome do perfil de cada pessoa) e os itens SEM texto: o formulário mostra UM campo de texto e uma caixa por pessoa, e o servidor monta o texto de cada uma (sem nome, o {nome} some; numa DM nunca cai para o @; {usuario} vira o @ e só serve em resposta pública a comentário). Se mandar um texto por item e eles forem o mesmo texto trocando só o @ ou o nome, o servidor trata como mensagem única. " +
+        `BOTÕES E CARTÃO (só em \`dm\` e \`privado\`): \`botoes\` (de 1 a 3 botões com link, \`[{titulo, url}]\`; o texto vai acima deles, até 640 caracteres) ou \`cartao\` (imagem, título e botões, no lugar do texto) valem para TODOS os itens de DM e de privado do lote; cada item pode ter os seus, que valem mais. O formulário mostra o título e o endereço de cada botão. Resposta pública a comentário NÃO leva botão nem cartão: o lote é recusado. \`botoes\` e \`cartao\` não vão juntos no mesmo item, e \`cartao\` não vale com \`texto_comum\`. ` +
+        `RESPOSTAS RÁPIDAS (só em \`dm\` e \`privado\`): \`respostas_rapidas\` (de 1 a 13 quick replies de texto, \`[{titulo, payload?}]\`, título até 20 caracteres) vão junto do texto de cada item, no lote todo ou só no item; não combinam com \`botoes\` nem \`cartao\`, e resposta pública as recusa. ` +
         "Numa DM ou no privado, o texto que começa com saudação e o @ da pessoa (\"Oi @fulano!\") sai com o primeiro nome (\"Oi, Fulano!\") ou sem nada, se o perfil não tiver nome: o formulário mostra o texto já corrigido. " +
         'Exemplo: "responde esses 3 comentários e a DM da Ana de uma vez".',
       inputSchema: z.strictObject({
         itens: z.array(ItemSchema).min(1).max(MAXIMO_DE_ITENS_DO_LOTE).describe(`De 1 a ${MAXIMO_DE_ITENS_DO_LOTE} respostas, na ordem em que devem sair`),
         texto_comum: z.string().min(1).max(LIMITE_DO_MODELO).optional().describe("Mensagem igual para todos, com `{nome}` (o primeiro nome do perfil de cada pessoa; some se não houver) e `{usuario}` (o @, só em resposta pública a comentário). Com ela, os itens vão sem `texto`: o formulário mostra UM campo de texto e uma caixa por pessoa"),
+        botoes: BotoesSchema.optional().describe(`${DESCRICAO_DOS_BOTOES}. Valem para todos os itens de DM e de privado que não têm os seus`),
+        cartao: CartaoSchema.optional().describe(`${DESCRICAO_DO_CARTAO}. Vale para todos os itens de DM e de privado que não têm os seus`),
+        respostas_rapidas: RespostasRapidasSchema.optional().describe(`${DESCRICAO_DAS_RESPOSTAS_RAPIDAS}. Valem para todos os itens de DM e de privado que não têm os seus`),
       }),
     },
-    async ({ itens, texto_comum }, mcp, escrever) => {
+    async ({ itens, texto_comum, botoes: botoesComuns, cartao: cartaoComum, respostas_rapidas: respostasComuns }, mcp, escrever) => {
       // Sem formulário não há lote (e nenhum pedido é criado nem nada é lido antes).
       if (!clienteTemFormulario(server, mcp)) return { isError: true, content: [{ type: "text", text: mensagemSemFormulario("ig_responder_lote", ctx.config.contaId) }] };
 
@@ -230,10 +246,34 @@ export function registrarLote(server: McpServer, ctx: Contexto): void {
         vistos.set(chave, i);
       }
 
-      // Sem `texto_comum`, cada item traz o seu texto (conferido antes de qualquer leitura).
+      // 0.9.0: botões e cartão. Os do lote valem para os itens que não têm os seus; resposta pública não leva nenhum dos dois.
+      const enfeitesComuns = conferirEnfeites({ botoes: botoesComuns, cartao: cartaoComum, respostas_rapidas: respostasComuns });
+      const temEnfeiteComum = temEnfeite(enfeitesComuns);
+      const proprios: boolean[] = [];
+      const enfeitesDosItens: Enfeites[] = itens.map((item, i) => {
+        const proprio = item.botoes !== undefined || item.cartao !== undefined || item.respostas_rapidas !== undefined;
+        if (item.tipo === "comentario") {
+          recusarEnfeitesEmComentario({ botoes: item.botoes, cartao: item.cartao, respostas_rapidas: item.respostas_rapidas }, quemEhOItem(i, item));
+          if (temEnfeiteComum) throw new Error(`${quemEhOItem(i, item)}: ${enfeitesComuns.respostas_rapidas ? ERRO_DE_RESPOSTA_RAPIDA_EM_COMENTARIO : ERRO_DE_BOTAO_EM_COMENTARIO} O \`botoes\`/\`cartao\`/\`respostas_rapidas\` do lote vale para todos os itens: ponha-o só nos itens de DM e de privado.`);
+          proprios.push(false);
+          return {};
+        }
+        proprios.push(proprio);
+        if (!proprio) return enfeitesComuns;
+        try {
+          return conferirEnfeites({ botoes: item.botoes, cartao: item.cartao, respostas_rapidas: item.respostas_rapidas });
+        } catch (erro) {
+          throw new Error(`${quemEhOItem(i, item)}: ${semNada(erro)} Nada foi enviado.`);
+        }
+      });
+      const comCartao = enfeitesDosItens.map((e) => e.cartao !== undefined);
+
+      // Sem `texto_comum`, cada item traz o seu texto (conferido antes de qualquer leitura). Item de cartão não tem texto.
       if (texto_comum !== undefined && texto_comum.trim() === "") throw new Error("O `texto_comum` está vazio. Nada foi enviado.");
+      if (texto_comum !== undefined && comCartao.some(Boolean)) throw new Error(`${quemEhOItem(comCartao.indexOf(true), itens[comCartao.indexOf(true)]!)}: o cartão não tem texto, então não vai com \`texto_comum\`. Use \`botoes\` (que levam texto) ou tire o \`texto_comum\`. Nada foi enviado.`);
       if (texto_comum === undefined) {
         for (const [i, item] of itens.entries()) {
+          if (comCartao[i]) continue;
           if (item.texto === undefined || item.texto.trim() === "") throw new Error(`${quemEhOItem(i, item)}: falta o texto. Mande o texto em cada item ou \`texto_comum\` para todos. Nada foi enviado.`);
         }
       }
@@ -242,20 +282,28 @@ export function registrarLote(server: McpServer, ctx: Contexto): void {
       const preparos: Array<Preparo<any>> = [];
       for (const [i, item] of itens.entries()) {
         try {
-          preparos.push(await preparar(ctx, item, mcp.mcpReq.signal, texto_comum));
+          preparos.push(await preparar(ctx, item, mcp.mcpReq.signal, texto_comum, enfeitesDosItens[i]));
         } catch (erro) {
           throw new Error(`${quemEhOItem(i, item)}: ${semNada(erro)} O lote foi recusado antes do formulário. Nada foi enviado.`);
         }
       }
 
-      const previasDosItens = preparos.map((p) => p.previa(p.corpo));
+      // Os botões do lote aparecem uma vez, no corpo do formulário; os de um item, junto dele (com o nome de quem recebe).
+      const previasDosItens = preparos.map((p, i) => {
+        const previa = p.previa(p.corpo);
+        const f = previa.formulario;
+        if (!f) return previa;
+        const { enfeites: linhas, ...semEnfeites } = f;
+        return { ...previa, formulario: proprios[i] && linhas ? { ...semEnfeites, enfeites: [`Para ${f.quem ?? "esta pessoa"}:`, ...linhas] } : semEnfeites };
+      });
+      const blocosDeEnfeite = temEnfeiteComum && enfeitesDosItens.some((e, i) => !proprios[i] && temEnfeite(e)) ? [[`Em toda DM e em toda resposta no privado sem ${enfeitesComuns.respostas_rapidas ? "respostas rápidas próprias" : "botões próprios"}:`, ...linhasDosEnfeites(enfeitesComuns)]] : [];
       const propostas = previasDosItens.map((p) => p.texto ?? "");
       const quantos = itens.length;
       const tipos = itens.map((i) => i.tipo);
 
       // 0.8.3: o Claude mandou um texto por pessoa, mas é o mesmo texto com o @ ou o nome trocados? Vira mensagem única.
       let modelo: string | undefined = texto_comum;
-      if (modelo === undefined && quantos >= 2 && tipos.every((t) => t === tipos[0])) {
+      if (modelo === undefined && quantos >= 2 && tipos.every((t) => t === tipos[0]) && !comCartao.some(Boolean)) {
         const pessoas = preparos.map((p) => p.pessoa ?? { usuario: null });
         const itensDeTexto = () => tipos.map((tipo, i) => ({ tipo, texto: propostas[i]!, pessoa: pessoas[i]! }));
         modelo = detectarModeloUnico(itensDeTexto()) ?? undefined;
@@ -284,7 +332,7 @@ export function registrarLote(server: McpServer, ctx: Contexto): void {
         texto: serializarDecisao(itens.map(() => true), propostas),
         lote: previasDosItens,
         botao: `Enviar (${quantos})`,
-        formulario: { blocos: [[cabecalhoDoLote(tipos)], [comum ? "Desmarque quem não deve receber." : "Desmarque quem não deve receber. O texto pode ser editado."]] },
+        formulario: { blocos: [[cabecalhoDoLote(tipos)], ...blocosDeEnfeite, [comum || comCartao.every(Boolean) ? "Desmarque quem não deve receber." : "Desmarque quem não deve receber. O texto pode ser editado."]] },
       };
       const corpo: CorpoDoLote = {
         itens: itens.map((item, i) => ({ tipo: item.tipo, id: alvoDoItem(item), alvo: previasDosItens[i]!.alvo, corpo: preparos[i]!.corpo })),
@@ -315,7 +363,7 @@ export function registrarLote(server: McpServer, ctx: Contexto): void {
       const formulario: NonNullable<EdicaoDeTexto<CorpoDoLote>["formulario"]> = {
         campos: comum
           ? camposDoLoteComum(caixas, modelo!, Math.max(...preparos.map((p) => p.edicao.limite)) + FOLGA_DO_MODELO, tipos.includes("comentario"))
-          : camposDoLote(preparos.map((p, i) => ({ ...titulosDoItem(itens[i]!.tipo, previasDosItens[i]!.formulario?.quem ?? "Esta pessoa"), proposta: propostas[i]!, edicao: p.edicao }))),
+          : camposDoLote(preparos.map((p, i) => ({ ...titulosDoItem(itens[i]!.tipo, previasDosItens[i]!.formulario?.quem ?? "Esta pessoa"), proposta: propostas[i]!, edicao: p.edicao, semTexto: comCartao[i] === true }))),
         ler: (campos): LeituraDoFormulario => {
           if (comum) {
             // Mensagem única: o dono pode ter editado o modelo; o servidor monta de novo o texto de cada pessoa. O que passa do limite
@@ -343,6 +391,11 @@ export function registrarLote(server: McpServer, ctx: Contexto): void {
               finais.push(proposta);
               continue;
             }
+            // Item de cartão: não tem texto para editar (nem campo no formulário).
+            if (comCartao[i]) {
+              finais.push(proposta);
+              continue;
+            }
             const texto = campos[`texto_${i + 1}`];
             if (typeof texto !== "string") throw new Error(`O formulário voltou sem o texto do item ${i + 1}.`);
             finais.push(texto);
@@ -367,7 +420,7 @@ export function registrarLote(server: McpServer, ctx: Contexto): void {
               continue;
             }
             const texto = c.finais[i]!;
-            const noRegistro = { pedido: info.pedido, ferramenta: FERRAMENTA_DO_TIPO[it.tipo], via: "ig_responder_lote", item: i + 1, de: c.itens.length, alvo: it.alvo, confirmacao: "formulario", caracteres: [...texto].length, ...(texto !== c.propostas[i] ? { editado: true } : {}) };
+            const noRegistro = { pedido: info.pedido, ferramenta: FERRAMENTA_DO_TIPO[it.tipo], via: "ig_responder_lote", item: i + 1, de: c.itens.length, alvo: it.alvo, confirmacao: "formulario", caracteres: [...texto].length, ...(enfeitesDosItens[i]?.botoes ? { botoes: enfeitesDosItens[i]!.botoes!.length } : {}), ...(enfeitesDosItens[i]?.cartao ? { cartao: enfeitesDosItens[i]!.cartao!.length } : {}), ...(enfeitesDosItens[i]?.respostas_rapidas ? { respostas_rapidas: enfeitesDosItens[i]!.respostas_rapidas!.length } : {}), ...(texto !== c.propostas[i] ? { editado: true } : {}) };
             try {
               // Um por um. DM e resposta no privado são ENVIO (Send API): 100 ms entre um item e o seguinte. Comentário público segue com 500 ms.
               await (it.tipo === "comentario" ? ctx.espacador : ctx.espacadorEnvio).esperar();

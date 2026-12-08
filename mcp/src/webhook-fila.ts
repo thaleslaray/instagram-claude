@@ -1,0 +1,313 @@
+// 0.11.0: o webhook com fila (pasta `webhook-fila/` do repositório). Um Worker recebe o webhook da Meta, valida a assinatura e
+// guarda os eventos (toque em ice breaker e item de menu, toque em quick reply, referral e mensagens); este servidor os PUXA
+// com `GET <endereço>/pull?after=<cursor>&limite=<n>` e `Authorization: Bearer <token>`. Aqui moram:
+// - a configuração (endereço https e token), com a mesma regra do token do Instagram: o campo da extensão manda; a cópia da
+//   aba Code lê o que a extensão guardou (endereço em configuracao.json, token no Keychain ou no arquivo DPAPI do Windows);
+// - o cliente que puxa, sem nunca deixar o token sair em erro, em log ou em redirecionamento;
+// - o cursor (eventos-cursor.json), o que o dono já leu.
+
+import { mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
+import { dirname, join } from "node:path";
+import { gravarNoKeychain } from "./cadastro.ts";
+import { CofreKeychain, CONTA_TOKEN, type Cofre } from "./cofre.ts";
+import { CofreWindows, gravarNoCofreDoWindows } from "./cofre-windows.ts";
+import { ehBaseLocal, ehExtensao, lerCampo, pastaDeDados, type Config } from "./config.ts";
+import { log as logar } from "./log.ts";
+import { registrar, limpar } from "./segredos.ts";
+import { gravarWebhookUrlSalva, lerWebhookUrlSalva } from "./sincronia.ts";
+import type { Executor } from "./sistema.ts";
+
+/** Conta do Keychain onde o token do webhook fica (o serviço é o mesmo do token do Instagram: `instagram-mcp`). */
+export const CONTA_TOKEN_DO_WEBHOOK = "webhook-token";
+export const ARQUIVO_TOKEN_DO_WEBHOOK_WINDOWS = "webhook-token.dpapi";
+export const CAMINHO_EVENTOS_PADRAO = join(pastaDeDados(), "eventos-cursor.json");
+
+/** O arquivo cifrado do token do webhook no Windows (`%APPDATA%\instagram-mcp\webhook-token.dpapi`). */
+export const caminhoDoTokenDoWebhookNoWindows = (): string => `${pastaDeDados("win32")}\\${ARQUIVO_TOKEN_DO_WEBHOOK_WINDOWS}`;
+
+export const LIMITE_PADRAO_DE_EVENTOS = 50;
+export const LIMITE_MAXIMO_DE_EVENTOS = 100;
+const TEMPO_LIMITE_MS = 15_000;
+const PADRAO_TOKEN_DO_WEBHOOK = /^[A-Za-z0-9._-]{16,200}$/;
+
+// ---------------------------------------------------------------------------------------------
+// Configuração
+
+/** O que `resolverWebhook` acha: pronto, ainda sem nada, só metade, ou com valor que não serve. */
+export type Webhook =
+  | { estado: "ok"; url: string; token: string }
+  | { estado: "nao_configurado" }
+  | { estado: "incompleto"; falta: "endereco" | "token" }
+  | { estado: "invalido"; motivo: string };
+
+/** O que o Contexto guarda: como achar a configuração (e, nos testes, um `fetch` falso). */
+export interface WebhookDoContexto {
+  resolver(): Promise<Webhook>;
+  fetch?: typeof fetch;
+}
+
+/**
+ * Valida o endereço: https, sem usuário, senha, parâmetros nem âncora. Tira a barra final e um `/webhook` ou `/pull` no fim
+ * (quem cola o endereço de callback da Meta não erra). Devolve a base, sem barra no fim.
+ */
+export function normalizarEnderecoDoWebhook(texto: string): { ok: true; url: string } | { ok: false; motivo: string } {
+  let url: URL;
+  try {
+    url = new URL(texto.trim());
+  } catch {
+    return { ok: false, motivo: "O endereço do webhook não é um endereço válido. Use o endereço https do Worker, como https://instagram-webhook-minimo.seu-nome.workers.dev." };
+  }
+  if (url.protocol !== "https:") return { ok: false, motivo: "O endereço do webhook precisa começar com https:// (o token não pode viajar sem criptografia)." };
+  if (url.username !== "" || url.password !== "") return { ok: false, motivo: "O endereço do webhook não pode ter usuário nem senha." };
+  if (url.search !== "" || url.hash !== "") return { ok: false, motivo: "O endereço do webhook não pode ter parâmetros (?...) nem âncora (#...)." };
+  const caminho = url.pathname.replace(/\/+$/, "").replace(/\/(webhook|pull)$/, "");
+  return { ok: true, url: `${url.origin}${caminho}` };
+}
+
+/** O token do webhook: só letras, números, ponto, hífen e sublinhado, de 16 a 200 (é o que o `openssl rand -hex 24` gera). */
+export function conferirTokenDoWebhook(token: string): string | null {
+  return PADRAO_TOKEN_DO_WEBHOOK.test(token)
+    ? null
+    : "O token do webhook deve ter de 16 a 200 caracteres, só letras, números, ponto, hífen e sublinhado (sem espaço nem aspas). Gere um com `openssl rand -hex 24`.";
+}
+
+export interface DependenciasDoWebhook {
+  executar: Executor;
+  /** O ambiente do processo (o stdio passa o do processo). */
+  env: Record<string, string | undefined>;
+  /** Padrão: o sistema em que o processo roda. */
+  plataforma?: string;
+  /** Padrão: configuracao.json na pasta de dados. */
+  caminhoConfiguracao?: string;
+  /** Troca o arquivo do token no Windows (só os testes). */
+  caminhoTokenWindows?: string;
+  /** Troca o serviço do Keychain (só os testes). */
+  servico?: string;
+  /** false: não lê o que a extensão guardou (a Graph falsa nunca lê os arquivos do dono). Padrão true. */
+  lerGuardado?: boolean;
+}
+
+function cofreDoToken(deps: DependenciasDoWebhook, plataforma: string): { cofre: Cofre; conta: string } | null {
+  if (plataforma === "darwin") return { cofre: new CofreKeychain({ executar: deps.executar, ...(deps.servico ? { servico: deps.servico } : {}) }), conta: CONTA_TOKEN_DO_WEBHOOK };
+  if (plataforma === "win32") return { cofre: new CofreWindows({ executar: deps.executar, caminho: deps.caminhoTokenWindows ?? caminhoDoTokenDoWebhookNoWindows() }), conta: CONTA_TOKEN };
+  return null;
+}
+
+/**
+ * Acha o endereço e o token, campo por campo, nesta ordem: o campo da extensão (`IG_WEBHOOK_URL`, `IG_WEBHOOK_TOKEN`), depois o
+ * que a extensão guardou (endereço em configuracao.json, token no cofre do computador). Nunca lança: o problema volta no estado.
+ */
+export async function resolverWebhook(deps: DependenciasDoWebhook): Promise<Webhook> {
+  const plataforma = deps.plataforma ?? process.platform;
+  const guardado = deps.lerGuardado !== false;
+  const doCampo = lerCampo(deps.env, "IG_WEBHOOK_URL");
+  const endereco = doCampo !== "" ? doCampo : guardado ? (lerWebhookUrlSalva(deps.caminhoConfiguracao) ?? "") : "";
+  let token = lerCampo(deps.env, "IG_WEBHOOK_TOKEN");
+  if (token === "" && guardado && endereco !== "") {
+    const alvo = cofreDoToken(deps, plataforma);
+    if (alvo) {
+      try {
+        token = (await alvo.cofre.ler(alvo.conta)) ?? "";
+      } catch {
+        // Não deu para ler o cofre: vale como token ausente (o cofre não devolve o motivo com valor secreto).
+      }
+    }
+  }
+  if (endereco === "" && token === "") return { estado: "nao_configurado" };
+  if (endereco === "") return { estado: "incompleto", falta: "endereco" };
+  if (token === "") return { estado: "incompleto", falta: "token" };
+  registrar(token);
+  const url = normalizarEnderecoDoWebhook(endereco);
+  if (!url.ok) return { estado: "invalido", motivo: url.motivo };
+  const problema = conferirTokenDoWebhook(token);
+  if (problema) return { estado: "invalido", motivo: problema };
+  return { estado: "ok", url: url.url, token };
+}
+
+/** A frase de como ligar o webhook com fila, conforme o estado e o jeito de instalação. */
+export function fraseDeConfiguracaoDoWebhook(estado: Exclude<Webhook, { estado: "ok" }>, extensao: boolean): string {
+  if (estado.estado === "invalido") return `${estado.motivo} ${onde(extensao)}`;
+  const comeco =
+    estado.estado === "incompleto"
+      ? `Falta ${estado.falta === "endereco" ? "o endereço" : "o token"} do webhook com fila.`
+      : "O webhook com fila ainda não está ligado: sem ele este servidor não recebe o toque em ice breaker, item de menu e resposta rápida.";
+  return `${comeco} Suba o Worker da pasta webhook-fila/ do repositório (o README dela tem o passo a passo) e depois: ${onde(extensao)}`;
+}
+
+function onde(extensao: boolean): string {
+  return extensao
+    ? "abra as configurações da extensão Instagram no Claude Desktop, preencha o endereço https do Worker e o token do webhook (o mesmo RELAY_TOKEN do Worker) e reinicie o Claude Desktop. A aba Code usa o que a extensão guardar."
+    : "defina IG_WEBHOOK_URL (o endereço https do Worker) e IG_WEBHOOK_TOKEN (o mesmo RELAY_TOKEN do Worker) no ambiente do servidor, ou preencha os campos da extensão Instagram no Claude Desktop e reinicie o Claude Desktop (a cópia da aba Code usa o que a extensão guardar).";
+}
+
+/** Para o stdio: a configuração lida do ambiente do processo e do que a extensão guardou. */
+export function criarWebhookDoAmbiente(deps: DependenciasDoWebhook): WebhookDoContexto {
+  return { resolver: () => resolverWebhook(deps) };
+}
+
+// ---------------------------------------------------------------------------------------------
+// Sincronia: a cópia da extensão guarda o endereço e o token onde a cópia da aba Code os acha
+
+export interface ResultadoSincroniaDoWebhook {
+  sincronizado: boolean;
+  aviso?: string;
+}
+
+export const AVISO_SEM_SINCRONIA_DO_WEBHOOK =
+  "Não consegui guardar o token do webhook no cofre do computador: a aba Code pode não achar o webhook com fila. Reinicie o Claude Desktop para tentar de novo.";
+
+/**
+ * Roda na partida da cópia da extensão. Com os campos preenchidos, grava o endereço em configuracao.json e o token no cofre do
+ * computador (Keychain no Mac, DPAPI no Windows), só quando mudou. Campos vazios na extensão tiram o endereço guardado (o token
+ * fica no cofre, mas sem endereço o webhook vale como desligado). Devolve null quando não se aplica. Nunca lança nem imprime o valor.
+ */
+export async function sincronizarWebhookComACodeTab(config: Config, deps: DependenciasDoWebhook & { log?: (linha: string) => void }): Promise<ResultadoSincroniaDoWebhook | null> {
+  const plataforma = deps.plataforma ?? process.platform;
+  const dizer = deps.log ?? logar;
+  if (!ehExtensao(deps.env) || ehBaseLocal(config.graphBase)) return null;
+  if (plataforma !== "darwin" && plataforma !== "win32") return null;
+  const endereco = lerCampo(deps.env, "IG_WEBHOOK_URL");
+  const token = lerCampo(deps.env, "IG_WEBHOOK_TOKEN");
+
+  if (endereco === "") {
+    try {
+      gravarWebhookUrlSalva(null, deps.caminhoConfiguracao);
+    } catch (erro) {
+      dizer(`[instagram-mcp] ${limpar(`não consegui tirar o endereço do webhook guardado: ${erro instanceof Error ? erro.message : String(erro)}`)}`);
+    }
+    return null;
+  }
+  const url = normalizarEnderecoDoWebhook(endereco);
+  if (!url.ok || token === "" || conferirTokenDoWebhook(token) !== null) return null;
+  registrar(token);
+
+  let resultado: ResultadoSincroniaDoWebhook = { sincronizado: true };
+  try {
+    const alvo = cofreDoToken(deps, plataforma);
+    if (!alvo) return null;
+    let atual: string | null = null;
+    try {
+      atual = await alvo.cofre.ler(alvo.conta);
+    } catch {
+      // Não deu para ler: tenta gravar; a gravação confere sozinha.
+    }
+    if (atual !== token) {
+      if (plataforma === "darwin") await gravarNoKeychain(CONTA_TOKEN_DO_WEBHOOK, token, { executar: deps.executar, ...(deps.servico ? { servico: deps.servico } : {}) });
+      else await gravarNoCofreDoWindows(token, { executar: deps.executar, caminho: deps.caminhoTokenWindows ?? caminhoDoTokenDoWebhookNoWindows() });
+    }
+  } catch (erro) {
+    dizer(`[instagram-mcp] ${limpar(`não consegui guardar o token do webhook no cofre do computador: ${erro instanceof Error ? erro.message : String(erro)}`)}`);
+    resultado = { sincronizado: false, aviso: AVISO_SEM_SINCRONIA_DO_WEBHOOK };
+  }
+  try {
+    gravarWebhookUrlSalva(url.url, deps.caminhoConfiguracao);
+  } catch (erro) {
+    dizer(`[instagram-mcp] ${limpar(`não consegui guardar o endereço do webhook: ${erro instanceof Error ? erro.message : String(erro)}`)}`);
+    resultado = { sincronizado: false, aviso: AVISO_SEM_SINCRONIA_DO_WEBHOOK };
+  }
+  return resultado;
+}
+
+// ---------------------------------------------------------------------------------------------
+// Cursor: o último evento que o dono já leu, num arquivo da pasta de dados (como privados.json)
+
+/** O cursor guardado para este endereço; 0 se não há arquivo, está estragado ou é de outro endereço. */
+export function lerCursor(caminho: string, url: string): number {
+  try {
+    const dados: unknown = JSON.parse(readFileSync(caminho, "utf8"));
+    if (typeof dados !== "object" || dados === null) return 0;
+    const { url: guardada, cursor } = dados as { url?: unknown; cursor?: unknown };
+    return guardada === url && typeof cursor === "number" && Number.isInteger(cursor) && cursor > 0 ? cursor : 0;
+  } catch {
+    return 0;
+  }
+}
+
+/** Grava o cursor (pasta 700, arquivo 600, troca atômica). Nunca anda para trás: guarda o maior entre o gravado e o novo. */
+export function gravarCursor(caminho: string, url: string, cursor: number, agora: Date = new Date()): number {
+  const final = Math.max(lerCursor(caminho, url), cursor);
+  mkdirSync(dirname(caminho), { recursive: true, mode: 0o700 });
+  const temporario = `${caminho}.${process.pid}.tmp`;
+  writeFileSync(temporario, `${JSON.stringify({ url, cursor: final, atualizado_em: agora.toISOString() }, null, 2)}\n`, { mode: 0o600 });
+  renameSync(temporario, caminho);
+  return final;
+}
+
+// ---------------------------------------------------------------------------------------------
+// Cliente: puxa os eventos do Worker
+
+export type TipoDeEventoRecebido = "postback" | "quick_reply" | "mensagem" | "referral" | "outro";
+const TIPOS = new Set<string>(["postback", "quick_reply", "mensagem", "referral", "outro"]);
+
+export interface EventoRecebido {
+  id: number;
+  tipo: TipoDeEventoRecebido;
+  sender_id: string;
+  recipient_id: string;
+  timestamp: number;
+  titulo: string | null;
+  payload: string | null;
+  texto: string | null;
+  referral: { ref: string | null; source: string | null; type: string | null; ad_id: string | null } | null;
+}
+
+export interface RespostaDoPull {
+  eventos: EventoRecebido[];
+  cursor: number;
+  temMais: boolean;
+}
+
+export class ErroDoWebhook extends Error {
+  override name = "ErroDoWebhook";
+}
+
+const textoOuNulo = (v: unknown): string | null => (typeof v === "string" && v !== "" ? v : null);
+
+function lerEvento(bruto: unknown): EventoRecebido | null {
+  if (typeof bruto !== "object" || bruto === null) return null;
+  const e = bruto as Record<string, unknown>;
+  if (typeof e.id !== "number" || !Number.isInteger(e.id) || e.id < 1 || typeof e.tipo !== "string") return null;
+  const r = typeof e.referral === "object" && e.referral !== null ? (e.referral as Record<string, unknown>) : null;
+  return {
+    id: e.id,
+    tipo: (TIPOS.has(e.tipo) ? e.tipo : "outro") as TipoDeEventoRecebido,
+    sender_id: typeof e.sender_id === "string" ? e.sender_id : "",
+    recipient_id: typeof e.recipient_id === "string" ? e.recipient_id : "",
+    timestamp: typeof e.timestamp === "number" && Number.isFinite(e.timestamp) ? e.timestamp : 0,
+    titulo: textoOuNulo(e.titulo),
+    payload: textoOuNulo(e.payload),
+    texto: textoOuNulo(e.texto),
+    referral: r ? { ref: textoOuNulo(r.ref), source: textoOuNulo(r.source), type: textoOuNulo(r.type), ad_id: textoOuNulo(r.ad_id) } : null,
+  };
+}
+
+/** `GET <url>/pull?after=&limite=`. O token vai só no cabeçalho; redirecionamento é recusado (não levar o token a outro lugar). */
+export async function puxarEventos(web: { url: string; token: string }, depois: number, limite: number, opcoes: { fetch?: typeof fetch; signal?: AbortSignal } = {}): Promise<RespostaDoPull> {
+  registrar(web.token); // qualquer erro daqui para a frente sai sem ele
+  const pedir = opcoes.fetch ?? fetch;
+  const alvo = `${web.url}/pull?${new URLSearchParams({ after: String(depois), limite: String(limite) })}`;
+  const sinal = opcoes.signal ? AbortSignal.any([opcoes.signal, AbortSignal.timeout(TEMPO_LIMITE_MS)]) : AbortSignal.timeout(TEMPO_LIMITE_MS);
+  let r: Response;
+  try {
+    r = await pedir(alvo, { headers: { authorization: `Bearer ${web.token}`, accept: "application/json" }, redirect: "error", signal: sinal });
+  } catch (erro) {
+    if (opcoes.signal?.aborted) throw erro;
+    const motivo = erro instanceof Error && erro.name === "TimeoutError" ? "demorou mais de 15 segundos" : limpar(erro instanceof Error ? erro.message : String(erro));
+    throw new ErroDoWebhook(`Não consegui falar com o webhook com fila (${motivo}). Confira o endereço e a internet. Nada foi marcado como lido.`);
+  }
+  if (r.status === 401) throw new ErroDoWebhook("O webhook com fila recusou o token (401). Confira se o token do webhook é o mesmo RELAY_TOKEN do Worker. Nada foi marcado como lido.");
+  if (r.status === 503) throw new ErroDoWebhook("O Worker ainda não tem RELAY_TOKEN. Rode `npx wrangler secret put RELAY_TOKEN` na pasta webhook-fila/ e use o mesmo valor no campo do token do webhook. Nada foi marcado como lido.");
+  if (r.status === 404) throw new ErroDoWebhook("Esse endereço não tem /pull: o Worker publicado talvez ainda seja o webhook mínimo, sem fila. Publique o da pasta webhook-fila/ (o README dela tem o passo a passo). Nada foi marcado como lido.");
+  if (!r.ok) throw new ErroDoWebhook(`O webhook com fila respondeu ${r.status}. Nada foi marcado como lido.`);
+  let corpo: unknown;
+  try {
+    corpo = await r.json();
+  } catch {
+    throw new ErroDoWebhook("O webhook com fila devolveu algo que não é JSON: confira se o endereço é o do Worker da pasta webhook-fila/. Nada foi marcado como lido.");
+  }
+  const dados = (typeof corpo === "object" && corpo !== null ? corpo : {}) as Record<string, unknown>;
+  if (!Array.isArray(dados.eventos)) throw new ErroDoWebhook("A resposta do webhook com fila não tem a lista `eventos`: confira se o endereço é o do Worker da pasta webhook-fila/. Nada foi marcado como lido.");
+  const eventos = dados.eventos.map(lerEvento).filter((e): e is EventoRecebido => e !== null);
+  const maior = eventos.reduce((m, e) => Math.max(m, e.id), depois);
+  return { eventos, cursor: typeof dados.cursor === "number" && Number.isInteger(dados.cursor) && dados.cursor >= maior ? dados.cursor : maior, temMais: dados.tem_mais === true };
+}

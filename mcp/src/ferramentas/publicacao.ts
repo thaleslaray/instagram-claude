@@ -15,6 +15,8 @@ import type { Contexto } from "../contexto.ts";
 import { ErroUploadcareNaoConfigurado, exigirHospedagem } from "../hospedagem.ts";
 import { TETO_MINIATURAS_CARACTERES } from "../escrita.ts";
 import {
+  conferirComplemento,
+  linhasDoComplemento,
   estadoDePublicacao,
   lerCota,
   publicarConfirmado,
@@ -62,6 +64,8 @@ const EntradaPost = z.strictObject({
   local_id: z.string().optional().describe("ID numérico do local (Páginas do Facebook)"),
   colaboradores: z.array(z.string().min(1).max(40)).max(3).optional().describe("Até 3 contas convidadas como colaboradoras"),
   feito_com_ia: z.boolean().optional().describe("true marca o post como feito com IA"),
+  enquete: z.strictObject({ opcoes: z.array(z.string()).describe("De 2 a 4 opções, de 1 a 25 caracteres cada (emoji conta como um)"), duracao_estendida: z.boolean().optional().describe("true dá à votação uma duração estendida") }).optional().describe("Opcional: enquete na legenda (a legenda é a pergunta e é obrigatória). Não vale junto de `pergunta_nos_comentarios`. A doc da Meta lista este recurso só para o login com Facebook: neste login a Meta pode recusar (o erro vem traduzido)"),
+  pergunta_nos_comentarios: z.boolean().optional().describe("Opcional: true transforma a legenda numa pergunta que a pessoa responde nos comentários (a legenda é obrigatória). Não vale junto de `enquete`. Só no login com Facebook, segundo a doc"),
 });
 
 const ItemDoCarrossel = z.strictObject({
@@ -75,6 +79,8 @@ const EntradaCarrossel = z.strictObject({
   legenda: z.string().max(20_000).optional().describe("Legenda do carrossel (até 2.200 caracteres, 30 hashtags e 20 menções)"),
   local_id: z.string().optional().describe("ID numérico do local"),
   colaboradores: z.array(z.string().min(1).max(40)).max(3).optional().describe("Até 3 contas convidadas como colaboradoras"),
+  enquete: z.strictObject({ opcoes: z.array(z.string()).describe("De 2 a 4 opções, de 1 a 25 caracteres cada (emoji conta como um)"), duracao_estendida: z.boolean().optional().describe("true dá à votação uma duração estendida") }).optional().describe("Opcional: enquete na legenda (a legenda é a pergunta e é obrigatória). Não vale junto de `pergunta_nos_comentarios`. A doc da Meta lista este recurso só para o login com Facebook: neste login a Meta pode recusar (o erro vem traduzido)"),
+  pergunta_nos_comentarios: z.boolean().optional().describe("Opcional: true transforma a legenda numa pergunta que a pessoa responde nos comentários (a legenda é obrigatória). Não vale junto de `enquete`. Só no login com Facebook, segundo a doc"),
 });
 
 const MarcacaoDeVideo = z.strictObject({
@@ -93,6 +99,8 @@ const EntradaReels = z.strictObject({
   marcacoes: z.array(MarcacaoDeVideo).max(20).optional().describe("Pessoas marcadas"),
   local_id: z.string().optional().describe("ID numérico do local (Páginas do Facebook)"),
   colaboradores: z.array(z.string().min(1).max(40)).max(3).optional().describe("Até 3 contas convidadas como colaboradoras"),
+  enquete: z.strictObject({ opcoes: z.array(z.string()).describe("De 2 a 4 opções, de 1 a 25 caracteres cada (emoji conta como um)"), duracao_estendida: z.boolean().optional().describe("true dá à votação uma duração estendida") }).optional().describe("Opcional: enquete na legenda (a legenda é a pergunta e é obrigatória). Não vale junto de `pergunta_nos_comentarios`. A doc da Meta lista este recurso só para o login com Facebook: neste login a Meta pode recusar (o erro vem traduzido)"),
+  pergunta_nos_comentarios: z.boolean().optional().describe("Opcional: true transforma a legenda numa pergunta que a pessoa responde nos comentários (a legenda é obrigatória). Não vale junto de `enquete`. Só no login com Facebook, segundo a doc"),
 });
 
 const EntradaStory = z.strictObject({
@@ -367,6 +375,7 @@ function linhasDeLocalEColaboradores(c: CorpoDePublicacao): string[] {
   return [
     ...(c.local_id ? [`Local: ${c.local_id}`] : []),
     ...(c.colaboradores?.length ? [`Colaboradores: ${c.colaboradores.map((u) => `@${u}`).join(", ")}`] : []),
+    ...linhasDoComplemento(c.complemento),
   ];
 }
 
@@ -418,6 +427,7 @@ function linhasDeExtrasDoFormulario(c: CorpoDePublicacao): string[] {
     ...(c.marcacoes?.length ? [`Marca: ${c.marcacoes.map((m) => `@${m.usuario}`).join(", ")}`] : []),
     ...(c.colaboradores?.length ? [`Colaboradores: ${c.colaboradores.map((u) => `@${u}`).join(", ")}`] : []),
     ...(c.local_id ? [`Local: ${c.local_id}`] : []),
+    ...linhasDoComplemento(c.complemento),
   ];
 }
 
@@ -456,7 +466,8 @@ export function registrarPublicacao(server: McpServer, ctx: Contexto): void {
       title: "Publicar foto no feed",
       description:
         "Publica UMA foto (JPEG) no feed da conta, com legenda, texto alternativo, marcações, local e colaboradores. A foto pode ser um arquivo do computador (exige a chave pública do Uploadcare, opcional na instalação; sem ela a ferramenta recusa antes da prévia) ou uma URL https. Valida a foto e a legenda no Mac, lê a cota de 24 h, mostra a prévia (foto, legenda inteira, janela do feed e cota) e espera o sim do dono da conta (no formulário do app, na aba Code, com a legenda já preenchida para editar); só então envia e publica. Só existe na aba Code: na conversa comum não aparece e responde \"Bloqueado\". NÃO TEM VOLTA: a API não apaga publicação. " +
-        "Se a resposta trouxer estado \"processando\", a Meta ainda está processando: o servidor publica sozinho quando ela terminar, e ig_status_publicacao mostra como está (use o trabalho_id).",
+        "Se a resposta trouxer estado \"processando\", a Meta ainda está processando: o servidor publica sozinho quando ela terminar, e ig_status_publicacao mostra como está (use o trabalho_id)." +
+        "COMPLEMENTO DE LEGENDA (0.10.0): `enquete` (de 2 a 4 opções de até 25 caracteres, `{opcoes, duracao_estendida?}`) OU `pergunta_nos_comentarios: true` (um só por mídia; a legenda, obrigatória, é a pergunta; só se grava na criação e não dá para mudar nem tirar depois). O formulário mostra o complemento. A doc da Meta lista este recurso só para o login com Facebook: neste login a Meta pode recusar, e o erro vem traduzido.",
       inputSchema: EntradaPost,
     },
     async (a, mcp, escrever) => {
@@ -468,6 +479,8 @@ export function registrarPublicacao(server: McpServer, ctx: Contexto): void {
       erros.push(...legenda.erros);
       const comuns = conferirComuns(a.local_id, a.colaboradores);
       erros.push(...comuns.erros);
+      const complemento = conferirComplemento(a, a.legenda);
+      erros.push(...complemento.erros);
       const marcacoes = conferirMarcacoes(a.marcacoes, erros);
       if (erros.length > 0) recusar(erros);
       exigirHospedagemParaFotosLocais(ctx, [preparado]);
@@ -481,6 +494,7 @@ export function registrarPublicacao(server: McpServer, ctx: Contexto): void {
         ...(a.legenda ? { legenda: a.legenda } : {}),
         ...(comuns.local_id ? { local_id: comuns.local_id } : {}),
         ...(comuns.colaboradores ? { colaboradores: comuns.colaboradores } : {}),
+        ...(complemento.complemento ? { complemento: complemento.complemento } : {}),
         ...(marcacoes.length > 0 ? { marcacoes } : {}),
         ...(a.feito_com_ia ? { feito_com_ia: true } : {}),
       };
@@ -519,7 +533,8 @@ export function registrarPublicacao(server: McpServer, ctx: Contexto): void {
       title: "Publicar carrossel no feed",
       description:
         "Publica um carrossel de 2 a 20 itens (foto JPEG ou vídeo MP4/MOV, arquivo do computador ou URL https) no feed. Vídeo do computador sobe direto para a Meta; foto do computador exige a chave pública do Uploadcare (opcional na instalação). Valida tudo no Mac, lê a cota, mostra a prévia (miniaturas, legenda inteira, janela do feed e cota) e espera o sim do dono da conta (formulário do app, na aba Code). Só existe na aba Code: na conversa comum não aparece e responde \"Bloqueado\". NÃO TEM VOLTA: a API não apaga publicação. " +
-        "O carrossel espera todos os itens ficarem prontos na Meta; com vídeo isso leva alguns minutos: a resposta traz estado \"processando\" e o trabalho_id, o servidor publica sozinho no fim, e ig_status_publicacao mostra como está.",
+        "O carrossel espera todos os itens ficarem prontos na Meta; com vídeo isso leva alguns minutos: a resposta traz estado \"processando\" e o trabalho_id, o servidor publica sozinho no fim, e ig_status_publicacao mostra como está." +
+        "COMPLEMENTO DE LEGENDA (0.10.0): `enquete` (de 2 a 4 opções de até 25 caracteres, `{opcoes, duracao_estendida?}`) OU `pergunta_nos_comentarios: true` (um só por mídia; a legenda, obrigatória, é a pergunta; só se grava na criação e não dá para mudar nem tirar depois). O formulário mostra o complemento. A doc da Meta lista este recurso só para o login com Facebook: neste login a Meta pode recusar, e o erro vem traduzido.",
       inputSchema: EntradaCarrossel,
     },
     async (a, mcp, escrever) => {
@@ -531,6 +546,8 @@ export function registrarPublicacao(server: McpServer, ctx: Contexto): void {
       erros.push(...legenda.erros);
       const comuns = conferirComuns(a.local_id, a.colaboradores);
       erros.push(...comuns.erros);
+      const complemento = conferirComplemento(a, a.legenda);
+      erros.push(...complemento.erros);
       if (a.itens.length > MAX_ITENS_DO_CARROSSEL) recusar(erros); // não vale gastar tempo lendo 50 arquivos
 
       const preparados: ItemPreparado[] = [];
@@ -549,6 +566,7 @@ export function registrarPublicacao(server: McpServer, ctx: Contexto): void {
         ...(a.legenda ? { legenda: a.legenda } : {}),
         ...(comuns.local_id ? { local_id: comuns.local_id } : {}),
         ...(comuns.colaboradores ? { colaboradores: comuns.colaboradores } : {}),
+        ...(complemento.complemento ? { complemento: complemento.complemento } : {}),
       };
       const { miniaturas, omitidas } = await miniaturasDe(ctx, preparados);
       const temVideo = preparados.some((p) => p.item.tipo === "VIDEO");
@@ -589,7 +607,8 @@ export function registrarPublicacao(server: McpServer, ctx: Contexto): void {
       title: "Publicar Reels",
       description:
         "Publica um Reels (vídeo MP4 ou MOV de 3 s a 15 min, até 300 MB) com legenda, capa (JPEG ou instante do vídeo), áudio, marcações, local e colaboradores. O vídeo do computador sobe direto para a Meta, sem configurar nada; capa JPEG do computador exige a chave pública do Uploadcare (`capa_ms` dispensa). Valida o vídeo e a legenda no Mac (a duração, com o ffprobe, quando ele existe), lê a cota, mostra a prévia e espera o sim do dono da conta (formulário do app, na aba Code). Só existe na aba Code: na conversa comum não aparece e responde \"Bloqueado\". NÃO TEM VOLTA: a API não apaga publicação. " +
-        "Vídeo sempre responde na hora com estado \"processando\" e o trabalho_id: o servidor segue sozinho, publica quando a Meta terminar (de 30 s a alguns minutos) e ig_status_publicacao mostra o andamento e, no fim, o ID e o link do Reels.",
+        "Vídeo sempre responde na hora com estado \"processando\" e o trabalho_id: o servidor segue sozinho, publica quando a Meta terminar (de 30 s a alguns minutos) e ig_status_publicacao mostra o andamento e, no fim, o ID e o link do Reels." +
+        "COMPLEMENTO DE LEGENDA (0.10.0): `enquete` (de 2 a 4 opções de até 25 caracteres, `{opcoes, duracao_estendida?}`) OU `pergunta_nos_comentarios: true` (um só por mídia; a legenda, obrigatória, é a pergunta; só se grava na criação e não dá para mudar nem tirar depois). O formulário mostra o complemento. A doc da Meta lista este recurso só para o login com Facebook: neste login a Meta pode recusar, e o erro vem traduzido.",
       inputSchema: EntradaReels,
     },
     async (a, mcp, escrever) => {
@@ -603,6 +622,8 @@ export function registrarPublicacao(server: McpServer, ctx: Contexto): void {
       erros.push(...legenda.erros);
       const comuns = conferirComuns(a.local_id, a.colaboradores);
       erros.push(...comuns.erros);
+      const complemento = conferirComplemento(a, a.legenda);
+      erros.push(...complemento.erros);
       const marcacoes = conferirMarcacoes(a.marcacoes, erros);
       if (erros.length > 0) recusar(erros);
       exigirHospedagemParaFotosLocais(ctx, [video], capa);
@@ -619,6 +640,7 @@ export function registrarPublicacao(server: McpServer, ctx: Contexto): void {
         ...(a.legenda ? { legenda: a.legenda } : {}),
         ...(comuns.local_id ? { local_id: comuns.local_id } : {}),
         ...(comuns.colaboradores ? { colaboradores: comuns.colaboradores } : {}),
+        ...(complemento.complemento ? { complemento: complemento.complemento } : {}),
         ...(marcacoes.length > 0 ? { marcacoes } : {}),
       };
       const { miniaturas } = await miniaturasDe(ctx, capa ? [capa] : []);

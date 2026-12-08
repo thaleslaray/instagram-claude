@@ -13,7 +13,7 @@ import { fileURLToPath } from "node:url";
 import { afterEach, beforeEach, describe, it } from "node:test";
 import { InMemoryTransport } from "@modelcontextprotocol/server";
 import { serveStdio } from "@modelcontextprotocol/server/stdio";
-import { comandoParaLigarNoClaudeCode, FERRAMENTAS_COM_FORMULARIO, FERRAMENTAS_DA_AUTORIZACAO_SO_COM_FORMULARIO, FERRAMENTAS_ESCONDIDAS_SEM_FORMULARIO, FERRAMENTAS_SO_COM_FORMULARIO, mensagemSemFormulario } from "../src/escrita.ts";
+import { comandoParaLigarNoClaudeCode, FERRAMENTAS_COM_FORMULARIO, FERRAMENTAS_DA_AUTORIZACAO_SO_COM_FORMULARIO, FERRAMENTAS_DE_CONFIGURACAO_SO_COM_FORMULARIO, FERRAMENTAS_ESCONDIDAS_SEM_FORMULARIO, FERRAMENTAS_SO_COM_FORMULARIO, mensagemSemFormulario } from "../src/escrita.ts";
 import { fabricaDeServidor } from "../src/servidor.ts";
 import { esquecerSegredos } from "../src/segredos.ts";
 import { montar, type Montagem } from "./ajuda.ts";
@@ -90,7 +90,9 @@ describe("as onze ações e a lista de ferramentas por app", () => {
         for (const n of SEMPRE) assert.ok(lista.includes(n), `${n} aparece`);
         // 0.6.0: as duas ferramentas da autorização em massa (conjunto à parte, o das onze não mudou) também somem sem formulário.
         for (const n of FERRAMENTAS_DA_AUTORIZACAO_SO_COM_FORMULARIO) assert.ok(!lista.includes(n), `${n} não aparece num app sem formulário`);
-        assert.equal(lista.length, (await nomes({ ...opcoes, comFormulario: true, comTela })).length - 11 - FERRAMENTAS_DA_AUTORIZACAO_SO_COM_FORMULARIO.size, "a lista curta é a inteira menos as onze e as duas da autorização");
+        // 0.10.0: as ferramentas de configuração (ice breakers, menu, boas-vindas) também só existem com formulário.
+        for (const n of FERRAMENTAS_DE_CONFIGURACAO_SO_COM_FORMULARIO) assert.ok(!lista.includes(n), `${n} não aparece num app sem formulário`);
+        assert.equal(lista.length, (await nomes({ ...opcoes, comFormulario: true, comTela })).length - 11 - FERRAMENTAS_DA_AUTORIZACAO_SO_COM_FORMULARIO.size - FERRAMENTAS_DE_CONFIGURACAO_SO_COM_FORMULARIO.size, "a lista curta é a inteira menos as onze, as da autorização e as de configuração");
       });
     }
 

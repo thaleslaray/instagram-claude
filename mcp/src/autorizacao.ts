@@ -10,6 +10,10 @@
 // rename). Assim duas cópias não passam do limite nem respondem duas vezes à mesma pessoa. Os textos (instruções e modelo) ficam
 // SÓ nesse arquivo: o registro de ações (acoes.jsonl) leva números, nunca o texto.
 //
+// 0.9.0: um terceiro escopo, `privado` (resposta no privado a um comentário, uma DM por PESSOA), desligado por padrão, e os botões
+// ou o cartão que o dono aprovou no formulário e que valem para todos os envios de DM e de privado. Arquivos antigos (sem esses
+// campos) continuam valendo: `privado` falso, sem modelo, sem botões.
+//
 // Vencida ou parada: o arquivo é apagado. Esgotada: o arquivo fica, só como aviso de que acabou, até o prazo.
 
 import { randomBytes } from "node:crypto";
@@ -17,6 +21,7 @@ import { pastaDeDados } from "./config.ts";
 import { mkdir, open, readFile, rename, rm, stat, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { log } from "./log.ts";
+import { conferirEnfeites, type Botao, type ElementoDeCartao, type RespostaRapida } from "./botoes-e-cartao.ts";
 import type { RegistroAcoes } from "./registro-acoes.ts";
 
 export const LIMITE_PADRAO = 500;
@@ -32,8 +37,8 @@ export const CAMINHO_AUTORIZACAO_PADRAO = join(pastaDeDados(), "autorizacao.json
 
 export type MotivoDoFim = "parada" | "vencida" | "esgotada" | "substituida";
 
-/** O que uma resposta é: a DM de uma pessoa ou o comentário de um post. Cada um tem a sua lista de "já respondidos". */
-export type TipoDeItem = "dm" | "comentario";
+/** O que uma resposta é: a DM de uma pessoa, o comentário de um post ou a DM em resposta a um comentário. Cada um tem a sua lista de "já respondidos". */
+export type TipoDeItem = "dm" | "comentario" | "privado";
 
 /** Quais posts valem para os comentários: todos os da conta ou só os desta lista. */
 export type Publicacoes = "todos" | string[];
@@ -59,27 +64,45 @@ export interface Escopo {
   dm: boolean;
   /** Responder comentários de primeiro nível. */
   comentarios: boolean;
+  /** 0.9.0: responder no privado (DM) a quem comentou, uma por pessoa. Desligado por padrão. */
+  privado: boolean;
+  /** Os posts valem para os comentários e para o privado. */
   posts: Publicacoes;
   /** O que responder e em que tom (DM; e comentário quando não há modelo). Vazio quando nada usa. */
   instrucoes: string;
   /** Texto fixo da resposta de comentário, com {usuario} uma vez; null quando o Claude escreve cada resposta. */
   modelo: string | null;
+  /** 0.9.0: texto fixo da resposta no privado, com {nome} (some se não houver nome); null quando o Claude escreve cada texto. */
+  modelo_privado: string | null;
+  /** 0.9.0: botões com link que acompanham toda DM e todo privado (o texto vai acima deles); null sem botões. Não vale com `cartao`. */
+  botoes: Botao[] | null;
+  /** 0.9.0: cartão que sai no lugar do texto em toda DM e todo privado; null sem cartão. Não vale com `botoes`. */
+  cartao: ElementoDeCartao[] | null;
+  /** 0.10.0: respostas rápidas (quick replies) que acompanham todo texto de DM e de privado; null sem elas. Não valem com `botoes` nem `cartao`. */
+  respostas_rapidas: RespostaRapida[] | null;
   limite: number;
   horas: number;
 }
 
+/** O que `criar` recebe: os campos da 0.9.0 podem faltar (valem como desligados). */
+export type EscopoDeEntrada = Omit<Escopo, "privado" | "modelo_privado" | "botoes" | "cartao" | "respostas_rapidas"> & Partial<Pick<Escopo, "privado" | "modelo_privado" | "botoes" | "cartao" | "respostas_rapidas">>;
+
 interface Resposta {
   t: TipoDeItem;
-  /** O IGSID (DM) ou o id do comentário. */
+  /** O IGSID (DM) ou o id do comentário (comentário e privado). */
   id: string;
   /** `@fulano`, quando a conversa ou a listagem trouxe o @ (é dado de terceiro). */
   username: string | null;
   quando: number;
+  /** Só no privado: quem comentou (a chave da pessoa), para uma DM por pessoa. */
+  pessoa?: string;
 }
 
 interface Reserva {
   t: TipoDeItem;
   id: string;
+  /** Só no privado: quem comentou. */
+  pessoa?: string;
   /** Quando foi reservada (ms). Uma reserva velha demais é de um processo que caiu: deixa de contar. */
   ts: number;
 }
@@ -110,6 +133,8 @@ export interface Retrato extends Escopo {
   respondidos: Array<{ usuario_id: string; username: string | null; quando: string }>;
   /** Os comentários respondidos (o `usuario_id` aqui é o id do comentário). */
   comentarios_respondidos: Array<{ usuario_id: string; username: string | null; quando: string }>;
+  /** 0.9.0: as respostas no privado (o `usuario_id` aqui é o id do comentário). */
+  privados_respondidos: Array<{ usuario_id: string; username: string | null; quando: string }>;
 }
 
 export type Reservado = { ok: true; /** A autorização que deu a vaga (quem confirma ou libera cita este id). */ id: string } | { ok: false; motivo: string; /** A autorização não vale mais para nenhum item (acabou, venceu, parou, ou não existe). */ definitivo: boolean };
@@ -120,6 +145,9 @@ const FRASE_DO_FIM: Record<MotivoDoFim, string> = {
   esgotada: "o limite da autorização foi atingido",
   substituida: "a autorização foi trocada por outra",
 };
+
+/** O motivo de um comentário pulado no privado porque a pessoa já recebeu a DM dela (por outro comentário). */
+export const MOTIVO_MESMA_PESSOA = "mesma pessoa: já recebeu uma resposta no privado";
 
 /** Uma reserva de envio que ninguém confirmou nem liberou em 5 minutos é de um processo que caiu: deixa de contar. */
 export const RESERVA_VALIDA_MS = 5 * 60_000;
@@ -143,11 +171,31 @@ function lerGravado(bruto: unknown): Gravado | null {
   if (g.versao !== 1 || !ehTexto(g.id) || typeof g.dm !== "boolean" || typeof g.comentarios !== "boolean" || posts === null) return null;
   if (!ehTexto(g.instrucoes) || !(g.modelo === null || ehTexto(g.modelo)) || !ehNumero(g.limite) || !ehNumero(g.horas) || !ehNumero(g.criadaEm) || !ehNumero(g.ateMs)) return null;
   if (!Array.isArray(g.respondidas) || !Array.isArray(g.reservas)) return null;
-  const respondidas = g.respondidas.every((r: unknown) => typeof r === "object" && r !== null && ((r as Resposta).t === "dm" || (r as Resposta).t === "comentario") && ehTexto((r as Resposta).id) && ehNumero((r as Resposta).quando));
-  const reservas = g.reservas.every((r: unknown) => typeof r === "object" && r !== null && ((r as Reserva).t === "dm" || (r as Reserva).t === "comentario") && ehTexto((r as Reserva).id) && ehNumero((r as Reserva).ts));
+  const tipoValido = (t: unknown) => t === "dm" || t === "comentario" || t === "privado";
+  const respondidas = g.respondidas.every((r: unknown) => typeof r === "object" && r !== null && tipoValido((r as Resposta).t) && ehTexto((r as Resposta).id) && ehNumero((r as Resposta).quando) && ((r as Resposta).pessoa === undefined || ehTexto((r as Resposta).pessoa)));
+  const reservas = g.reservas.every((r: unknown) => typeof r === "object" && r !== null && tipoValido((r as Reserva).t) && ehTexto((r as Reserva).id) && ehNumero((r as Reserva).ts) && ((r as Reserva).pessoa === undefined || ehTexto((r as Reserva).pessoa)));
   if (!respondidas || !reservas) return null;
   if (g.fim !== undefined && g.fim !== "esgotada") return null;
-  return g as unknown as Gravado;
+  // 0.9.0: campos novos. Ausentes (arquivo da 0.8) valem como desligados; presentes, precisam ter a forma certa.
+  if (g.privado !== undefined && typeof g.privado !== "boolean") return null;
+  if (g.modelo_privado !== undefined && !(g.modelo_privado === null || ehTexto(g.modelo_privado))) return null;
+  const botoes = g.botoes ?? null;
+  const cartao = g.cartao ?? null;
+  const respostasRapidas = g.respostas_rapidas ?? null;
+  try {
+    // Quem grava (`criar`) já conferiu; aqui só garante que um arquivo mexido à mão não solta um botão fora das regras.
+    if (botoes !== null && (conferirEnfeites({ botoes }).botoes === undefined)) return null;
+    if (cartao !== null && (conferirEnfeites({ cartao }).cartao === undefined)) return null;
+    if (botoes !== null && cartao !== null) return null;
+    // 0.10.0: campo novo; ausente (arquivo da 0.9) vale como desligado. Sozinho: não vale junto de botões nem de cartão.
+    if (respostasRapidas !== null) {
+      if (botoes !== null || cartao !== null) return null;
+      if (conferirEnfeites({ respostas_rapidas: respostasRapidas }).respostas_rapidas === undefined) return null;
+    }
+  } catch {
+    return null;
+  }
+  return { ...g, privado: g.privado ?? false, modelo_privado: g.modelo_privado ?? null, botoes, cartao, respostas_rapidas: respostasRapidas } as unknown as Gravado;
 }
 
 export class Autorizacoes {
@@ -169,7 +217,7 @@ export class Autorizacoes {
    * Cria a autorização (a anterior, se houver e ainda ativa, acaba agora). `pedido` é o id do formulário que a liberou.
    * O texto das instruções e o do modelo vão só para o arquivo; o registro leva os tamanhos.
    */
-  async criar(dados: Escopo & { pedido?: string }): Promise<Retrato> {
+  async criar(dados: EscopoDeEntrada & { pedido?: string }): Promise<Retrato> {
     return this.#transacao((g, agora) => {
       const anteriorAtiva = g !== undefined && g.fim === undefined && !vencida(g, agora);
       const nova: Gravado = {
@@ -177,9 +225,14 @@ export class Autorizacoes {
         id: randomBytes(4).toString("hex"),
         dm: dados.dm,
         comentarios: dados.comentarios,
+        privado: dados.privado ?? false,
         posts: dados.posts === "todos" ? "todos" : [...dados.posts],
         instrucoes: dados.instrucoes,
         modelo: dados.modelo,
+        modelo_privado: dados.modelo_privado ?? null,
+        botoes: dados.botoes ? dados.botoes.map((b) => ({ ...b })) : null,
+        cartao: dados.cartao ? structuredClone(dados.cartao) : null,
+        respostas_rapidas: dados.respostas_rapidas ? dados.respostas_rapidas.map((r) => ({ ...r })) : null,
         limite: dados.limite,
         horas: dados.horas,
         criadaEm: agora,
@@ -206,6 +259,12 @@ export class Autorizacoes {
             // Nunca o texto: só o tamanho.
             caracteres_das_instrucoes: [...nova.instrucoes].length,
             ...(nova.modelo !== null ? { caracteres_do_modelo: [...nova.modelo].length } : {}),
+            // 0.9.0: só números, nunca o texto nem os endereços.
+            ...(nova.privado ? { privado: true } : {}),
+            ...(nova.modelo_privado !== null ? { caracteres_do_modelo_privado: [...nova.modelo_privado].length } : {}),
+            ...(nova.botoes !== null ? { botoes: nova.botoes.length } : {}),
+            ...(nova.cartao !== null ? { cartao: nova.cartao.length } : {}),
+            ...(nova.respostas_rapidas !== null ? { respostas_rapidas: nova.respostas_rapidas.length } : {}),
             ...(anteriorAtiva ? { substituiu: g.id } : {}),
           },
         ],
@@ -237,35 +296,35 @@ export class Autorizacoes {
    * passariam do limite, e duas cópias do servidor também). Quem reservou chama `confirmarEnvio` se o envio deu certo, ou
    * `liberar` se não deu. No tipo `comentario`, `usuarioId` é o id do comentário.
    */
-  async reservar(usuarioId: string, tipo: TipoDeItem = "dm"): Promise<Reservado> {
+  async reservar(usuarioId: string, tipo: TipoDeItem = "dm", pessoa?: string): Promise<Reservado> {
     return this.#transacao<Reservado>((g, agora) => {
       // Venceu desde a última vez que alguém olhou: apaga o arquivo e recusa.
       if (g && g.fim === undefined && vencida(g, agora)) {
         this.#ultimo = { ...this.#retrato(g, agora), ativa: false, encerrada_por: "vencida" };
         return { gravar: null, resultado: { ok: false, motivo: FRASE_DO_FIM.vencida, definitivo: true }, eventos: this.#eventoDeVencida(g, agora) };
       }
-      const motivo = this.#negar(g, agora, tipo, usuarioId);
+      const motivo = this.#negar(g, agora, tipo, usuarioId, pessoa);
       if (motivo) return { resultado: motivo };
-      const novo: Gravado = { ...g!, reservas: [...reservasValidas(g!, agora), { t: tipo, id: usuarioId, ts: agora }] };
+      const novo: Gravado = { ...g!, reservas: [...reservasValidas(g!, agora), { t: tipo, id: usuarioId, ts: agora, ...(pessoa !== undefined ? { pessoa } : {}) }] };
       return { gravar: novo, resultado: { ok: true, id: g!.id } };
     });
   }
 
   /** Só confere, sem reservar (para pular um item antes de gastar chamadas na Meta). Não trava o arquivo. */
-  async conferir(usuarioId: string, tipo: TipoDeItem = "dm"): Promise<Reservado> {
+  async conferir(usuarioId: string, tipo: TipoDeItem = "dm", pessoa?: string): Promise<Reservado> {
     const agora = this.#agora();
     const g = await this.#lerArquivo();
     // Venceu: a limpeza (apagar o arquivo, registrar) é de `#atual`.
     if (g && vencida(g, agora)) await this.#atual();
-    return this.#negar(g, agora, tipo, usuarioId) ?? { ok: true, id: g!.id };
+    return this.#negar(g, agora, tipo, usuarioId, pessoa) ?? { ok: true, id: g!.id };
   }
 
   /** O envio deu certo: conta na autorização e marca a pessoa como respondida. Ao bater o limite, a autorização acaba. */
-  async confirmarEnvio(usuarioId: string, username: string | null, tipo: TipoDeItem = "dm", autorizacao?: string): Promise<Retrato | undefined> {
+  async confirmarEnvio(usuarioId: string, username: string | null, tipo: TipoDeItem = "dm", autorizacao?: string, pessoa?: string): Promise<Retrato | undefined> {
     return this.#transacao((g, agora) => {
       if (!g || (autorizacao !== undefined && g.id !== autorizacao)) return { resultado: undefined };
       const reservas = g.reservas.filter((r) => !(r.t === tipo && r.id === usuarioId));
-      const respondidas = g.respondidas.some((r) => r.t === tipo && r.id === usuarioId) ? g.respondidas : [...g.respondidas, { t: tipo, id: usuarioId, username, quando: agora }];
+      const respondidas = g.respondidas.some((r) => r.t === tipo && r.id === usuarioId) ? g.respondidas : [...g.respondidas, { t: tipo, id: usuarioId, username, quando: agora, ...(pessoa !== undefined ? { pessoa } : {}) }];
       const novo: Gravado = { ...g, reservas, respondidas };
       const eventos: Array<Record<string, unknown>> = [];
       if (novo.fim === undefined && usadasDe(novo) >= novo.limite) {
@@ -300,14 +359,19 @@ export class Autorizacoes {
   // ---- por dentro ----
 
   /** Por que este item não pode ser respondido agora; undefined se pode. */
-  #negar(g: Gravado | undefined, agora: number, tipo: TipoDeItem, usuarioId: string): Extract<Reservado, { ok: false }> | undefined {
+  #negar(g: Gravado | undefined, agora: number, tipo: TipoDeItem, usuarioId: string, pessoa?: string): Extract<Reservado, { ok: false }> | undefined {
     if (!g) return { ok: false, motivo: "não há autorização ativa", definitivo: true };
     if (g.fim !== undefined) return { ok: false, motivo: FRASE_DO_FIM[g.fim], definitivo: true };
     if (vencida(g, agora)) return { ok: false, motivo: FRASE_DO_FIM.vencida, definitivo: true };
     if (tipo === "dm" && !g.dm) return { ok: false, motivo: "esta autorização não libera responder DMs", definitivo: false };
     if (tipo === "comentario" && !g.comentarios) return { ok: false, motivo: "esta autorização não libera responder comentários", definitivo: false };
+    if (tipo === "privado" && !g.privado) return { ok: false, motivo: "esta autorização não libera responder no privado", definitivo: false };
     if (g.respondidas.some((r) => r.t === tipo && r.id === usuarioId) || reservasValidas(g, agora).some((r) => r.t === tipo && r.id === usuarioId)) {
       return { ok: false, motivo: "já respondida nesta autorização", definitivo: false };
+    }
+    // Uma DM por PESSOA no privado: quem comentou várias vezes recebe só a primeira.
+    if (tipo === "privado" && pessoa !== undefined && (g.respondidas.some((r) => r.t === "privado" && r.pessoa === pessoa) || reservasValidas(g, agora).some((r) => r.t === "privado" && r.pessoa === pessoa))) {
+      return { ok: false, motivo: MOTIVO_MESMA_PESSOA, definitivo: false };
     }
     const emUso = reservasValidas(g, agora).length;
     if (usadasDe(g) + emUso >= g.limite) return { ok: false, motivo: `o limite de ${g.limite} respostas desta autorização foi atingido`, definitivo: usadasDe(g) >= g.limite };
@@ -324,9 +388,14 @@ export class Autorizacoes {
       ...(g.fim !== undefined ? { encerrada_por: g.fim } : vencida(g, agora) ? { encerrada_por: "vencida" as const } : {}),
       dm: g.dm,
       comentarios: g.comentarios,
+      privado: g.privado,
       posts: g.posts === "todos" ? "todos" : [...g.posts],
       instrucoes: g.instrucoes,
       modelo: g.modelo,
+      modelo_privado: g.modelo_privado,
+      botoes: g.botoes === null ? null : g.botoes.map((b) => ({ ...b })),
+      cartao: g.cartao === null ? null : structuredClone(g.cartao),
+      respostas_rapidas: g.respostas_rapidas === null ? null : g.respostas_rapidas.map((r) => ({ ...r })),
       limite: g.limite,
       horas: g.horas,
       usadas,
@@ -335,6 +404,7 @@ export class Autorizacoes {
       ate: new Date(g.ateMs).toISOString(),
       respondidos: lista("dm"),
       comentarios_respondidos: lista("comentario"),
+      privados_respondidos: lista("privado"),
     };
   }
 
@@ -525,6 +595,8 @@ export interface ComentarioVisto {
    * não era conhecido, ou a lista de respostas veio cortada e a conta não estava nela): aí o envio lê o comentário de novo.
    */
   ja_respondeu: boolean | null;
+  /** 0.9.0: quando o comentário foi feito (ms), para o prazo de 7 dias do privado; null se a Meta não disse. */
+  timestamp_ms?: number | null;
   /** Quando a listagem viu isto (ms, no relógio do servidor). */
   visto_em: number;
 }

@@ -30,28 +30,54 @@ export const AVISO_SEM_SINCRONIA =
 export const AVISO_SEM_ID =
   "Não consegui guardar o IG ID da conta: a aba Code pode pedir o IG_ACCOUNT_ID no comando que liga a cópia dela.";
 
-/** O IG ID guardado pela extensão, ou null (arquivo ausente, ilegível ou com ID inválido). */
-export function lerContaSalva(caminho: string = CAMINHO_CONFIGURACAO_PADRAO): string | null {
+/** O conteúdo de configuracao.json como objeto solto (arquivo ausente, ilegível ou que não é objeto: vazio). */
+function lerArquivoDeConfiguracao(caminho: string): Record<string, unknown> {
   try {
-    const dados = JSON.parse(readFileSync(caminho, "utf8")) as { conta_id?: unknown };
-    return typeof dados.conta_id === "string" && /^\d+$/.test(dados.conta_id) ? dados.conta_id : null;
+    const dados: unknown = JSON.parse(readFileSync(caminho, "utf8"));
+    return typeof dados === "object" && dados !== null && !Array.isArray(dados) ? (dados as Record<string, unknown>) : {};
   } catch {
-    return null;
+    return {};
   }
 }
 
-/** Grava o IG ID em configuracao.json (pasta 700, arquivo 600, troca atômica). Só grava se mudou. */
-export function gravarContaSalva(contaId: string, caminho: string = CAMINHO_CONFIGURACAO_PADRAO): void {
-  if (lerContaSalva(caminho) === contaId) return;
+/** Grava configuracao.json (pasta 700, arquivo 600, troca atômica). */
+function gravarArquivoDeConfiguracao(caminho: string, dados: Record<string, unknown>): void {
   mkdirSync(dirname(caminho), { recursive: true, mode: 0o700 });
   const temporario = `${caminho}.${process.pid}.tmp`;
-  writeFileSync(temporario, `${JSON.stringify({ conta_id: contaId }, null, 2)}\n`, { mode: 0o600 });
+  writeFileSync(temporario, `${JSON.stringify(dados, null, 2)}\n`, { mode: 0o600 });
   renameSync(temporario, caminho);
   try {
     chmodSync(caminho, 0o600);
   } catch {
     // No Windows o chmod quase não faz nada; a pasta já é do usuário (%APPDATA%).
   }
+}
+
+/** O IG ID guardado pela extensão, ou null (arquivo ausente, ilegível ou com ID inválido). */
+export function lerContaSalva(caminho: string = CAMINHO_CONFIGURACAO_PADRAO): string | null {
+  const id = lerArquivoDeConfiguracao(caminho).conta_id;
+  return typeof id === "string" && /^\d+$/.test(id) ? id : null;
+}
+
+/** Grava o IG ID em configuracao.json, sem mexer nos outros campos do arquivo. Só grava se mudou. */
+export function gravarContaSalva(contaId: string, caminho: string = CAMINHO_CONFIGURACAO_PADRAO): void {
+  if (lerContaSalva(caminho) === contaId) return;
+  gravarArquivoDeConfiguracao(caminho, { ...lerArquivoDeConfiguracao(caminho), conta_id: contaId });
+}
+
+/** 0.11.0: o endereço do webhook com fila que a extensão guardou (o token fica no cofre, nunca aqui), ou null. */
+export function lerWebhookUrlSalva(caminho: string = CAMINHO_CONFIGURACAO_PADRAO): string | null {
+  const url = lerArquivoDeConfiguracao(caminho).webhook_url;
+  return typeof url === "string" && url !== "" ? url : null;
+}
+
+/** 0.11.0: grava (ou, com null, tira) o endereço do webhook em configuracao.json, sem mexer no resto. Só grava se mudou. */
+export function gravarWebhookUrlSalva(url: string | null, caminho: string = CAMINHO_CONFIGURACAO_PADRAO): void {
+  if (lerWebhookUrlSalva(caminho) === url) return;
+  const dados = { ...lerArquivoDeConfiguracao(caminho) };
+  if (url === null) delete dados.webhook_url;
+  else dados.webhook_url = url;
+  gravarArquivoDeConfiguracao(caminho, dados);
 }
 
 export interface DependenciasSincronia {

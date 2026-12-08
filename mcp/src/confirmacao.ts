@@ -80,6 +80,8 @@ export interface PreviaDoFormulario {
   quem?: string;
   /** Lote: a linha que situa o item (`@fulano comentou: "…"`), só em item de comentário. */
   contexto?: string;
+  /** 0.9.0: os botões ou o cartão deste item (título e URL de cada botão), só quando o item tem os dele. No lote, o que vale para todos vai nos blocos do lote. */
+  enfeites?: string[];
 }
 
 /** O que o envio sabe do pedido que o chamou (o lote grava uma linha por item no registro, com o id do pedido). */

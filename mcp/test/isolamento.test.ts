@@ -13,7 +13,7 @@ describe("isolamento dos testes", () => {
   it("a montagem comum aponta todo arquivo de estado para a pasta temporária", async () => {
     const m = await montar();
     try {
-      const caminhos = [m.ctx.registro.caminho, m.ctx.caminhoPrivados, estadoDePublicacao(m.ctx).contagem.caminho, m.ctx.autorizacoes.caminho];
+      const caminhos = [m.ctx.registro.caminho, m.ctx.caminhoPrivados, estadoDePublicacao(m.ctx).contagem.caminho, m.ctx.autorizacoes.caminho, m.ctx.caminhoEventos];
       for (const c of caminhos) {
         assert.ok(resolve(c).startsWith(resolve(tmpdir())), `${c} não está em ${tmpdir()}`);
         assert.ok(!resolve(c).startsWith(join(homedir(), "Library")), `${c} está em ~/Library`);

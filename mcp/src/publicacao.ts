@@ -125,6 +125,80 @@ function marcacaoParaMeta(m: MarcacaoDePessoa): Record<string, unknown> {
   return { username: m.usuario, ...(m.x !== undefined ? { x: m.x } : {}), ...(m.y !== undefined ? { y: m.y } : {}) };
 }
 
+// ---------------------------------------------------------------- complemento de legenda (0.10.0, "Caption Add-ons")
+
+/**
+ * Um complemento interativo da legenda (doc "Caption Add-ons"): uma ENQUETE de 2 a 4 opções (`poll_attachment`, e
+ * `is_poll_duration_extended` para a votação mais longa) ou uma PERGUNTA NOS COMENTÁRIOS (`is_comment_prompt_used`). No máximo um por
+ * mídia; exige legenda (ela é a pergunta); vale em foto, carrossel (no container do carrossel, nunca nos filhos) e Reels; story não tem.
+ * Só se grava na criação: depois de publicado, não há como mudar nem tirar.
+ */
+export type ComplementoDeLegenda = { tipo: "enquete"; opcoes: string[]; duracao_estendida: boolean } | { tipo: "pergunta" };
+
+export const MINIMO_DE_OPCOES_DA_ENQUETE = 2;
+export const MAXIMO_DE_OPCOES_DA_ENQUETE = 4;
+export const MAXIMO_DA_OPCAO_DA_ENQUETE = 25;
+/** O `poll_attachment` serializado tem até 200 caracteres (a doc). */
+export const MAXIMO_DA_ENQUETE_SERIALIZADA = 200;
+const CHAVES_DA_ENQUETE = ["option_a", "option_b", "option_c", "option_d"] as const;
+
+/** O `poll_attachment` como a Meta recebe: `{option_a, option_b, option_c?, option_d?}`. */
+export function enqueteParaMeta(opcoes: readonly string[]): Record<string, string> {
+  return Object.fromEntries(opcoes.map((o, i) => [CHAVES_DA_ENQUETE[i]!, o]));
+}
+
+/**
+ * Confere `enquete` e `pergunta_nos_comentarios` com a legenda. Devolve o complemento (ou nada) e as frases de erro, no jeito das outras
+ * validações de publicação (todas juntas, antes da cota e do formulário).
+ */
+export function conferirComplemento(entrada: { enquete?: { opcoes: unknown; duracao_estendida?: boolean | undefined } | undefined; pergunta_nos_comentarios?: boolean | undefined }, legenda: string | undefined): { complemento?: ComplementoDeLegenda; erros: string[] } {
+  const erros: string[] = [];
+  const { enquete, pergunta_nos_comentarios: pergunta } = entrada;
+  if (enquete !== undefined && pergunta === true) return { erros: ["Escolha um complemento só: `enquete` OU `pergunta_nos_comentarios`. A mídia aceita no máximo um (a Meta recusa os dois juntos)."] };
+  if (enquete === undefined && pergunta !== true) return { erros };
+  if (legenda === undefined || legenda.trim() === "") erros.push(`${enquete !== undefined ? "A enquete" : "A pergunta nos comentários"} precisa de legenda: a legenda é ${enquete !== undefined ? "a pergunta da enquete" : "a pergunta que a pessoa responde nos comentários"}.`);
+  if (enquete === undefined) return erros.length > 0 ? { erros } : { complemento: { tipo: "pergunta" }, erros };
+  const brutas = enquete.opcoes;
+  if (!Array.isArray(brutas) || brutas.length < MINIMO_DE_OPCOES_DA_ENQUETE || brutas.length > MAXIMO_DE_OPCOES_DA_ENQUETE) {
+    erros.push(`A enquete precisa de ${MINIMO_DE_OPCOES_DA_ENQUETE} a ${MAXIMO_DE_OPCOES_DA_ENQUETE} opções (recebi ${Array.isArray(brutas) ? brutas.length : 0}).`);
+    return { erros };
+  }
+  const opcoes: string[] = [];
+  for (const [i, bruta] of brutas.entries()) {
+    const o = typeof bruta === "string" ? bruta.trim() : "";
+    const n = [...o].length;
+    if (n < 1 || n > MAXIMO_DA_OPCAO_DA_ENQUETE) erros.push(`A opção ${i + 1} da enquete precisa ter de 1 a ${MAXIMO_DA_OPCAO_DA_ENQUETE} caracteres (tem ${n}).`);
+    opcoes.push(o);
+  }
+  if (erros.length === 0) {
+    const serializado = JSON.stringify(enqueteParaMeta(opcoes));
+    if ([...serializado].length > MAXIMO_DA_ENQUETE_SERIALIZADA) erros.push(`As opções da enquete, juntas, passam do limite da Meta (${[...serializado].length} de ${MAXIMO_DA_ENQUETE_SERIALIZADA} caracteres): encurte as opções.`);
+  }
+  if (erros.length > 0) return { erros };
+  return { complemento: { tipo: "enquete", opcoes, duracao_estendida: enquete.duracao_estendida === true }, erros };
+}
+
+/** Os parâmetros do container para o complemento (nada, sem complemento). */
+export function complementoParaMeta(c: ComplementoDeLegenda | undefined): Record<string, unknown> {
+  if (c === undefined) return {};
+  if (c.tipo === "pergunta") return { is_comment_prompt_used: true };
+  return { poll_attachment: enqueteParaMeta(c.opcoes), ...(c.duracao_estendida ? { is_poll_duration_extended: true } : {}) };
+}
+
+/** O que o dono lê no formulário sobre o complemento. */
+export function linhasDoComplemento(c: ComplementoDeLegenda | undefined): string[] {
+  if (c === undefined) return [];
+  if (c.tipo === "pergunta") return ["Pergunta nos comentários: a legenda é a pergunta que a pessoa responde nos comentários"];
+  return [`Enquete (a legenda é a pergunta): ${c.opcoes.join(" / ")}${c.duracao_estendida ? " (votação estendida)" : ""}`];
+}
+
+/** `caption_add_on_attachment_status` da publicação: a mídia saiu, mas o complemento não pegou. */
+export function avisoDoComplemento(status: unknown): string | null {
+  if (status === "POLL_CREATION_FAILURE") return "A foto saiu publicada, mas a Meta não conseguiu anexar a enquete (POLL_CREATION_FAILURE). Não dá para acrescentá-la depois.";
+  if (status === "PROMPT_CREATION_FAILURE") return "A mídia saiu publicada, mas a Meta não conseguiu anexar a pergunta nos comentários (PROMPT_CREATION_FAILURE). Não dá para acrescentá-la depois.";
+  return typeof status === "string" && status !== "" ? `A mídia saiu publicada, mas a Meta avisou que o complemento da legenda não foi anexado (${status}).` : null;
+}
+
 /** O corpo exato guardado no pedido de confirmação (e coberto pelo hash dele). */
 export interface CorpoDePublicacao {
   tipo: "post" | "carrossel" | "reels" | "story";
@@ -142,6 +216,8 @@ export interface CorpoDePublicacao {
   colaboradores?: string[];
   feito_com_ia?: boolean;
   marcacoes?: MarcacaoDePessoa[];
+  /** 0.10.0: enquete ou pergunta nos comentários anexada à legenda (post, carrossel e Reels). */
+  complemento?: ComplementoDeLegenda;
 }
 
 export async function sha256DoArquivo(caminho: string): Promise<string> {
@@ -365,6 +441,7 @@ async function etapas(
         ...(corpo.local_id ? { location_id: corpo.local_id } : {}),
         ...(corpo.colaboradores?.length ? { collaborators: corpo.colaboradores } : {}),
         ...(corpo.feito_com_ia ? { is_ai_generated: true } : {}),
+        ...complementoParaMeta(corpo.complemento),
       },
       item,
       "do container",
@@ -384,6 +461,7 @@ async function etapas(
         ...(corpo.marcacoes?.length ? { user_tags: corpo.marcacoes.map(marcacaoParaMeta) } : {}),
         ...(corpo.local_id ? { location_id: corpo.local_id } : {}),
         ...(corpo.colaboradores?.length ? { collaborators: corpo.colaboradores } : {}),
+        ...complementoParaMeta(corpo.complemento),
       },
       item,
       "do container",
@@ -412,6 +490,8 @@ async function etapas(
       ...(corpo.legenda ? { caption: corpo.legenda } : {}),
       ...(corpo.local_id ? { location_id: corpo.local_id } : {}),
       ...(corpo.colaboradores?.length ? { collaborators: corpo.colaboradores } : {}),
+      // O complemento vai no container do carrossel, nunca nos filhos (a Meta recusa: 2207105).
+      ...complementoParaMeta(corpo.complemento),
     });
     creationId = exigirId(pai, "do container do carrossel");
     trabalho.containers.push({ id: creationId, tipo: "CAROUSEL", status_code: null });
@@ -424,13 +504,16 @@ async function etapas(
 
   // Passo 7: publicar.
   estado.trabalhos.mudar(trabalho, "publicando");
-  const publicado = await ctx.graph.post<{ id?: string; config_issue?: unknown }>(`${conta}/media_publish`, { creation_id: creationId });
+  const publicado = await ctx.graph.post<{ id?: string; config_issue?: unknown; caption_add_on_attachment_status?: unknown }>(`${conta}/media_publish`, { creation_id: creationId });
   const midiaId = exigirId(publicado, "da mídia publicada");
   trabalho.midiaId = midiaId;
   if (publicado.config_issue !== undefined && publicado.config_issue !== null && publicado.config_issue !== "") {
     const detalhe = typeof publicado.config_issue === "string" ? publicado.config_issue : JSON.stringify(publicado.config_issue);
     trabalho.avisos.push(`A Meta publicou, mas avisou de um problema de configuração: ${limpar(detalhe)} (por exemplo, legenda ou marcações que não foram aplicadas).`);
   }
+  // 0.10.0: a publicação pode sair sem o complemento da legenda: a Meta avisa em `caption_add_on_attachment_status`.
+  const avisoDoAddOn = avisoDoComplemento(publicado.caption_add_on_attachment_status);
+  if (avisoDoAddOn !== null) trabalho.avisos.push(avisoDoAddOn);
   await estado.contagem.registrar();
   // O link vem ANTES de marcar "publicado": o cartão consulta o estado e, ao ver "publicado", já espera achar o link.
   const permalink = await buscarPermalink(ctx, midiaId);

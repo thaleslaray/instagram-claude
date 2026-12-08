@@ -6,7 +6,8 @@
 
 import type { CallToolResult, McpServer } from "@modelcontextprotocol/server";
 import * as z from "zod/v4";
-import { arrobaValido, montarResposta, type Retrato } from "../autorizacao.ts";
+import { arrobaValido, montarResposta, MOTIVO_MESMA_PESSOA, type Retrato } from "../autorizacao.ts";
+import { conferirTextoComBotoes, linhasDosEnfeites, mensagemComBotoes, MAXIMO_DO_TEXTO_COM_BOTOES, montarMensagem, recusarEnfeitesEmComentario, textoDaMensagem, type Enfeites, type MensagemComModelo, type MensagemDeTexto, RespostasRapidasSchema, DESCRICAO_DAS_RESPOSTAS_RAPIDAS, enfeitesDe, BotoesSchema, CartaoSchema, conferirEnfeites, DESCRICAO_DOS_BOTOES, DESCRICAO_DO_CARTAO } from "../botoes-e-cartao.ts";
 import type { Preparo, Previa } from "../confirmacao.ts";
 import { partida, type Contexto } from "../contexto.ts";
 import { conferirPrevia } from "../escrita.ts";
@@ -14,7 +15,7 @@ import { AVISO_DE_TAMANHO, entreAspas, IdSchema, nomeDaConta, pertoDoLimite, sem
 import { ErroGraph, FRASES } from "../erros.ts";
 import { log } from "../log.ts";
 import { corrigirSaudacaoComArroba, montarTextoDaPessoa } from "../mensagem-unica.ts";
-import { gravarRespondidoNoPrivado, jaRespondidoNoPrivado } from "../privados.ts";
+import { chaveDaPessoa, gravarRespondidoNoPrivado, jaRespondidoNoPrivado, pessoaJaRespondidaNoPrivado } from "../privados.ts";
 import { executarEscritaDireta } from "../escrita-direta.ts";
 import { paginaNoTeto, registrarEscrita, registrarEscritaDireta, registrarLeitura, respostaJson } from "../respostas.ts";
 
@@ -27,6 +28,8 @@ export const CAMPOS_RESPOSTAS = "id,text,username,timestamp,hidden";
  * respondeu). Sem `text`: o texto do comentário nunca entra na resposta nem na prévia. Todos são campos de IG Comment.
  */
 export const CAMPOS_COMENTARIO_AUTORIZADO = "id,username,hidden,media,parent_id,from,replies{id,username}";
+/** 0.9.0: o que o envio autorizado no privado lê de um comentário que a listagem não trouxe: o autor, se está oculto, a publicação e a hora (prazo de 7 dias). Sem `text`. */
+export const CAMPOS_COMENTARIO_PRIVADO_AUTORIZADO = "id,username,hidden,media,from,timestamp";
 export const DIAS_DA_RESPOSTA_PRIVADA = 7;
 export const MAX_BYTES_PRIVADO = 1000;
 export const MAX_CARACTERES_COMENTARIO = 2200;
@@ -34,7 +37,7 @@ export const MAX_CARACTERES_COMENTARIO = 2200;
 export const TextoDeComentarioSchema = z.string().min(1).max(MAX_CARACTERES_COMENTARIO);
 
 /** Regras do texto de uma resposta privada (DM em resposta a comentário). */
-function conferirTextoDePrivado(texto: string): void {
+export function conferirTextoDePrivado(texto: string): void {
   if (texto.trim() === "") throw new Error("O texto está vazio.");
   if (bytes(texto) > MAX_BYTES_PRIVADO) throw new Error(`O texto tem ${bytes(texto)} bytes; a resposta privada aceita no máximo ${MAX_BYTES_PRIVADO} bytes (acentos contam 2).`);
 }
@@ -106,7 +109,7 @@ const doOriginal = (c: ComentarioCru): Record<string, string> => ({ username: `@
 export const linhaDoComentario = (c: ComentarioCru): string => `@${c.username ?? "?"} comentou${(c.text ?? "").trim() === "" ? "." : `: ${entreAspas(c.text!, 200)}`}`;
 
 type CorpoDeResposta = { caminho: string; mensagem: { message: string } };
-type CorpoDeRespostaPrivada = { caminho: string; mensagem: { recipient: { comment_id: string }; message: { text: string } } };
+type CorpoDeRespostaPrivada = { caminho: string; mensagem: { recipient: { comment_id: string }; message: MensagemDeTexto | MensagemComModelo } };
 
 /**
  * Valida e monta tudo de `ig_responder_comentario` (a ferramenta e o lote usam esta mesma função): o texto, o comentário
@@ -163,35 +166,51 @@ export async function prepararRespostaDeComentario(ctx: Contexto, { comentario_i
  * Valida e monta tudo de `ig_responder_no_privado` (a ferramenta e o lote usam esta mesma função): o texto, se o comentário
  * já recebeu resposta no privado, se passou de 7 dias, e a prévia. O envio confere de novo se o comentário já foi respondido.
  */
-export async function prepararRespostaNoPrivado(ctx: Contexto, { comentario_id, texto: textoDoItem }: { comentario_id: string; texto?: string }, signal?: AbortSignal, opcoes: { modelo?: string; semArrobaNoComeco?: boolean } = {}): Promise<Preparo<CorpoDeRespostaPrivada>> {
+export async function prepararRespostaNoPrivado(
+  ctx: Contexto,
+  { comentario_id, texto: textoDoItem }: { comentario_id: string; texto?: string },
+  signal?: AbortSignal,
+  opcoes: { modelo?: string; semArrobaNoComeco?: boolean; /** 0.9.0: o envio autorizado já tem o comentário (da listagem ou de uma leitura): não lê de novo. */ jaLido?: ComentarioCru; /** 0.9.0: botões OU cartão, já conferidos (`conferirEnfeites`). */ enfeites?: Enfeites } = {},
+): Promise<Preparo<CorpoDeRespostaPrivada>> {
   const conta = () => nomeDaConta(ctx);
   const modelo = opcoes.modelo;
-  if (modelo === undefined) conferirTextoDePrivado(textoDoItem ?? "");
+  const enfeites = opcoes.enfeites ?? {};
+  const comBotoes = enfeites.botoes !== undefined;
+  const comCartao = enfeites.cartao !== undefined;
+  if (comCartao && (modelo !== undefined || (textoDoItem ?? "").trim() !== "")) throw new Error("Com `cartao` não há texto: o cartão tem título e subtítulo. Tire o `texto` ou use `botoes`, que levam texto.");
+  /** O texto cabe? Com botões, o limite é o do modelo de botões (640 caracteres); sem, o da resposta privada (1000 bytes). */
+  const conferirTexto = (t: string) => (comBotoes ? conferirTextoComBotoes(t) : conferirTextoDePrivado(t));
+  if (modelo === undefined && !comCartao) conferirTexto(textoDoItem ?? "");
   const jaRespondido = () => jaRespondidoNoPrivado(ctx.caminhoPrivados, comentario_id);
   const jaTem = FRASES.privadoRepetido;
+  let pessoa: string | null = null;
   const gravar = () =>
-    gravarRespondidoNoPrivado(ctx.caminhoPrivados, comentario_id).catch((erro) =>
+    gravarRespondidoNoPrivado(ctx.caminhoPrivados, comentario_id, new Date(), pessoa).catch((erro) =>
       log(`[instagram-mcp] não consegui gravar privados.json: ${erro instanceof Error ? erro.message : String(erro)}`),
     );
   if (await jaRespondido()) throw new Error(jaTem);
-  const original = await lerComentarioDe(ctx, comentario_id, CAMPOS_COMENTARIO, signal);
+  const original = opcoes.jaLido ?? (await lerComentarioDe(ctx, comentario_id, CAMPOS_COMENTARIO, signal));
   const quando = milissegundos(original.timestamp);
   if (quando !== null && Date.now() - quando > DIAS_DA_RESPOSTA_PRIVADA * 86_400_000) {
     throw new Error(`Esse comentário tem mais de ${DIAS_DA_RESPOSTA_PRIVADA} dias (${original.timestamp}): a Meta só aceita resposta privada até ${DIAS_DA_RESPOSTA_PRIVADA} dias depois do comentário.`);
   }
   // 0.8.3: o perfil de quem só comentou não dá o nome (a Meta só libera o perfil de quem já escreveu): sem nome, o marcador some.
   const usuario = arrobaValido(original.username) ? original.username : null;
-  let texto = modelo !== undefined ? montarTextoDaPessoa("privado", modelo, { usuario, nome: null }) : textoDoItem ?? "";
+  pessoa = chaveDaPessoa({ username: usuario, id: original.from?.id });
+  let texto = comCartao ? "" : modelo !== undefined ? montarTextoDaPessoa("privado", modelo, { usuario, nome: null }) : textoDoItem ?? "";
   // Resposta no privado é DM: não começa com o @ da pessoa (só no lote, que pede isto).
-  if (modelo === undefined && opcoes.semArrobaNoComeco === true) texto = corrigirSaudacaoComArroba(texto, usuario, null);
-  if (modelo !== undefined || texto !== textoDoItem) {
+  if (modelo === undefined && !comCartao && opcoes.semArrobaNoComeco === true) texto = corrigirSaudacaoComArroba(texto, usuario, null);
+  if (!comCartao && (modelo !== undefined || texto !== textoDoItem)) {
     try {
-      conferirTextoDePrivado(texto);
+      conferirTexto(texto);
     } catch (erro) {
       throw new Error(`Para @${original.username ?? "?"}: ${erro instanceof Error ? erro.message : String(erro)}`);
     }
   }
-  const corpo: CorpoDeRespostaPrivada = { caminho: `${ctx.config.contaId}/messages`, mensagem: { recipient: { comment_id: comentario_id }, message: { text: texto } } };
+  const corpo: CorpoDeRespostaPrivada = { caminho: `${ctx.config.contaId}/messages`, mensagem: { recipient: { comment_id: comentario_id }, message: montarMensagem(texto, enfeites) } };
+  const medida = (c: CorpoDeRespostaPrivada) => (comBotoes ? `${[...textoDaMensagem(c.mensagem.message)].length} de ${MAXIMO_DO_TEXTO_COM_BOTOES} caracteres` : `${bytes(textoDaMensagem(c.mensagem.message))} de ${MAX_BYTES_PRIVADO} bytes`);
+  const perto = (c: CorpoDeRespostaPrivada) => (comBotoes ? pertoDoLimite([...textoDaMensagem(c.mensagem.message)].length, MAXIMO_DO_TEXTO_COM_BOTOES) : pertoDoLimite(bytes(textoDaMensagem(c.mensagem.message)), MAX_BYTES_PRIVADO));
+  const linhasDoEnfeite = linhasDosEnfeites(enfeites);
   return {
     corpo,
     pessoa: { usuario, nome: null },
@@ -199,16 +218,17 @@ export async function prepararRespostaNoPrivado(ctx: Contexto, { comentario_id, 
       titulo: `Responder no privado em nome de ${conta()}`,
       conta: conta(),
       alvo: `autor do comentário ${comentario_id}`,
-      texto: c.mensagem.message.text,
+      ...(comCartao ? {} : { texto: textoDaMensagem(c.mensagem.message) }),
       conteudo_de_terceiros: doOriginal(original),
-      detalhes: [`Texto: ${bytes(c.mensagem.message.text)} de ${MAX_BYTES_PRIVADO} bytes. Só vale uma resposta privada por comentário.`],
+      detalhes: [...(comCartao ? [] : [`Texto: ${medida(c)}. Só vale uma resposta privada por comentário.`]), ...linhasDoEnfeite],
       botao: "Enviar",
       formulario: {
-        blocos: [[linhaDoComentario(original), "A resposta vai por DM, uma vez só."]],
-        avisos: [...(pertoDoLimite(bytes(c.mensagem.message.text), MAX_BYTES_PRIVADO) ? [AVISO_DE_TAMANHO] : [])],
+        blocos: [[linhaDoComentario(original), "A resposta vai por DM, uma vez só."], ...(linhasDoEnfeite.length > 0 ? [linhasDoEnfeite] : [])],
+        avisos: [...(!comCartao && perto(c) ? [AVISO_DE_TAMANHO] : [])],
         campo: "Mensagem",
         quem: `@${original.username ?? "?"}`,
         contexto: linhaDoComentario(original),
+        ...(linhasDoEnfeite.length > 0 ? { enfeites: linhasDoEnfeite } : {}),
       },
     }),
     enviar: async (c) => {
@@ -231,11 +251,13 @@ export async function prepararRespostaNoPrivado(ctx: Contexto, { comentario_id, 
       return { message_id: r.message_id ?? null, recipient_id: r.recipient_id ?? null };
     },
     edicao: {
-      limite: MAX_BYTES_PRIVADO,
-      unidade: "bytes" as const,
+      limite: comBotoes ? MAXIMO_DO_TEXTO_COM_BOTOES : MAX_BYTES_PRIVADO,
+      unidade: comBotoes ? ("caracteres" as const) : ("bytes" as const),
       comTexto: (novo: string): CorpoDeRespostaPrivada => {
-        conferirTextoDePrivado(novo);
-        return { caminho: corpo.caminho, mensagem: { recipient: corpo.mensagem.recipient, message: { text: novo } } };
+        // Cartão: não tem texto para editar; o corpo fica como está.
+        if (comCartao) return corpo;
+        conferirTexto(novo);
+        return { caminho: corpo.caminho, mensagem: { recipient: corpo.mensagem.recipient, message: comBotoes ? mensagemComBotoes(novo, enfeites.botoes!) : montarMensagem(novo, enfeites) } };
       },
     },
   };
@@ -257,7 +279,7 @@ function contaJaRespondeu(ctx: Contexto, c: ComentarioCru): boolean | null {
 
 /** Guarda o que a listagem viu de um comentário de primeiro nível (só em memória). */
 function guardarComentarioVisto(ctx: Contexto, midiaId: string, c: ComentarioCru): void {
-  ctx.comentariosVistos.registrar(String(c.id), { midia_id: midiaId, username: c.username ?? c.from?.username ?? null, oculto: c.hidden === true, ja_respondeu: contaJaRespondeu(ctx, c) });
+  ctx.comentariosVistos.registrar(String(c.id), { midia_id: midiaId, username: c.username ?? c.from?.username ?? null, oculto: c.hidden === true, ja_respondeu: contaJaRespondeu(ctx, c), timestamp_ms: milissegundos(c.timestamp) });
 }
 
 /** O resultado de uma resposta pública enviada (ou não) com a autorização em massa de comentários. */
@@ -356,6 +378,102 @@ export async function enviarComentarioAutorizado(ctx: Contexto, autorizacao: Ret
     return { comentario_id: comentarioId, estado: "enviado", resultado, frase: `${quem}: enviado.` };
   } catch (e) {
     if (reservadoPor !== undefined) await ctx.autorizacoes.liberar(comentarioId, "comentario", reservadoPor).catch(() => undefined);
+    const erro = semNada(e);
+    await ctx.registro.gravar({ evento: "erro", ...noRegistro, resultado: { erro } });
+    return falhou(erro);
+  }
+}
+
+/**
+ * 0.9.0: UMA resposta no privado (DM a quem comentou) com a autorização, sem formulário. Com `modelo_privado` na autorização, o texto
+ * é o modelo que o dono aprovou, com {nome} (o perfil de quem só comentou não dá nome: o marcador some); sem modelo, o texto é o do
+ * item e passa pelas mesmas regras de `ig_responder_no_privado` (1.000 bytes, ou 640 caracteres com botões; limpeza de segredos; a
+ * saudação com o @ vira o nome ou some). Com `cartao` na autorização, o cartão sai no lugar do texto. Botões e cartão são SEMPRE os
+ * que o dono aprovou: o item nunca traz os dele.
+ *
+ * Antes de gastar chamadas, confere a autorização (prazo, limite, escopo, uma por comentário). Depois confere o comentário com o dado
+ * da listagem (até 60 minutos; sem chamada) ou, sem ele, com UMA leitura: é de um post coberto pela autorização, não está oculto,
+ * não é da própria conta, tem no máximo 7 dias, ainda não recebeu resposta no privado e a PESSOA ainda não recebeu uma (nesta
+ * autorização, nem antes: `privados.json`). Quem comentou várias vezes recebe só a primeira. Respeita o limite de 700 por hora do
+ * servidor (passou: "pulado"). Conta no mesmo contador da autorização. Nunca lança: o item vira "pulado" ou "erro".
+ * O registro leva `confirmacao: "autorizacao"`, o tipo, o id da autorização, o id do comentário e o tamanho, nunca o texto.
+ */
+export async function enviarPrivadoAutorizado(ctx: Contexto, autorizacao: Retrato, item: { comentario_id: string; texto?: string | undefined }, signal: AbortSignal, via: string): Promise<ResultadoDeComentarioAutorizado> {
+  const comentarioId = item.comentario_id;
+  const quem = `comentário ${comentarioId}`;
+  const pulado = (motivo: string): ResultadoDeComentarioAutorizado => ({ comentario_id: comentarioId, estado: "pulado", motivo, frase: `${quem}: pulado, ${motivo}.` });
+  const falhou = (erro: string): ResultadoDeComentarioAutorizado => ({ comentario_id: comentarioId, estado: "erro", erro, frase: `${quem}: erro: ${erro}` });
+  const enfeites: Enfeites = enfeitesDe(autorizacao);
+  const noRegistro = { ferramenta: "ig_responder_no_privado", via, tipo: "privado", autorizacao: autorizacao.id, alvo: quem, confirmacao: "autorizacao", ...(enfeites.botoes ? { botoes: enfeites.botoes.length } : {}), ...(enfeites.cartao ? { cartao: enfeites.cartao.length } : {}), ...(enfeites.respostas_rapidas ? { respostas_rapidas: enfeites.respostas_rapidas.length } : {}) };
+  if (!autorizacao.privado) return falhou("Esta autorização não libera responder no privado.");
+  const modelo = autorizacao.modelo_privado;
+  const textoLivre = item.texto;
+  if (enfeites.cartao === undefined && modelo === null && (textoLivre === undefined || textoLivre.trim() === "")) return falhou("A autorização não tem modelo no privado: este item precisa de `texto`.");
+  const arroba = arrobaDaConta(ctx);
+  if (arroba === null) return falhou("Não conferi o @ da conta (preciso dele para não responder a mim mesmo). Chame ig_conta e tente de novo.");
+
+  const antes = await ctx.autorizacoes.conferir(comentarioId, "privado");
+  if (!antes.ok) return pulado(antes.motivo === "já respondida nesta autorização" ? "já respondido nesta autorização" : antes.motivo);
+  let reservadoPor: string | undefined;
+  try {
+    if (await jaRespondidoNoPrivado(ctx.caminhoPrivados, comentarioId)) return pulado("este comentário já recebeu resposta no privado");
+    // O dado da listagem (sem chamada) ou, sem ele, uma leitura só do comentário.
+    const guardado = ctx.comentariosVistos.obter(comentarioId);
+    let midia: string | null;
+    let username: string | null;
+    let autorId: string | undefined;
+    let oculto: boolean;
+    let autorEhAConta: boolean;
+    let timestamp: string | undefined;
+    if (guardado?.fresco && typeof guardado.visto.timestamp_ms === "number") {
+      const v = guardado.visto;
+      midia = v.midia_id;
+      username = v.username;
+      oculto = v.oculto;
+      timestamp = new Date(v.timestamp_ms!).toISOString();
+      autorEhAConta = username?.toLowerCase() === arroba;
+    } else {
+      const c = await lerComentarioDe(ctx, comentarioId, CAMPOS_COMENTARIO_PRIVADO_AUTORIZADO, signal);
+      midia = c.media?.id ?? null;
+      username = c.username ?? c.from?.username ?? null;
+      autorId = c.from?.id;
+      oculto = c.hidden === true;
+      timestamp = c.timestamp;
+      autorEhAConta = username?.toLowerCase() === arroba || c.from?.id === ctx.config.contaId;
+    }
+    // Os posts da autorização valem para os comentários e para o privado.
+    if (autorizacao.posts !== "todos") {
+      if (midia === null) return pulado("a Meta não disse de qual publicação é");
+      if (!autorizacao.posts.includes(midia)) return pulado("é de outra publicação (esta autorização vale só para os posts que o dono escolheu)");
+    }
+    if (oculto) return pulado("está oculto (a Meta não deixa responder)");
+    if (autorEhAConta) return pulado("é da própria conta");
+    const quando = milissegundos(timestamp);
+    if (quando !== null && Date.now() - quando > DIAS_DA_RESPOSTA_PRIVADA * 86_400_000) return pulado(`passou de ${DIAS_DA_RESPOSTA_PRIVADA} dias (a Meta só aceita resposta no privado até ${DIAS_DA_RESPOSTA_PRIVADA} dias depois do comentário)`);
+    const pessoa = chaveDaPessoa({ username: arrobaValido(username) ? username : null, id: autorId });
+    if (pessoa === null) return pulado("não sei quem comentou");
+    if (await pessoaJaRespondidaNoPrivado(ctx.caminhoPrivados, pessoa)) return pulado(`${MOTIVO_MESMA_PESSOA} antes`);
+
+    // Sem `text` no comentário lido: o texto de quem comentou nunca entra na prévia nem na resposta.
+    const lido: ComentarioCru = { id: comentarioId, hidden: false, ...(username !== null ? { username } : {}), ...(autorId !== undefined ? { from: { id: autorId } } : {}), ...(timestamp !== undefined ? { timestamp } : {}) };
+    const p = await prepararRespostaNoPrivado(ctx, { comentario_id: comentarioId, ...(enfeites.cartao === undefined && modelo === null ? { texto: textoLivre! } : {}) }, signal, { jaLido: lido, semArrobaNoComeco: true, enfeites, ...(enfeites.cartao === undefined && modelo !== null ? { modelo } : {}) });
+    conferirPrevia(p.previa(p.corpo));
+    const reserva = await ctx.autorizacoes.reservar(comentarioId, "privado", pessoa);
+    if (!reserva.ok) return pulado(reserva.motivo === "já respondida nesta autorização" ? "já respondido nesta autorização" : reserva.motivo);
+    reservadoPor = reserva.id;
+    await ctx.espacadorEnvio.esperar(signal);
+    const resultado = await p.enviar(p.corpo, { pedido: `autorizacao-${autorizacao.id}` });
+    reservadoPor = undefined;
+    await ctx.autorizacoes.confirmarEnvio(comentarioId, username ? `@${username}` : null, "privado", reserva.id, pessoa);
+    await ctx.registro.gravar({ evento: "enviado", ...noRegistro, caracteres: [...textoDaMensagem(p.corpo.mensagem.message)].length, resultado });
+    return { comentario_id: comentarioId, estado: "enviado", resultado, frase: `${quem}: enviado.` };
+  } catch (e) {
+    if (reservadoPor !== undefined) await ctx.autorizacoes.liberar(comentarioId, "privado", reservadoPor).catch(() => undefined);
+    if (e instanceof LimiteDePrivadosPorHora) {
+      const motivo = semNada(e);
+      await ctx.registro.gravar({ evento: "pulado", ...noRegistro, resultado: { motivo } });
+      return pulado(motivo.replace(/\.$/, ""));
+    }
     const erro = semNada(e);
     await ctx.registro.gravar({ evento: "erro", ...noRegistro, resultado: { erro } });
     return falhou(erro);
@@ -464,10 +582,17 @@ export function registrarComentarios(server: McpServer, ctx: Contexto): void {
       title: "Responder a um comentário",
       description:
         "Responde publicamente a um comentário. Mostra o comentário original e o texto ao dono da conta no formulário do app, na aba Code; só envia depois do sim dele. Só existe na aba Code: na conversa comum não aparece e responde \"Bloqueado\". " +
-        "Recusa comentário oculto. Responder a uma resposta funciona.",
-      inputSchema: z.strictObject({ comentario_id: IdSchema.describe("ID do comentário"), texto: TextoDeComentarioSchema.describe("Texto da resposta (até 2.200 caracteres)") }),
+        "Recusa comentário oculto. Responder a uma resposta funciona. Não aceita botão, cartão nem resposta rápida (só a DM e a resposta no privado têm).",
+      inputSchema: z.strictObject({
+        comentario_id: IdSchema.describe("ID do comentário"),
+        texto: TextoDeComentarioSchema.describe("Texto da resposta (até 2.200 caracteres)"),
+        botoes: z.unknown().optional().describe("NÃO aceito aqui: resposta pública não tem botão nem cartão (só DM e privado)"),
+        cartao: z.unknown().optional().describe("NÃO aceito aqui: resposta pública não tem botão nem cartão (só DM e privado)"),
+        respostas_rapidas: z.unknown().optional().describe("NÃO aceito aqui: resposta pública não tem resposta rápida (só DM e privado)"),
+      }),
     },
-    async (args, mcp, escrever) => {
+    async ({ botoes, cartao, respostas_rapidas, ...args }, mcp, escrever) => {
+      recusarEnfeitesEmComentario({ botoes, cartao, respostas_rapidas });
       const p = await prepararRespostaDeComentario(ctx, args, mcp.mcpReq.signal);
       return escrever("ig_responder_comentario", p.corpo, p.previa, p.enviar, p.edicao);
     },
@@ -522,12 +647,23 @@ export function registrarComentarios(server: McpServer, ctx: Contexto): void {
       title: "Responder um comentário no privado",
       description:
         "Manda uma DM em resposta a um comentário (só uma por comentário, até 7 dias depois dele; texto de até 1000 bytes). " +
+        "Com `botoes` (de 1 a 3 botões com link) o texto vai acima deles (até 640 caracteres); com `cartao`, sai um cartão no lugar do texto. O formulário mostra o título e o endereço de cada botão. " +
+        "Com `respostas_rapidas` (de 1 a 13 quick replies de texto, `[{titulo, payload?}]`, título até 20 caracteres) o texto leva botões de resposta rápida abaixo; não combinam com `botoes` nem `cartao`. O `payload` do toque só chega por webhook: com o webhook com fila ligado, leia com `ig_eventos_recebidos`. Telefone e e-mail (`user_phone_number`, `user_email`) estão desligados no Instagram e são recusados. " +
         "Recusa antes da prévia se o comentário passou de 7 dias ou se já recebeu resposta no privado. Só envia depois do sim do dono da conta no formulário do app, na aba Code. Só existe na aba Code: na conversa comum não aparece e responde \"Bloqueado\".",
-      inputSchema: z.strictObject({ comentario_id: IdSchema.describe("ID do comentário"), texto: z.string().min(1).describe("Texto da DM (até 1000 bytes)") }),
+      inputSchema: z.strictObject({
+        comentario_id: IdSchema.describe("ID do comentário"),
+        texto: z.string().min(1).optional().describe("Texto da DM (até 1000 bytes; com `botoes`, até 640 caracteres). Obrigatório, a não ser que mande `cartao`"),
+        botoes: BotoesSchema.optional().describe(DESCRICAO_DOS_BOTOES),
+        cartao: CartaoSchema.optional().describe(DESCRICAO_DO_CARTAO),
+        respostas_rapidas: RespostasRapidasSchema.optional().describe(DESCRICAO_DAS_RESPOSTAS_RAPIDAS),
+      }),
     },
-    async (args, mcp, escrever) => {
-      const p = await prepararRespostaNoPrivado(ctx, args, mcp.mcpReq.signal);
-      return escrever("ig_responder_no_privado", p.corpo, p.previa, p.enviar, p.edicao);
+    async ({ botoes, cartao, respostas_rapidas, ...args }, mcp, escrever) => {
+      const enfeites = conferirEnfeites({ botoes, cartao, respostas_rapidas });
+      if (enfeites.cartao === undefined && args.texto === undefined) throw new Error("Falta o `texto` da DM (ou mande um `cartao`).");
+      const p = await prepararRespostaNoPrivado(ctx, args, mcp.mcpReq.signal, { enfeites });
+      // Cartão não tem texto para o dono editar: o formulário é só a confirmação.
+      return escrever("ig_responder_no_privado", p.corpo, p.previa, p.enviar, enfeites.cartao ? undefined : p.edicao);
     },
   );
 

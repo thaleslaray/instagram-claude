@@ -43,8 +43,22 @@ export const GRUPO_DA_FERRAMENTA: Readonly<Record<string, Grupo>> = {
   ig_autorizar_respostas: "dms",
   ig_responder_dms_autorizado: "dms",
   ig_responder_comentarios_autorizado: "comentarios",
+  ig_responder_privado_autorizado: "comentarios",
   ig_parar_autorizacao: "dms",
   ig_estado_da_autorizacao: "dms",
+  // 0.11.0: os eventos que só chegam por webhook (webhook com fila).
+  ig_eventos_recebidos: "dms",
+  // 0.10.0: a configuração da conversa (Messaging API).
+  ig_ler_ice_breakers: "dms",
+  ig_definir_ice_breakers: "dms",
+  ig_apagar_ice_breakers: "dms",
+  ig_ler_menu: "dms",
+  ig_definir_menu: "dms",
+  ig_apagar_menu: "dms",
+  ig_listar_boas_vindas: "dms",
+  ig_criar_boas_vindas: "dms",
+  ig_editar_boas_vindas: "dms",
+  ig_apagar_boas_vindas: "dms",
   ig_listar_comentarios: "comentarios",
   ig_ver_comentario: "comentarios",
   ig_listar_respostas: "comentarios",
@@ -75,6 +89,8 @@ const GRUPOS_EXTRAS: Readonly<Record<string, readonly Grupo[]>> = {
   ig_parar_autorizacao: ["comentarios"],
   // ...e a de comentário só existe junto de ig_autorizar_respostas (que some com `dms` só leitura).
   ig_responder_comentarios_autorizado: ["dms"],
+  // 0.9.0: o privado é um comentário que manda DM: `dms` só leitura também a tira (e ela só existe junto de ig_autorizar_respostas).
+  ig_responder_privado_autorizado: ["dms"],
 };
 
 /**
@@ -85,6 +101,7 @@ const GRUPOS_EXIGIDOS_NO_PERFIL: Readonly<Record<string, readonly Grupo[]>> = {
   ig_responder_lote: ["comentarios", "dms"],
   // 0.7.0: a autorização de comentário se dá por ig_autorizar_respostas (grupo dms): sem ele, esta não teria como ser usada.
   ig_responder_comentarios_autorizado: ["dms"],
+  ig_responder_privado_autorizado: ["dms"],
 };
 
 const GRUPOS_DO_PERFIL: Record<Perfil, readonly Grupo[]> = {

@@ -1,0 +1,18 @@
+{
+  "name": "instagram-webhook-fila",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Worker do Cloudflare que recebe o webhook do Instagram (postbacks, quick replies, referral e mensagens) e guarda numa fila para o conector puxar",
+  "type": "module",
+  "engines": {
+    "node": ">=22.6"
+  },
+  "scripts": {
+    "typecheck": "tsc -p tsconfig.json",
+    "test": "node --test \"test/**/*.test.ts\""
+  },
+  "devDependencies": {
+    "@types/node": "26.6.6",
+    "typescript": "7.0.2"
+  }
+}

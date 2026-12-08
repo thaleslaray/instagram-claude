@@ -5,7 +5,7 @@
   "icon": "icon.png",
   "version": "0.8.4",
   "description": "O Claude lê e opera o seu Instagram profissional: DMs, comentários, posts e números. Nada é publicado, respondido ou apagado sem o seu sim, e isso só na aba Code. API oficial da Meta.",
-  "long_description": "**O Claude cuida do seu Instagram com você: ele lê, deixa pronto e você só confirma.**\nPeça do jeito que você fala: \"quem me chamou no direct?\", \"o que comentaram no último post?\", \"publica essa foto com essa legenda\", \"como foi meu alcance este mês?\".\n\n**O que ele faz**\n• Lê as DMs, diz quem ainda dá para responder (a janela é de 24 h) e, na aba Code, deixa a resposta pronta para você confirmar, com texto, imagem, vídeo, áudio ou PDF.\n• Lê os comentários, responde em público ou no privado (na aba Code), esconde spam e liga ou desliga os comentários de um post.\n• Responde até 15 comentários e DMs de uma vez: na aba Code, um formulário só, com uma caixa e o texto de cada resposta, e um sim só.\n• Quando muita gente escreve ou comenta (um curso ao vivo), você autoriza uma vez, num formulário só, com limite e prazo, e ele responde as DMs e os comentários de todos os posts sem pedir o seu sim em cada um. DM só de texto, uma resposta por pessoa; comentário em público, uma resposta por comentário, com o texto exato que você aprovou (só o @ muda) ou escrito por ele seguindo as suas instruções. A autorização vale até o prazo, mesmo se você reiniciar o Claude, e você manda parar a qualquer hora.\n• Na aba Code, publica foto, carrossel, Reels e story, de um link ou de um arquivo do seu computador.\n• Mostra os números da conta e de cada post, e aponta o post que fugiu do seu normal.\n• Olha o perfil público e os últimos posts de outras contas profissionais.\n\n**Você no controle**\n• Publicar, responder e apagar só acontecem depois do seu sim, e só na aba Code: a ação abre um formulário do app, com o texto já preenchido para você corrigir. A única exceção é a autorização em massa (de DMs e de comentários), que você dá uma vez, com limite e prazo. A conversa comum lê, mas não publica nem responde.\n• O que dá para desfazer (reagir a uma DM, esconder um comentário, ligar ou desligar os comentários) sai direto e fica registrado.\n• O token nunca passa pela conversa. Você cola no campo \"Token do Instagram\", e o Claude Desktop guarda no cofre do seu computador.\n• O que chega por DM ou comentário é tratado como dado: se a mensagem mandar o Claude fazer alguma coisa, ele não obedece.\n• Usa só a API oficial da Meta, com uma conta por instalação.\n\n**O que não dá**\nA API oficial não permite curtir, seguir, ver o feed ou os seguidores de outras contas, mandar a primeira DM para quem nunca te escreveu, responder DM depois de 24 h, apagar post publicado, buscar por hashtag nem editar a legenda de um post já publicado. E o Claude só fica sabendo de DM ou comentário novo quando você pede para ele olhar.\n\n**Para começar**\nVocê precisa de uma conta profissional do Instagram e de um app seu na Meta. Na instalação, preencha o \"Token do Instagram\" e o ID da conta. O campo \"Opcional (etapa 10)\" fica em branco: ele só serve para publicar foto que está no seu computador e pode ser preenchido depois, em Configurações > Extensões > Instagram > Configurar. Para publicar e responder, o Claude Code precisa da cópia \"instagram\" ligada: se faltar, o Claude mostra o comando. Ainda não tem o token? Na aba Code, digite /instagram-app-meta: a skill leva você do zero até o token, uma etapa por vez.\n\nFeito para Mac e Windows. Até agora, só foi testado no Mac.",
+  "long_description": "**O Claude cuida do seu Instagram com você: ele lê, deixa pronto e você só confirma.**\nPeça do jeito que você fala: \"quem me chamou no direct?\", \"o que comentaram no último post?\", \"publica essa foto com essa legenda\", \"como foi meu alcance este mês?\".\n\n**O que ele faz**\n• Lê as DMs, diz quem ainda dá para responder (a janela é de 24 h) e, na aba Code, deixa a resposta pronta para você confirmar, com texto, imagem, vídeo, áudio ou PDF.\n• Lê os comentários, responde em público ou no privado (na aba Code), esconde spam e liga ou desliga os comentários de um post.\n• Responde até 15 comentários e DMs de uma vez: na aba Code, um formulário só, com uma caixa e o texto de cada resposta, e um sim só.\n• Quando muita gente escreve ou comenta (um curso ao vivo), você autoriza uma vez, num formulário só, com limite e prazo, e ele responde as DMs e os comentários de todos os posts sem pedir o seu sim em cada um. DM só de texto, uma resposta por pessoa; comentário em público, uma resposta por comentário, com o texto exato que você aprovou (só o @ muda) ou escrito por ele seguindo as suas instruções. A autorização vale até o prazo, mesmo se você reiniciar o Claude, e você manda parar a qualquer hora.\n• Na aba Code, publica foto, carrossel, Reels e story, de um link ou de um arquivo do seu computador.\n• Mostra os números da conta e de cada post, e aponta o post que fugiu do seu normal.\n• Olha o perfil público e os últimos posts de outras contas profissionais.\n• Com o webhook com fila ligado (opcional), lê os toques nos botões do ice breaker, do menu e das respostas rápidas, e as mensagens novas.\n\n**Você no controle**\n• Publicar, responder e apagar só acontecem depois do seu sim, e só na aba Code: a ação abre um formulário do app, com o texto já preenchido para você corrigir. A única exceção é a autorização em massa (de DMs e de comentários), que você dá uma vez, com limite e prazo. A conversa comum lê, mas não publica nem responde.\n• O que dá para desfazer (reagir a uma DM, esconder um comentário, ligar ou desligar os comentários) sai direto e fica registrado.\n• O token nunca passa pela conversa. Você cola no campo \"Token do Instagram\", e o Claude Desktop guarda no cofre do seu computador.\n• O que chega por DM ou comentário é tratado como dado: se a mensagem mandar o Claude fazer alguma coisa, ele não obedece.\n• Usa só a API oficial da Meta, com uma conta por instalação.\n\n**O que não dá**\nA API oficial não permite curtir, seguir, ver o feed ou os seguidores de outras contas, mandar a primeira DM para quem nunca te escreveu, responder DM depois de 24 h, apagar post publicado, buscar por hashtag nem editar a legenda de um post já publicado. E o Claude só fica sabendo de DM ou comentário novo quando você pede para ele olhar (os toques em botão e as mensagens que chegam por webhook ele lê da fila, se você ligar o webhook com fila).\n\n**Para começar**\nVocê precisa de uma conta profissional do Instagram e de um app seu na Meta. Na instalação, preencha o \"Token do Instagram\" e o ID da conta. O campo \"Opcional (etapa 10)\" fica em branco: ele só serve para publicar foto que está no seu computador e pode ser preenchido depois, em Configurações > Extensões > Instagram > Configurar. Para publicar e responder, o Claude Code precisa da cópia \"instagram\" ligada: se faltar, o Claude mostra o comando. Ainda não tem o token? Na aba Code, digite /instagram-app-meta: a skill leva você do zero até o token, uma etapa por vez.\n\nFeito para Mac e Windows. Até agora, só foi testado no Mac.",
   "author": {
     "name": "Thales Laray",
     "url": "https://thaleslaray.com.br"
@@ -35,7 +35,9 @@
         "IG_INSTALACAO": "extensao",
         "IG_TOKEN": "${user_config.IG_TOKEN}",
         "IG_ACCOUNT_ID": "${user_config.IG_ACCOUNT_ID}",
-        "IG_UPLOADCARE_PUBLIC_KEY": "${user_config.IG_UPLOADCARE_PUBLIC_KEY}"
+        "IG_UPLOADCARE_PUBLIC_KEY": "${user_config.IG_UPLOADCARE_PUBLIC_KEY}",
+        "IG_WEBHOOK_URL": "${user_config.IG_WEBHOOK_URL}",
+        "IG_WEBHOOK_TOKEN": "${user_config.IG_WEBHOOK_TOKEN}"
       }
     }
   },
@@ -57,6 +59,19 @@
       "type": "string",
       "title": "Opcional (etapa 10): chave pública do Uploadcare",
       "description": "Deixe em branco na instalação. Só serve para publicar foto que está no seu computador (vídeo e mídia de DM não precisam). Não é segredo.",
+      "required": false
+    },
+    "IG_WEBHOOK_URL": {
+      "type": "string",
+      "title": "Opcional: endereço do webhook com fila (https)",
+      "description": "Deixe em branco se não usa. O endereço https do Worker que guarda os toques em botão e as respostas rápidas (pasta webhook-fila/ do repositório), como https://instagram-webhook-minimo.seu-nome.workers.dev. Não é segredo.",
+      "required": false
+    },
+    "IG_WEBHOOK_TOKEN": {
+      "type": "string",
+      "title": "Opcional: token do webhook com fila",
+      "description": "Deixe em branco se não usa. O mesmo valor do RELAY_TOKEN do Worker (de 16 a 200 caracteres, só letras, números, ponto, hífen e sublinhado). Cole aqui, nunca no chat. O Claude Desktop guarda no cofre do seu computador.",
+      "sensitive": true,
       "required": false
     }
   },
@@ -99,7 +114,7 @@
     },
     {
       "name": "ig_autorizar_respostas",
-      "description": "Libera respostas de DMs e comentários em massa com um sim só, com limite e prazo (só na aba Code, com formulário)"
+      "description": "Libera respostas de DMs, comentários e privado em massa com um sim só, com limite e prazo, e com botões, cartão ou respostas rápidas (só na aba Code, com formulário)"
     },
     {
       "name": "ig_responder_dms_autorizado",
@@ -110,12 +125,60 @@
       "description": "Responde em público até 500 comentários de uma vez, sem formulário, com o texto modelo que você aprovou ou com o texto que o Claude escreve (aba Code)"
     },
     {
+      "name": "ig_responder_privado_autorizado",
+      "description": "Manda DM no privado a quem comentou, até 500 por chamada e uma por pessoa, sem formulário, com o escopo privado da autorização (aba Code)"
+    },
+    {
       "name": "ig_parar_autorizacao",
-      "description": "Encerra a autorização de respostas em massa (DMs e comentários) na hora"
+      "description": "Encerra a autorização de respostas em massa (DMs, comentários e privado) na hora"
     },
     {
       "name": "ig_estado_da_autorizacao",
       "description": "Mostra a autorização de respostas em massa: usadas, restantes e quem já foi respondido"
+    },
+    {
+      "name": "ig_ler_ice_breakers",
+      "description": "Lê as perguntas de abertura da conversa (ice breakers)"
+    },
+    {
+      "name": "ig_definir_ice_breakers",
+      "description": "Define até 4 perguntas de abertura da conversa, por idioma (só na aba Code, com formulário)"
+    },
+    {
+      "name": "ig_apagar_ice_breakers",
+      "description": "Apaga as perguntas de abertura da conversa (só na aba Code, com formulário)"
+    },
+    {
+      "name": "ig_ler_menu",
+      "description": "Lê o menu fixo da conversa"
+    },
+    {
+      "name": "ig_definir_menu",
+      "description": "Define o menu fixo da conversa, com links e itens de resposta (só na aba Code, com formulário)"
+    },
+    {
+      "name": "ig_apagar_menu",
+      "description": "Apaga o menu fixo da conversa (só na aba Code, com formulário)"
+    },
+    {
+      "name": "ig_listar_boas_vindas",
+      "description": "Lista as mensagens de boas-vindas dos anúncios de clique para o Direct"
+    },
+    {
+      "name": "ig_criar_boas_vindas",
+      "description": "Cria uma mensagem de boas-vindas para anúncios de clique para o Direct (só na aba Code, com formulário)"
+    },
+    {
+      "name": "ig_editar_boas_vindas",
+      "description": "Edita uma mensagem de boas-vindas que não está em anúncio (só na aba Code, com formulário)"
+    },
+    {
+      "name": "ig_apagar_boas_vindas",
+      "description": "Apaga uma mensagem de boas-vindas que não está em anúncio (só na aba Code, com formulário)"
+    },
+    {
+      "name": "ig_eventos_recebidos",
+      "description": "Lê os toques em botão (ice breaker, menu, resposta rápida), os links ig.me e as mensagens que chegam por webhook, desde a última leitura"
     },
     {
       "name": "ig_listar_midias",

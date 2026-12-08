@@ -29,9 +29,26 @@ export async function jaRespondidoNoPrivado(caminho: string, comentarioId: strin
   return Object.hasOwn(await ler(caminho), comentarioId);
 }
 
-export async function gravarRespondidoNoPrivado(caminho: string, comentarioId: string, quando: Date = new Date()): Promise<void> {
+/**
+ * 0.9.0: quem comentou, como chave do mesmo arquivo (`pessoa:u:fulano`, o @ em minúsculas; sem @, `pessoa:i:<id>`). Serve para a
+ * autorização mandar UMA DM por pessoa, também a quem já recebeu uma resposta no privado antes (por aqui, no lote ou numa
+ * autorização anterior). Não colide com um id de comentário (ids de comentário não têm `:` nessa forma).
+ */
+export function chaveDaPessoa(autor: { username?: string | null | undefined; id?: string | null | undefined }): string | null {
+  if (typeof autor.username === "string" && autor.username !== "") return `pessoa:u:${autor.username.toLowerCase()}`;
+  if (typeof autor.id === "string" && autor.id !== "") return `pessoa:i:${autor.id}`;
+  return null;
+}
+
+/** Esta pessoa (`chaveDaPessoa`) já recebeu uma resposta no privado? */
+export async function pessoaJaRespondidaNoPrivado(caminho: string, chave: string): Promise<boolean> {
+  return Object.hasOwn(await ler(caminho), chave);
+}
+
+export async function gravarRespondidoNoPrivado(caminho: string, comentarioId: string, quando: Date = new Date(), pessoa?: string | null): Promise<void> {
   const atuais = await ler(caminho);
   atuais[comentarioId] = quando.toISOString();
+  if (pessoa) atuais[pessoa] = quando.toISOString();
   await mkdir(dirname(caminho), { recursive: true, mode: 0o700 });
   const temporario = `${caminho}.tmp`;
   await writeFile(temporario, `${JSON.stringify(atuais, null, 2)}\n`, { mode: 0o600 });

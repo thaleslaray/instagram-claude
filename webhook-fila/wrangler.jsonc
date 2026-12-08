@@ -1,0 +1,14 @@
+{
+  // IMPORTANTE: o nome abaixo é o do Worker que já está no ar e que o app da Meta já usa
+  // (https://instagram-webhook-minimo.<conta>.workers.dev). Publicar este código com o MESMO
+  // nome troca o código sem mudar nada no painel da Meta.
+  "name": "instagram-webhook-minimo",
+  "main": "src/index.ts",
+  "compatibility_date": "2025-09-01",
+  "workers_dev": true,
+  "durable_objects": {
+    "bindings": [{ "name": "FILA", "class_name": "Fila" }]
+  },
+  "migrations": [{ "tag": "v1", "new_sqlite_classes": ["Fila"] }]
+  // Segredos (VERIFY_TOKEN, APP_SECRET, RELAY_TOKEN) ficam em `wrangler secret put`. Nunca em "vars".
+}

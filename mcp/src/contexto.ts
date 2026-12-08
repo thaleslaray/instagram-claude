@@ -12,6 +12,7 @@ import type { Hospedagem } from "./hospedagem.ts";
 import { log as logar } from "./log.ts";
 import { CAMINHO_PUBLICACOES_PADRAO } from "./contagem-publicacoes.ts";
 import { CAMINHO_PRIVADOS_PADRAO } from "./privados.ts";
+import { CAMINHO_EVENTOS_PADRAO, type WebhookDoContexto } from "./webhook-fila.ts";
 import { RegistroAcoes } from "./registro-acoes.ts";
 import { limpar } from "./segredos.ts";
 import type { ResultadoSincronia } from "./sincronia.ts";
@@ -52,6 +53,10 @@ export interface Contexto {
   caminhoPrivados: string;
   /** Contagem local das publicações das últimas 24 h (publicacoes.json). */
   caminhoPublicacoes: string;
+  /** 0.11.0: o cursor do que `ig_eventos_recebidos` já entregou (eventos-cursor.json). */
+  caminhoEventos: string;
+  /** 0.11.0: como achar o webhook com fila (endereço e token). Ausente: a ferramenta diz como ligar. Só o stdio e os testes o definem. */
+  webhook?: WebhookDoContexto;
   /** Roda comandos do sistema (a janela do Mac de reserva). Os testes trocam por um falso. */
   executar: Executor;
   /** 0.8.1: só na cópia da extensão, a gravação do token do campo no cofre do computador (ver sincronia.ts). Ausente nas outras cópias e nos testes. */
@@ -68,6 +73,10 @@ export interface OpcoesContexto {
   caminhoPublicacoes?: string;
   /** Caminho do autorizacao.json (padrão: ~/Library/Application Support/instagram-mcp/autorizacao.json). Os testes passam uma pasta temporária. */
   caminhoAutorizacao?: string;
+  /** Caminho do eventos-cursor.json (padrão: pasta de dados do usuário). Os testes passam uma pasta temporária. */
+  caminhoEventos?: string;
+  /** O webhook com fila (endereço e token). */
+  webhook?: WebhookDoContexto;
   /** Relógio dos pedidos (testes de validade). */
   agora?: () => number;
   /** Troca o espaçador de envio (padrão 100 ms; os testes passam um falso). */
@@ -107,6 +116,8 @@ export function criarContexto(
     comentariosVistos: new ComentariosVistos(opcoes.agora),
     caminhoPrivados: opcoes.caminhoPrivados ?? CAMINHO_PRIVADOS_PADRAO,
     caminhoPublicacoes: opcoes.caminhoPublicacoes ?? CAMINHO_PUBLICACOES_PADRAO,
+    caminhoEventos: opcoes.caminhoEventos ?? CAMINHO_EVENTOS_PADRAO,
+    ...(opcoes.webhook ? { webhook: opcoes.webhook } : {}),
     executar: opcoes.executar ?? executarReal,
   };
 }

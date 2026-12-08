@@ -14,6 +14,7 @@ import { join } from "node:path";
 import { criarHospedagemDoAmbiente } from "./hospedagem.ts";
 import { lerPolitica } from "./perfis.ts";
 import { log } from "./log.ts";
+import { criarWebhookDoAmbiente, sincronizarWebhookComACodeTab } from "./webhook-fila.ts";
 import { fabricaDeServidor, NOME_SERVIDOR } from "./servidor.ts";
 
 function iniciar(): void {
@@ -28,6 +29,10 @@ function iniciar(): void {
   const ctx = criarContexto(config, new ClienteGraph({ config, cofre }), cofre, hospedagem, undefined, { caminhoAutorizacao });
   // 0.8.1: a cópia da extensão guarda o token do campo (e o IG ID) onde a cópia da aba Code os acha. Nunca derruba nem imprime o valor.
   ctx.sincronia = sincronizarComACodeTab(config, { executar: executarReal, env: ambienteDoProcesso() });
+  // 0.11.0: o webhook com fila. O campo da extensão manda; sem ele vale o que a extensão guardou (com a Graph falsa, nunca lê os arquivos do dono).
+  const webhookDoAmbiente = { executar: executarReal, env: ambienteDoProcesso(), lerGuardado: !ehBaseLocal(config.graphBase) };
+  ctx.webhook = criarWebhookDoAmbiente(webhookDoAmbiente);
+  void sincronizarWebhookComACodeTab(config, webhookDoAmbiente);
   const fabrica = fabricaDeServidor(ctx, [], { politica });
   const moderno = servirAsDuasEras();
   if (moderno) {

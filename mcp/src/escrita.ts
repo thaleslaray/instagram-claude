@@ -208,20 +208,35 @@ export const FERRAMENTAS_SO_COM_FORMULARIO: ReadonlySet<string> = new Set(["ig_r
 export const FERRAMENTAS_ESCONDIDAS_SEM_FORMULARIO: ReadonlySet<string> = new Set([...FERRAMENTAS_COM_FORMULARIO, ...FERRAMENTAS_SO_COM_FORMULARIO]);
 
 /**
+ * 0.10.0: as ferramentas que mudam a configuração da conta na Messaging API (ice breakers, menu fixo e mensagens de boas-vindas:
+ * definir, criar, editar, apagar). Como o lote e a autorização, só existem onde o app declara formulário (sem cartão nem janela do
+ * Mac) e somem de `tools/list` num app sem formulário. A leitura delas não está aqui: é livre.
+ */
+export const FERRAMENTAS_DE_CONFIGURACAO_SO_COM_FORMULARIO: ReadonlySet<string> = new Set([
+  "ig_definir_ice_breakers",
+  "ig_apagar_ice_breakers",
+  "ig_definir_menu",
+  "ig_apagar_menu",
+  "ig_criar_boas_vindas",
+  "ig_editar_boas_vindas",
+  "ig_apagar_boas_vindas",
+]);
+
+/**
  * 0.6.0: as ferramentas da autorização em massa que só existem onde o app declara formulário, como as onze. Ficam num
  * conjunto à parte (o das onze não muda): `ig_autorizar_respostas` abre o formulário (sem cartão nem janela) e
  * `ig_responder_dms_autorizado` só faz sentido onde a autorização pôde ser dada. 0.7.0: `ig_responder_comentarios_autorizado`
- * (a de comentário) entra aqui. `ig_parar_autorizacao` e `ig_estado_da_autorizacao` não estão aqui: aparecem sempre.
+ * (a de comentário) entra aqui. 0.9.0: `ig_responder_privado_autorizado` (a do privado) também. `ig_parar_autorizacao` e `ig_estado_da_autorizacao` não estão aqui: aparecem sempre.
  */
-export const FERRAMENTAS_DA_AUTORIZACAO_SO_COM_FORMULARIO: ReadonlySet<string> = new Set(["ig_autorizar_respostas", "ig_responder_dms_autorizado", "ig_responder_comentarios_autorizado"]);
+export const FERRAMENTAS_DA_AUTORIZACAO_SO_COM_FORMULARIO: ReadonlySet<string> = new Set(["ig_autorizar_respostas", "ig_responder_dms_autorizado", "ig_responder_comentarios_autorizado", "ig_responder_privado_autorizado"]);
 
 /** A ferramenta some de `tools/list` e responde "Bloqueado" num app sem formulário? (as onze e as duas da autorização) */
-export const escondidaSemFormulario = (nome: string): boolean => FERRAMENTAS_ESCONDIDAS_SEM_FORMULARIO.has(nome) || FERRAMENTAS_DA_AUTORIZACAO_SO_COM_FORMULARIO.has(nome);
+export const escondidaSemFormulario = (nome: string): boolean => FERRAMENTAS_ESCONDIDAS_SEM_FORMULARIO.has(nome) || FERRAMENTAS_DA_AUTORIZACAO_SO_COM_FORMULARIO.has(nome) || FERRAMENTAS_DE_CONFIGURACAO_SO_COM_FORMULARIO.has(nome);
 
 /** A escrita que abre formulário e não tem cartão nem janela do Mac: o lote e a autorização. */
-export const soComFormulario = (nome: string): boolean => FERRAMENTAS_SO_COM_FORMULARIO.has(nome) || nome === "ig_autorizar_respostas";
+export const soComFormulario = (nome: string): boolean => FERRAMENTAS_SO_COM_FORMULARIO.has(nome) || nome === "ig_autorizar_respostas" || FERRAMENTAS_DE_CONFIGURACAO_SO_COM_FORMULARIO.has(nome);
 
-const ROTULO_SO_COM_FORMULARIO: Readonly<Record<string, string>> = { ig_responder_lote: "responder em lote", ig_autorizar_respostas: "autorizar respostas em massa", ig_responder_dms_autorizado: "responder em massa com autorização", ig_responder_comentarios_autorizado: "responder comentários em massa com autorização" };
+const ROTULO_SO_COM_FORMULARIO: Readonly<Record<string, string>> = { ig_responder_lote: "responder em lote", ig_autorizar_respostas: "autorizar respostas em massa", ig_responder_dms_autorizado: "responder em massa com autorização", ig_responder_comentarios_autorizado: "responder comentários em massa com autorização", ig_responder_privado_autorizado: "responder no privado em massa com autorização", ig_definir_ice_breakers: "definir as perguntas de abertura (ice breakers)", ig_apagar_ice_breakers: "apagar as perguntas de abertura (ice breakers)", ig_definir_menu: "definir o menu fixo", ig_apagar_menu: "apagar o menu fixo", ig_criar_boas_vindas: "criar uma mensagem de boas-vindas", ig_editar_boas_vindas: "editar uma mensagem de boas-vindas", ig_apagar_boas_vindas: "apagar uma mensagem de boas-vindas" };
 
 /** Pasta padrão da extensão no Mac, a partir da pasta do usuário. */
 export const PASTA_DA_EXTENSAO_NO_MAC = "Library/Application Support/Claude/Claude Extensions/local.mcpb.thales-laray.instagram-mcp";
@@ -281,7 +296,7 @@ export function textoDoFormulario(previa: Previa, ferramenta: string, comCampoDe
   const f = previa.formulario;
   if (previa.lote) {
     // O lote: o cabeçalho e, depois, uma linha por item que precisa (o contexto de comentário e os avisos dele).
-    const linhas = previa.lote.flatMap((item) => [item.formulario?.contexto, ...(item.formulario?.avisos ?? [])]).filter((l): l is string => l !== undefined && l !== "");
+    const linhas = previa.lote.flatMap((item) => [item.formulario?.contexto, ...(item.formulario?.avisos ?? []), ...(item.formulario?.enfeites ?? [])]).filter((l): l is string => l !== undefined && l !== "");
     return juntar([...(f?.blocos ?? [[previa.titulo]]), linhas]);
   }
   if (f) return juntar([...(f.blocos ?? []), f.avisos ?? []]);

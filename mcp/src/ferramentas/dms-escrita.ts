@@ -22,6 +22,7 @@ import { sha256DoArquivo } from "../publicacao.ts";
 import { conferirPrevia } from "../escrita.ts";
 import { registrarEscrita, registrarEscritaDireta, respostaJson } from "../respostas.ts";
 import { comecaComSaudacaoEArroba, corrigirSaudacaoComArroba, lerPrimeiroNome, montarTextoDaPessoa } from "../mensagem-unica.ts";
+import { BotoesSchema, CartaoSchema, DESCRICAO_DAS_RESPOSTAS_RAPIDAS, RespostasRapidasSchema, cartaoUsaNome, conferirEnfeites, conferirTextoComBotoes, DESCRICAO_DO_CARTAO, DESCRICAO_DOS_BOTOES, enfeitesDe, linhasDosEnfeites, mensagemComBotoes, MAXIMO_DO_TEXTO_COM_BOTOES, montarCartaoDaPessoa, montarMensagem, textoDaMensagem, type Enfeites, type MensagemComModelo, type MensagemDeTexto } from "../botoes-e-cartao.ts";
 
 export const LIMITE_DE_TEXTO_BYTES = 1000;
 
@@ -89,7 +90,8 @@ const arrobaDoAlvo = (alvo: Pick<JanelaAberta, "username">): string | undefined 
  * formulário na 0.8.4 (pedido do dono: dado técnico que não muda a decisão); se ela fechar antes do envio, o resultado
  * daquela pessoa já diz.
  */
-function avisosDeDm(_alvo: JanelaAberta, tamanhoDoTexto: number | null): string[] {
+function avisosDeDm(_alvo: JanelaAberta, tamanhoDoTexto: number | null, caracteresComBotoes: number | null = null): string[] {
+  if (caracteresComBotoes !== null) return pertoDoLimite(caracteresComBotoes, MAXIMO_DO_TEXTO_COM_BOTOES) ? [AVISO_DE_TAMANHO] : [];
   return tamanhoDoTexto !== null && pertoDoLimite(tamanhoDoTexto, LIMITE_DE_TEXTO_BYTES) ? [AVISO_DE_TAMANHO] : [];
 }
 
@@ -101,7 +103,7 @@ const caminhoDeEnvio = (ctx: Contexto): string => `${ctx.config.contaId}/message
 /** Corpo exato que vai para a Meta (e que o pedido guarda e confere por hash). */
 interface CorpoDeDm {
   recipient: { id: string };
-  message: { text: string } | { attachment: { type: TipoDeAnexo; payload: { url: string } | { attachment_id: string } } };
+  message: MensagemDeTexto | { attachment: { type: TipoDeAnexo; payload: { url: string } | { attachment_id: string } } } | MensagemComModelo;
 }
 
 /**
@@ -151,10 +153,22 @@ function urlHttpsValida(bruta: string): URL {
  * Valida e monta tudo de `ig_responder_dm` (a ferramenta e o lote usam esta mesma função): o texto, a conversa e a janela de
  * 24 h (fechada: recusa), e a prévia. `reconferir` (só o lote usa) olha a janela de novo logo antes de enviar o item.
  */
-export async function prepararRespostaDeDm(ctx: Contexto, args: { usuario_id: string; texto?: string }, signal: AbortSignal, autorizado?: { conversa_id?: string }, opcoes: { modelo?: string } = {}): Promise<Preparo<CorpoDeDm>> {
+export async function prepararRespostaDeDm(
+  ctx: Contexto,
+  args: { usuario_id: string; texto?: string },
+  signal: AbortSignal,
+  autorizado?: { conversa_id?: string },
+  opcoes: { modelo?: string; /** 0.9.0: botões OU cartão (0.10.0: ou respostas rápidas), já conferidos (`conferirEnfeites`). */ enfeites?: Enfeites } = {},
+): Promise<Preparo<CorpoDeDm>> {
   const modelo = opcoes.modelo;
+  const enfeites = opcoes.enfeites ?? {};
+  const comBotoes = enfeites.botoes !== undefined;
+  const comCartao = enfeites.cartao !== undefined;
+  if (comCartao && (modelo !== undefined || (args.texto ?? "").trim() !== "")) throw new Error("Com `cartao` não há texto: o cartão tem título e subtítulo. Tire o `texto` (e o `texto_comum`) ou use `botoes`, que levam texto.");
+  /** O texto cabe? Com botões, o limite é o do modelo de botões (640 caracteres); sem, o da DM (1.000 bytes). */
+  const conferirTexto = (t: string) => (comBotoes ? conferirTextoComBotoes(t) : conferirTextoDeDm(t));
   // Com `modelo` (0.8.3, mensagem igual para todos) o texto sai depois de achar a pessoa; sem ele, é o texto do item, conferido já.
-  if (modelo === undefined) conferirTextoDeDm(args.texto ?? "");
+  if (modelo === undefined && !comCartao) conferirTexto(args.texto ?? "");
 
   // 0.6.0 (só com autorização): usa o que a listagem `sem_resposta` viu da pessoa, se tiver até 60 minutos; senão, a busca de sempre.
   let vista: { vista: ConversaVista; fresca: boolean } | undefined;
@@ -167,9 +181,20 @@ export async function prepararRespostaDeDm(ctx: Contexto, args: { usuario_id: st
   const alvo = await exigirJanelaAberta(ctx, args.usuario_id, signal, autorizado ? { ...(vista?.fresca ? { vista: vista.vista } : {}), dicaDaListagem: true } : {});
   // 0.8.3: o primeiro nome vem do perfil (uma leitura). Com modelo, sempre (o dono pode pôr {nome} na edição); sem modelo, só quando o
   // texto começa com saudação e o @ da pessoa, que vira o nome ("Oi @fulano!" vira "Oi, Fulano!", ou "Oi!" se não há nome).
+  // 0.9.0: no cartão, só quando algum título ou subtítulo tem {nome}.
   let nome: string | null | undefined;
-  let texto: string;
-  if (modelo !== undefined) {
+  let texto = "";
+  let enfeitesDaPessoa: Enfeites = enfeites;
+  if (comCartao) {
+    if (cartaoUsaNome(enfeites.cartao!)) {
+      nome = await lerPrimeiroNome(ctx, alvo.usuario_id, signal);
+      try {
+        enfeitesDaPessoa = { cartao: montarCartaoDaPessoa(enfeites.cartao!, nome) };
+      } catch (erro) {
+        throw new Error(`Para ${alvo.nome}: ${erro instanceof Error ? erro.message : String(erro)}`);
+      }
+    }
+  } else if (modelo !== undefined) {
     nome = await lerPrimeiroNome(ctx, alvo.usuario_id, signal);
     texto = montarTextoDaPessoa("dm", modelo, { usuario: alvo.username, nome });
   } else {
@@ -179,42 +204,49 @@ export async function prepararRespostaDeDm(ctx: Contexto, args: { usuario_id: st
       texto = corrigirSaudacaoComArroba(texto, alvo.username, nome);
     }
   }
-  try {
-    conferirTextoDeDm(texto);
-  } catch (erro) {
-    // No texto montado com o nome, o dono precisa saber qual pessoa estourou.
-    if (modelo !== undefined) throw new Error(`Para ${alvo.nome}: ${erro instanceof Error ? erro.message : String(erro)}`);
-    throw erro;
+  if (!comCartao) {
+    try {
+      conferirTexto(texto);
+    } catch (erro) {
+      // No texto montado com o nome, o dono precisa saber qual pessoa estourou.
+      if (modelo !== undefined) throw new Error(`Para ${alvo.nome}: ${erro instanceof Error ? erro.message : String(erro)}`);
+      throw erro;
+    }
   }
-  const corpo: CorpoDeDm = { recipient: { id: alvo.usuario_id }, message: { text: texto } };
+  const corpo: CorpoDeDm = { recipient: { id: alvo.usuario_id }, message: montarMensagem(texto, enfeitesDaPessoa) };
+  const linhasDoEnfeite = linhasDosEnfeites(enfeitesDaPessoa);
   return {
     corpo,
     pessoa: { usuario: alvo.username, nome },
     previa: (c): Previa => {
-      const texto = "text" in c.message ? c.message.text : "";
+      const texto = textoDaMensagem(c.message);
+      const medida = comBotoes ? `${[...texto].length} de ${MAXIMO_DO_TEXTO_COM_BOTOES} caracteres` : `${Buffer.byteLength(texto, "utf8")} de ${LIMITE_DE_TEXTO_BYTES} bytes`;
       return {
         titulo: `Responder DM em nome de ${nomeDaConta(ctx)}`,
         conta: nomeDaConta(ctx),
         alvo: `IGSID ${alvo.usuario_id}`,
         ...(alvo.username ? { conteudo_de_terceiros: { username: `@${alvo.username}` } } : {}),
-        texto,
-        detalhes: [`Janela aberta até ${dataLocal.format(new Date(alvo.janela.ate))}`, `Tamanho: ${Buffer.byteLength(texto, "utf8")} de ${LIMITE_DE_TEXTO_BYTES} bytes`],
+        ...(comCartao ? {} : { texto }),
+        detalhes: [`Janela aberta até ${dataLocal.format(new Date(alvo.janela.ate))}`, ...(comCartao ? [] : [`Tamanho: ${medida}`]), ...linhasDoEnfeite],
         botao: "Enviar",
         formulario: {
-          blocos: [[`Responder ${arrobaDoAlvo(alvo) ?? "esta pessoa"} por DM.`]],
-          avisos: avisosDeDm(alvo, Buffer.byteLength(texto, "utf8")),
+          blocos: [[`Responder ${arrobaDoAlvo(alvo) ?? "esta pessoa"} por DM.`], ...(linhasDoEnfeite.length > 0 ? [linhasDoEnfeite] : [])],
+          avisos: comCartao ? [] : avisosDeDm(alvo, comBotoes ? null : Buffer.byteLength(texto, "utf8"), comBotoes ? [...texto].length : null),
           campo: "Mensagem",
           quem: arrobaDoAlvo(alvo) ?? "Esta pessoa",
+          ...(linhasDoEnfeite.length > 0 ? { enfeites: linhasDoEnfeite } : {}),
         },
       };
     },
     enviar: (c) => ctx.graph.post<Record<string, unknown>>(caminhoDeEnvio(ctx), c as unknown as Record<string, unknown>),
     edicao: {
-      limite: LIMITE_DE_TEXTO_BYTES,
-      unidade: "bytes" as const,
+      limite: comBotoes ? MAXIMO_DO_TEXTO_COM_BOTOES : LIMITE_DE_TEXTO_BYTES,
+      unidade: comBotoes ? ("caracteres" as const) : ("bytes" as const),
       comTexto: (novo: string): CorpoDeDm => {
-        conferirTextoDeDm(novo);
-        return { recipient: corpo.recipient, message: { text: novo } };
+        // Cartão: não tem texto para editar; o corpo fica como está.
+        if (comCartao) return corpo;
+        conferirTexto(novo);
+        return { recipient: corpo.recipient, message: comBotoes ? mensagemComBotoes(novo, enfeites.botoes!) : montarMensagem(novo, enfeites) };
       },
     },
     // O sinal da primeira chamada já acabou quando o dono responde: a reconferência usa um sinal só dela.
@@ -244,20 +276,24 @@ export interface ResultadoAutorizado {
  * e conta na autorização só se o envio deu certo. Nunca lança: o item vira "pulado" ou "erro" e quem chama segue.
  * O registro leva `confirmacao: "autorizacao"`, o id da autorização, o IGSID e o tamanho do texto, nunca o texto.
  */
-export async function enviarDmAutorizado(ctx: Contexto, autorizacao: string, args: { usuario_id: string; texto?: string; conversa_id?: string }, signal: AbortSignal, via: string, modelo?: string): Promise<ResultadoAutorizado> {
+export async function enviarDmAutorizado(ctx: Contexto, autorizacao: string, argumentos: { usuario_id: string; texto?: string; conversa_id?: string }, signal: AbortSignal, via: string, modelo?: string, enfeites: Enfeites = {}): Promise<ResultadoAutorizado> {
+  // 0.9.0: com cartão na autorização o cartão sai no lugar do texto: o `texto` e o modelo do item são ignorados.
+  const { texto: _ignorado, ...semTexto } = argumentos;
+  const args: { usuario_id: string; texto?: string; conversa_id?: string } = enfeites.cartao ? semTexto : argumentos;
+  const modeloDoItem = enfeites.cartao ? undefined : modelo;
   const quem = `IGSID ${args.usuario_id}`;
   const pulado = (motivo: string): ResultadoAutorizado => ({ usuario_id: args.usuario_id, estado: "pulado", motivo, frase: `${quem}: pulado, ${motivo}.` });
-  const registroBase = { ferramenta: "ig_responder_dm", via, autorizacao, alvo: quem, confirmacao: "autorizacao" };
-  let noRegistro: Record<string, unknown> = { ...registroBase, ...(args.texto !== undefined && modelo === undefined ? { caracteres: [...args.texto].length } : {}) };
+  const registroBase = { ferramenta: "ig_responder_dm", via, autorizacao, alvo: quem, confirmacao: "autorizacao", ...(enfeites.botoes ? { botoes: enfeites.botoes.length } : {}), ...(enfeites.cartao ? { cartao: enfeites.cartao.length } : {}), ...(enfeites.respostas_rapidas ? { respostas_rapidas: enfeites.respostas_rapidas.length } : {}) };
+  let noRegistro: Record<string, unknown> = { ...registroBase, ...(args.texto !== undefined && modeloDoItem === undefined ? { caracteres: [...args.texto].length } : {}) };
   const antes = await ctx.autorizacoes.conferir(args.usuario_id);
   if (!antes.ok) return pulado(antes.motivo);
   let reservado: string | undefined;
   let reservadoPor: string | undefined;
   try {
-    const p = await prepararRespostaDeDm(ctx, args, signal, { ...(args.conversa_id !== undefined ? { conversa_id: args.conversa_id } : {}) }, modelo !== undefined ? { modelo } : {});
+    const p = await prepararRespostaDeDm(ctx, args, signal, { ...(args.conversa_id !== undefined ? { conversa_id: args.conversa_id } : {}) }, { ...(modeloDoItem !== undefined ? { modelo: modeloDoItem } : {}), enfeites });
     const previa = p.previa(p.corpo);
     // O tamanho do texto que vai sair (montado com o nome, ou corrigido), nunca o texto.
-    noRegistro = { ...registroBase, caracteres: [...("text" in p.corpo.message ? p.corpo.message.text : "")].length };
+    noRegistro = { ...registroBase, caracteres: [...textoDaMensagem(p.corpo.message)].length };
     conferirPrevia(previa);
     const idReal = p.corpo.recipient.id;
     const reserva = await ctx.autorizacoes.reservar(idReal);
@@ -289,24 +325,35 @@ export function registrarDmsEscrita(server: McpServer, ctx: Contexto): void {
       description:
         "Responde com texto uma DM de quem escreveu para a conta (até 1.000 bytes em UTF-8). Cumprimente pelo primeiro nome do perfil quando houver (\"Oi, Gisele!\"), nunca pelo @ (\"Oi @giselesarinhoia!\"): o @ só entra em resposta pública a comentário. Se o texto começar com saudação e o @ da pessoa, o servidor troca o @ pelo primeiro nome do perfil (ou tira, se não houver) e o formulário mostra o texto já corrigido. Só dá para responder até 24 h depois da última mensagem da pessoa: fora disso a ferramenta recusa e não abre prévia. " +
         "Pede o sim do dono da conta e SÓ envia depois dele: no formulário do app (aba Code), com o texto já preenchido para editar. Só existe na aba Code: na conversa comum não aparece e responde \"Bloqueado\". " +
-        "Exceção: com uma autorização ativa (o dono a deu antes, com ig_autorizar_respostas), envia direto, sem formulário, contando no limite dela, e só uma resposta por pessoa; veja ig_estado_da_autorizacao. " +
+        "Com `botoes` (de 1 a 3 botões com link) o texto vai acima deles (até 640 caracteres); com `cartao`, sai um cartão (imagem, título, botões) no lugar do texto. O formulário mostra o título e o endereço de cada botão. " +
+        "Com `respostas_rapidas` (de 1 a 13 quick replies de texto, `[{titulo, payload?}]`, título até 20 caracteres) o texto leva botões de resposta rápida logo abaixo; não combinam com `botoes` nem `cartao`. O `payload` do toque só chega por webhook: com o webhook com fila ligado, leia com `ig_eventos_recebidos`. Telefone e e-mail (`user_phone_number`, `user_email`) estão desligados no Instagram e são recusados. " +
+        "Exceção: com uma autorização ativa (o dono a deu antes, com ig_autorizar_respostas), envia direto, sem formulário, contando no limite dela, e só uma resposta por pessoa; veja ig_estado_da_autorizacao. Com a autorização ativa, os botões, o cartão ou as respostas rápidas que saem são os que o dono aprovou nela; se você mandar `botoes`, `cartao` ou `respostas_rapidas` aqui, a resposta NÃO usa a autorização e pede o formulário. " +
         'Exemplos: "responde o @fulano com o link do material", "manda um obrigado para quem escreveu agora".',
       inputSchema: z.strictObject({
         usuario_id: IgsidSchema.describe("IGSID da pessoa (o `id` do participante em ig_listar_conversas)"),
-        texto: z.string().min(1).describe("Texto da resposta, até 1.000 bytes em UTF-8 (emoji conta 4 bytes)"),
+        texto: z.string().min(1).optional().describe("Texto da resposta, até 1.000 bytes em UTF-8 (emoji conta 4 bytes; com `botoes`, até 640 caracteres). Obrigatório, a não ser que mande `cartao`"),
+        botoes: BotoesSchema.optional().describe(DESCRICAO_DOS_BOTOES),
+        cartao: CartaoSchema.optional().describe(DESCRICAO_DO_CARTAO),
+        respostas_rapidas: RespostasRapidasSchema.optional().describe(DESCRICAO_DAS_RESPOSTAS_RAPIDAS),
       }),
     },
-    async (args, mcp, escrever) => {
+    async ({ botoes, cartao, respostas_rapidas, ...args }, mcp, escrever) => {
+      const enfeites = conferirEnfeites({ botoes, cartao, respostas_rapidas });
+      const pediuEnfeite = botoes !== undefined || cartao !== undefined || respostas_rapidas !== undefined;
       // 0.6.0: com uma autorização ativa (dada pelo dono no formulário, com limite e prazo), a resposta sai direto, contando nela.
-      const autorizacao = await ctx.autorizacoes.ativa();
+      // 0.9.0: botão ou cartão que o Claude pede aqui não foi aprovado pelo dono: vai pelo formulário, que o mostra.
+      const autorizacao = pediuEnfeite ? undefined : await ctx.autorizacoes.ativa();
       if (autorizacao?.dm) {
-        const r = await enviarDmAutorizado(ctx, autorizacao.id, args, mcp.mcpReq.signal, "ig_responder_dm");
+        if (autorizacao.cartao === null && args.texto === undefined) throw new Error("Falta o `texto` da DM.");
+        const r = await enviarDmAutorizado(ctx, autorizacao.id, args, mcp.mcpReq.signal, "ig_responder_dm", undefined, enfeitesDe(autorizacao));
         if (r.estado === "erro") throw new Error(r.erro);
         const saldo = await ctx.autorizacoes.ultima();
         return respostaJson({ ...r, autorizacao_id: autorizacao.id, ...(saldo ? { saldo: { limite: saldo.limite, usadas: saldo.usadas, restantes: saldo.restantes, ate: saldo.ate, ativa: saldo.ativa } } : {}) });
       }
-      const p = await prepararRespostaDeDm(ctx, args, mcp.mcpReq.signal);
-      return escrever("ig_responder_dm", p.corpo, p.previa, p.enviar, p.edicao);
+      if (enfeites.cartao === undefined && args.texto === undefined) throw new Error("Falta o `texto` da DM (ou mande um `cartao`).");
+      const p = await prepararRespostaDeDm(ctx, args, mcp.mcpReq.signal, undefined, { enfeites });
+      // Cartão não tem texto para o dono editar: o formulário é só a confirmação.
+      return escrever("ig_responder_dm", p.corpo, p.previa, p.enviar, enfeites.cartao ? undefined : p.edicao);
     },
   );
 

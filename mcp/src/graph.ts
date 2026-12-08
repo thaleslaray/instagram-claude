@@ -164,6 +164,11 @@ export class ClienteGraph {
     return this.#pedido<T>("DELETE", caminho, params, undefined, opcoes);
   }
 
+  /** 0.10.0: DELETE com corpo JSON (a doc do `messenger_profile` apaga com `{"fields": [...]}` no corpo). */
+  async deleteComCorpo<T>(caminho: string, corpo: Record<string, unknown>, params: Parametros = {}, opcoes: OpcoesPedido = {}): Promise<T> {
+    return this.#pedido<T>("DELETE", caminho, params, corpo, opcoes);
+  }
+
   /**
    * GET com rede de segurança: se a Meta recusar o pedido (código 100) e ele tiver
    * algum dos CAMPOS_OPCIONAIS em `fields`, repete uma vez sem eles e devolve um aviso.
