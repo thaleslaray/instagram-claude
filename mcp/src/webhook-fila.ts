@@ -20,10 +20,15 @@ import type { Executor } from "./sistema.ts";
 /** Conta do Keychain onde o token do webhook fica (o serviço é o mesmo do token do Instagram: `instagram-mcp`). */
 export const CONTA_TOKEN_DO_WEBHOOK = "webhook-token";
 export const ARQUIVO_TOKEN_DO_WEBHOOK_WINDOWS = "webhook-token.dpapi";
+/** 0.12.0: onde o segredo de administração do webhook (o ADMIN_SECRET do Worker) fica, do mesmo jeito que o token. */
+export const CONTA_ADMIN_DO_WEBHOOK = "webhook-admin-secret";
+export const ARQUIVO_ADMIN_DO_WEBHOOK_WINDOWS = "webhook-admin-secret.dpapi";
 export const CAMINHO_EVENTOS_PADRAO = join(pastaDeDados(), "eventos-cursor.json");
 
 /** O arquivo cifrado do token do webhook no Windows (`%APPDATA%\instagram-mcp\webhook-token.dpapi`). */
 export const caminhoDoTokenDoWebhookNoWindows = (): string => `${pastaDeDados("win32")}\\${ARQUIVO_TOKEN_DO_WEBHOOK_WINDOWS}`;
+/** 0.12.0: o arquivo cifrado do segredo de administração no Windows (`%APPDATA%\\instagram-mcp\\webhook-admin-secret.dpapi`). */
+export const caminhoDoAdminDoWebhookNoWindows = (): string => `${pastaDeDados("win32")}\\${ARQUIVO_ADMIN_DO_WEBHOOK_WINDOWS}`;
 
 export const LIMITE_PADRAO_DE_EVENTOS = 50;
 export const LIMITE_MAXIMO_DE_EVENTOS = 100;
@@ -35,7 +40,15 @@ const PADRAO_TOKEN_DO_WEBHOOK = /^[A-Za-z0-9._-]{16,200}$/;
 
 /** O que `resolverWebhook` acha: pronto, ainda sem nada, só metade, ou com valor que não serve. */
 export type Webhook =
-  | { estado: "ok"; url: string; token: string }
+  | {
+      estado: "ok";
+      url: string;
+      token: string;
+      /** 0.12.0: o segredo de administração (o ADMIN_SECRET do Worker), quando configurado e válido. Só as escritas das regras o usam. */
+      admin?: string;
+      /** 0.12.0: o segredo de administração veio mal formado: não vale, e a frase diz por quê. */
+      adminProblema?: string;
+    }
   | { estado: "nao_configurado" }
   | { estado: "incompleto"; falta: "endereco" | "token" }
   | { estado: "invalido"; motivo: string };
@@ -64,6 +77,13 @@ export function normalizarEnderecoDoWebhook(texto: string): { ok: true; url: str
   return { ok: true, url: `${url.origin}${caminho}` };
 }
 
+/** 0.12.0: o segredo de administração: mesma forma do token (de 16 a 200 caracteres), para caber no campo seguro e no cofre. */
+export function conferirSegredoDeAdminDoWebhook(segredo: string): string | null {
+  return PADRAO_TOKEN_DO_WEBHOOK.test(segredo)
+    ? null
+    : "O segredo de administração do webhook deve ter de 16 a 200 caracteres, só letras, números, ponto, hífen e sublinhado (sem espaço nem aspas). Gere um com `openssl rand -hex 32` e use o mesmo valor no ADMIN_SECRET do Worker.";
+}
+
 /** O token do webhook: só letras, números, ponto, hífen e sublinhado, de 16 a 200 (é o que o `openssl rand -hex 24` gera). */
 export function conferirTokenDoWebhook(token: string): string | null {
   return PADRAO_TOKEN_DO_WEBHOOK.test(token)
@@ -81,17 +101,26 @@ export interface DependenciasDoWebhook {
   caminhoConfiguracao?: string;
   /** Troca o arquivo do token no Windows (só os testes). */
   caminhoTokenWindows?: string;
+  /** Troca o arquivo do segredo de administração no Windows (só os testes). */
+  caminhoAdminWindows?: string;
   /** Troca o serviço do Keychain (só os testes). */
   servico?: string;
   /** false: não lê o que a extensão guardou (a Graph falsa nunca lê os arquivos do dono). Padrão true. */
   lerGuardado?: boolean;
 }
 
-function cofreDoToken(deps: DependenciasDoWebhook, plataforma: string): { cofre: Cofre; conta: string } | null {
-  if (plataforma === "darwin") return { cofre: new CofreKeychain({ executar: deps.executar, ...(deps.servico ? { servico: deps.servico } : {}) }), conta: CONTA_TOKEN_DO_WEBHOOK };
-  if (plataforma === "win32") return { cofre: new CofreWindows({ executar: deps.executar, caminho: deps.caminhoTokenWindows ?? caminhoDoTokenDoWebhookNoWindows() }), conta: CONTA_TOKEN };
+type Segredo = "token" | "admin";
+
+function cofreDoSegredo(deps: DependenciasDoWebhook, plataforma: string, qual: Segredo): { cofre: Cofre; conta: string } | null {
+  if (plataforma === "darwin") return { cofre: new CofreKeychain({ executar: deps.executar, ...(deps.servico ? { servico: deps.servico } : {}) }), conta: qual === "token" ? CONTA_TOKEN_DO_WEBHOOK : CONTA_ADMIN_DO_WEBHOOK };
+  if (plataforma === "win32") {
+    const caminho = qual === "token" ? (deps.caminhoTokenWindows ?? caminhoDoTokenDoWebhookNoWindows()) : (deps.caminhoAdminWindows ?? caminhoDoAdminDoWebhookNoWindows());
+    return { cofre: new CofreWindows({ executar: deps.executar, caminho }), conta: CONTA_TOKEN };
+  }
   return null;
 }
+
+const cofreDoToken = (deps: DependenciasDoWebhook, plataforma: string) => cofreDoSegredo(deps, plataforma, "token");
 
 /**
  * Acha o endereço e o token, campo por campo, nesta ordem: o campo da extensão (`IG_WEBHOOK_URL`, `IG_WEBHOOK_TOKEN`), depois o
@@ -113,6 +142,19 @@ export async function resolverWebhook(deps: DependenciasDoWebhook): Promise<Webh
       }
     }
   }
+  // 0.12.0: o segredo de administração é opcional (só as escritas das regras o pedem) e nunca derruba a leitura de eventos.
+  // Como o token: com o campo do endereço preenchido (a cópia da extensão), o campo manda e o cofre nem é consultado.
+  let admin = lerCampo(deps.env, "IG_WEBHOOK_ADMIN_SECRET");
+  if (admin === "" && guardado && endereco !== "" && doCampo === "") {
+    const alvo = cofreDoSegredo(deps, plataforma, "admin");
+    if (alvo) {
+      try {
+        admin = (await alvo.cofre.ler(alvo.conta)) ?? "";
+      } catch {
+        // Não deu para ler o cofre: vale como segredo ausente.
+      }
+    }
+  }
   if (endereco === "" && token === "") return { estado: "nao_configurado" };
   if (endereco === "") return { estado: "incompleto", falta: "endereco" };
   if (token === "") return { estado: "incompleto", falta: "token" };
@@ -121,7 +163,10 @@ export async function resolverWebhook(deps: DependenciasDoWebhook): Promise<Webh
   if (!url.ok) return { estado: "invalido", motivo: url.motivo };
   const problema = conferirTokenDoWebhook(token);
   if (problema) return { estado: "invalido", motivo: problema };
-  return { estado: "ok", url: url.url, token };
+  if (admin === "") return { estado: "ok", url: url.url, token };
+  registrar(admin);
+  const problemaAdmin = conferirSegredoDeAdminDoWebhook(admin);
+  return problemaAdmin ? { estado: "ok", url: url.url, token, adminProblema: problemaAdmin } : { estado: "ok", url: url.url, token, admin };
 }
 
 /** A frase de como ligar o webhook com fila, conforme o estado e o jeito de instalação. */
@@ -199,6 +244,29 @@ export async function sincronizarWebhookComACodeTab(config: Config, deps: Depend
     dizer(`[instagram-mcp] ${limpar(`não consegui guardar o token do webhook no cofre do computador: ${erro instanceof Error ? erro.message : String(erro)}`)}`);
     resultado = { sincronizado: false, aviso: AVISO_SEM_SINCRONIA_DO_WEBHOOK };
   }
+  // 0.12.0: o segredo de administração vai para o cofre do mesmo jeito, só quando o campo está preenchido e válido.
+  const admin = lerCampo(deps.env, "IG_WEBHOOK_ADMIN_SECRET");
+  if (admin !== "" && conferirSegredoDeAdminDoWebhook(admin) === null) {
+    registrar(admin);
+    try {
+      const alvo = cofreDoSegredo(deps, plataforma, "admin");
+      if (alvo) {
+        let atual: string | null = null;
+        try {
+          atual = await alvo.cofre.ler(alvo.conta);
+        } catch {
+          // Não deu para ler: tenta gravar; a gravação confere sozinha.
+        }
+        if (atual !== admin) {
+          if (plataforma === "darwin") await gravarNoKeychain(CONTA_ADMIN_DO_WEBHOOK, admin, { executar: deps.executar, ...(deps.servico ? { servico: deps.servico } : {}) });
+          else await gravarNoCofreDoWindows(admin, { executar: deps.executar, caminho: deps.caminhoAdminWindows ?? caminhoDoAdminDoWebhookNoWindows() });
+        }
+      }
+    } catch (erro) {
+      dizer(`[instagram-mcp] ${limpar(`não consegui guardar o segredo de administração do webhook no cofre do computador: ${erro instanceof Error ? erro.message : String(erro)}`)}`);
+      resultado = { sincronizado: false, aviso: AVISO_SEM_SINCRONIA_DO_WEBHOOK };
+    }
+  }
   try {
     gravarWebhookUrlSalva(url.url, deps.caminhoConfiguracao);
   } catch (erro) {
@@ -249,6 +317,10 @@ export interface EventoRecebido {
   payload: string | null;
   texto: string | null;
   referral: { ref: string | null; source: string | null; type: string | null; ad_id: string | null } | null;
+  /** 0.12.0: o id da regra do webhook que respondeu a este evento (só quando respondeu). */
+  respondido_por_regra: string | null;
+  /** 0.12.0: uma regra `so_marcar` marcou este evento para o Claude olhar. */
+  para_o_claude: boolean;
 }
 
 export interface RespostaDoPull {
@@ -278,6 +350,8 @@ function lerEvento(bruto: unknown): EventoRecebido | null {
     payload: textoOuNulo(e.payload),
     texto: textoOuNulo(e.texto),
     referral: r ? { ref: textoOuNulo(r.ref), source: textoOuNulo(r.source), type: textoOuNulo(r.type), ad_id: textoOuNulo(r.ad_id) } : null,
+    respondido_por_regra: textoOuNulo(e.respondido_por_regra),
+    para_o_claude: e.para_o_claude === true,
   };
 }
 

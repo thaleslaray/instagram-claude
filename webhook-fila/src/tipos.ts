@@ -32,8 +32,25 @@ export interface Env {
   VERIFY_TOKEN?: string;
   /** Chave do app da Meta: assina cada POST (X-Hub-Signature-256). */
   APP_SECRET?: string;
-  /** Token que o conector manda em `Authorization: Bearer` para puxar a fila. */
+  /** Token que o conector manda em `Authorization: Bearer` para puxar a fila e administrar as regras. */
   RELAY_TOKEN?: string;
+  /** 0.12.0: segredo que assina as rotas de administração (HMAC) e deriva a chave que cifra o token do Instagram guardado. */
+  ADMIN_SECRET?: string;
+  /** 0.12.0: token do Instagram (segredo fixo do wrangler). O token enviado por `PUT /token`, se houver, vence este. */
+  IG_TOKEN?: string;
+  /** 0.12.0: versão da Graph do Instagram nas respostas das regras (padrão v27.0). */
+  GRAPH_VERSION?: string;
+  /** 0.12.0: teto global de respostas por hora (padrão 100; de 1 a 1.000). */
+  LIMITE_GLOBAL_POR_HORA?: string;
+  /** SÓ TESTES: o `fetch` que fala com a Graph (nos testes é falso). Em produção nunca existe. */
+  FETCH_GRAPH?: typeof fetch;
+  /** SÓ TESTES: o relógio (milissegundos). Em produção nunca existe. */
+  RELOGIO?: () => number;
+}
+
+/** O `ctx` do Worker: só o que o código usa. */
+export interface ContextoDeExecucao {
+  waitUntil(trabalho: Promise<unknown>): void;
 }
 
 export type TipoDeEvento = "postback" | "quick_reply" | "mensagem" | "referral" | "outro";
@@ -65,4 +82,8 @@ export interface NovoEvento {
 /** Um evento como o conector o puxa. */
 export interface EventoDaFila extends Omit<NovoEvento, "chave"> {
   id: number;
+  /** 0.12.0: o id da regra que respondeu a este evento (só quando respondeu). */
+  respondido_por_regra?: string;
+  /** 0.12.0: uma regra `so_marcar` marcou este evento para o Claude olhar (só quando marcou). */
+  para_o_claude?: true;
 }

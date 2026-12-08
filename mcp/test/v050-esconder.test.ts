@@ -13,7 +13,7 @@ import { fileURLToPath } from "node:url";
 import { afterEach, beforeEach, describe, it } from "node:test";
 import { InMemoryTransport } from "@modelcontextprotocol/server";
 import { serveStdio } from "@modelcontextprotocol/server/stdio";
-import { comandoParaLigarNoClaudeCode, FERRAMENTAS_COM_FORMULARIO, FERRAMENTAS_DA_AUTORIZACAO_SO_COM_FORMULARIO, FERRAMENTAS_DE_CONFIGURACAO_SO_COM_FORMULARIO, FERRAMENTAS_ESCONDIDAS_SEM_FORMULARIO, FERRAMENTAS_SO_COM_FORMULARIO, mensagemSemFormulario } from "../src/escrita.ts";
+import { comandoParaLigarNoClaudeCode, FERRAMENTAS_COM_FORMULARIO, FERRAMENTAS_DA_AUTORIZACAO_SO_COM_FORMULARIO, FERRAMENTAS_DE_CONFIGURACAO_SO_COM_FORMULARIO, FERRAMENTAS_DE_REGRAS_SO_COM_FORMULARIO, FERRAMENTAS_ESCONDIDAS_SEM_FORMULARIO, FERRAMENTAS_SO_COM_FORMULARIO, mensagemSemFormulario } from "../src/escrita.ts";
 import { fabricaDeServidor } from "../src/servidor.ts";
 import { esquecerSegredos } from "../src/segredos.ts";
 import { montar, type Montagem } from "./ajuda.ts";
@@ -92,7 +92,10 @@ describe("as onze ações e a lista de ferramentas por app", () => {
         for (const n of FERRAMENTAS_DA_AUTORIZACAO_SO_COM_FORMULARIO) assert.ok(!lista.includes(n), `${n} não aparece num app sem formulário`);
         // 0.10.0: as ferramentas de configuração (ice breakers, menu, boas-vindas) também só existem com formulário.
         for (const n of FERRAMENTAS_DE_CONFIGURACAO_SO_COM_FORMULARIO) assert.ok(!lista.includes(n), `${n} não aparece num app sem formulário`);
-        assert.equal(lista.length, (await nomes({ ...opcoes, comFormulario: true, comTela })).length - 11 - FERRAMENTAS_DA_AUTORIZACAO_SO_COM_FORMULARIO.size - FERRAMENTAS_DE_CONFIGURACAO_SO_COM_FORMULARIO.size, "a lista curta é a inteira menos as onze, as da autorização e as de configuração");
+        // 0.12.0: as de regras de resposta automática (criar, editar, apagar, mandar o token) também; ig_pausar_regras fica (parar não pede formulário).
+        for (const n of FERRAMENTAS_DE_REGRAS_SO_COM_FORMULARIO) assert.ok(!lista.includes(n), `${n} não aparece num app sem formulário`);
+        assert.ok(lista.includes("ig_pausar_regras"), "ig_pausar_regras aparece em qualquer app (parar não pede formulário)");
+        assert.equal(lista.length, (await nomes({ ...opcoes, comFormulario: true, comTela })).length - 11 - FERRAMENTAS_DA_AUTORIZACAO_SO_COM_FORMULARIO.size - FERRAMENTAS_DE_CONFIGURACAO_SO_COM_FORMULARIO.size - FERRAMENTAS_DE_REGRAS_SO_COM_FORMULARIO.size, "a lista curta é a inteira menos as onze, as da autorização, as de configuração e as de regras");
       });
     }
 

@@ -10,5 +10,6 @@
     "bindings": [{ "name": "FILA", "class_name": "Fila" }]
   },
   "migrations": [{ "tag": "v1", "new_sqlite_classes": ["Fila"] }]
-  // Segredos (VERIFY_TOKEN, APP_SECRET, RELAY_TOKEN) ficam em `wrangler secret put`. Nunca em "vars".
+  // Segredos (VERIFY_TOKEN, APP_SECRET, RELAY_TOKEN e, para as respostas automáticas, ADMIN_SECRET e, opcional, IG_TOKEN) ficam em
+  // `wrangler secret put`. Nunca em "vars". Em "vars" só vale GRAPH_VERSION (padrão v27.0) e LIMITE_GLOBAL_POR_HORA (padrão 100).
 }

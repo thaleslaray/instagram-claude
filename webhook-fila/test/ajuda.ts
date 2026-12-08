@@ -83,3 +83,98 @@ export const mensagem = (mid: string, text: string, extra: Record<string, unknow
   timestamp: 1_700_000_000_456,
   message: { mid, text, ...extra },
 });
+
+// ---------------------------------------------------------------------------------------------
+// 0.12.0: regras de resposta automática e rotas de administração
+
+/** O "agora" fixo dos testes das regras (milissegundos). O motor lê `env.RELOGIO`. */
+export const AGORA = 1_800_000_000_000;
+export const ADMIN = "admin-secret-de-teste-0123456789abcdef";
+export const TOKEN_DO_SEGREDO = "IGAAsegredo-do-wrangler-0123456789abcdef";
+export const TOKEN_RENOVADO = "IGAArenovado-pelo-conector-0123456789abcdef";
+
+export interface ChamadaDaGraph {
+  url: string;
+  metodo: string;
+  autorizacao: string | null;
+  corpo: Record<string, any>;
+}
+
+/** Uma Graph falsa: guarda cada chamada e responde `ok` (ou o que `responder` mandar). `portao` segura a resposta até ser liberado. */
+export function graphFalsa(opcoes: { responder?: (c: ChamadaDaGraph) => Response | Promise<Response>; portao?: Promise<void> } = {}) {
+  const chamadas: ChamadaDaGraph[] = [];
+  const fetchFalso = (async (entrada: string | URL | Request, init?: RequestInit) => {
+    const c: ChamadaDaGraph = {
+      url: String(entrada),
+      metodo: init?.method ?? "GET",
+      autorizacao: new Headers(init?.headers).get("authorization"),
+      corpo: JSON.parse(String(init?.body ?? "{}")),
+    };
+    chamadas.push(c);
+    if (opcoes.portao) await opcoes.portao;
+    return opcoes.responder ? opcoes.responder(c) : Response.json({ recipient_id: c.corpo.recipient?.id, message_id: "mid.resposta" });
+  }) as typeof fetch;
+  return { fetchFalso, chamadas };
+}
+
+/** O `ctx` do Worker: guarda o que foi entregue ao `waitUntil` para o teste esperar. */
+export function ctxFalso() {
+  const trabalhos: Promise<unknown>[] = [];
+  return { ctx: { waitUntil: (p: Promise<unknown>) => void trabalhos.push(p) }, esperar: () => Promise.all(trabalhos) };
+}
+
+export interface Relogio {
+  agora: number;
+}
+
+/** Um Worker de regras: segredos de administração, token do segredo, Graph falsa e relógio que o teste controla. */
+export function montarEnvDeRegras(sobrescrever: Partial<Env> = {}, opcoes: { graph?: ReturnType<typeof graphFalsa>; sql?: Sql; relogio?: Relogio } = {}) {
+  const sql = opcoes.sql ?? sqlEmMemoria();
+  const graph = opcoes.graph ?? graphFalsa();
+  const relogio = opcoes.relogio ?? { agora: AGORA };
+  const env = montarEnv({ ADMIN_SECRET: ADMIN, IG_TOKEN: TOKEN_DO_SEGREDO, FETCH_GRAPH: graph.fetchFalso, RELOGIO: () => relogio.agora, ...sobrescrever }, sql);
+  return { env, sql, graph, relogio };
+}
+
+export interface OpcoesDeAdmin {
+  segredo?: string | null;
+  bearer?: string | null;
+  carimbo?: number;
+  /** Sobrescreve a assinatura inteira (testes de assinatura ruim). */
+  assinatura?: string;
+  /** Assina outro caminho/corpo/método que o pedido de verdade (testes de adulteração). */
+  assinarCaminho?: string;
+  assinarCorpo?: string;
+  assinarMetodo?: string;
+  relogio?: Relogio;
+}
+
+let sequencia = 0;
+
+/** Monta e manda um pedido de administração assinado, como o conector faz (cada pedido leva um carimbo diferente, como o do conector). */
+export async function admin(env: Env, metodo: string, caminho: string, corpo?: unknown, opcoes: OpcoesDeAdmin = {}): Promise<Response> {
+  const bruto = corpo === undefined ? "" : typeof corpo === "string" ? corpo : JSON.stringify(corpo);
+  const carimbo = opcoes.carimbo ?? (opcoes.relogio?.agora ?? env.RELOGIO?.() ?? AGORA) + (sequencia++ % 5000);
+  const cabecalhos: Record<string, string> = { "content-type": "application/json" };
+  if (opcoes.bearer !== null) cabecalhos.authorization = `Bearer ${opcoes.bearer ?? SEGREDOS.RELAY_TOKEN}`;
+  if (opcoes.segredo !== null) {
+    cabecalhos["x-timestamp"] = String(carimbo);
+    cabecalhos["x-assinatura-admin"] =
+      opcoes.assinatura ?? (await hmacDeTeste(opcoes.segredo ?? ADMIN, `${opcoes.assinarMetodo ?? metodo}\n${opcoes.assinarCaminho ?? caminho}\n${opcoes.assinarCorpo ?? bruto}\n${carimbo}`));
+  }
+  return worker.fetch(new Request(`${BASE}${caminho}`, { method: metodo, headers: cabecalhos, ...(bruto !== "" && metodo !== "GET" ? { body: bruto } : {}) }), env);
+}
+
+export async function hmacDeTeste(segredo: string, mensagem: string): Promise<string> {
+  const enc = new TextEncoder();
+  const chave = await crypto.subtle.importKey("raw", enc.encode(segredo), { name: "HMAC", hash: "SHA-256" }, false, ["sign"]);
+  return [...new Uint8Array(await crypto.subtle.sign("HMAC", chave, enc.encode(mensagem)))].map((b) => b.toString(16).padStart(2, "0")).join("");
+}
+
+/** Um webhook com um item de `messaging` de agora (a menos que `timestamp` diga outra hora). */
+export function itemDeAgora(tipo: "postback" | "quick_reply" | "texto", conteudo: string, mid: string, extra: { timestamp?: number; sender?: string; recipient?: string } = {}) {
+  const base = { sender: { id: extra.sender ?? PESSOA }, recipient: { id: extra.recipient ?? MEU_ID }, timestamp: extra.timestamp ?? AGORA - 5_000 };
+  if (tipo === "postback") return { ...base, postback: { mid, title: "Toque", payload: conteudo } };
+  if (tipo === "quick_reply") return { ...base, message: { mid, text: "Sim", quick_reply: { payload: conteudo } } };
+  return { ...base, message: { mid, text: conteudo } };
+}

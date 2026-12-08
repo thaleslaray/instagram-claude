@@ -223,6 +223,20 @@ export const FERRAMENTAS_DE_CONFIGURACAO_SO_COM_FORMULARIO: ReadonlySet<string> 
 ]);
 
 /**
+ * 0.12.0: as ferramentas das regras de resposta automática do webhook que mudam algo e SÓ existem onde o app declara formulário
+ * (criar, editar e apagar a regra; mandar o token do Instagram ao Worker). Como a configuração da 0.10.0, somem de `tools/list`
+ * num app sem formulário. A leitura (`ig_listar_regras`, `ig_disparos_das_regras`) não está aqui: é livre.
+ */
+export const FERRAMENTAS_DE_REGRAS_SO_COM_FORMULARIO: ReadonlySet<string> = new Set(["ig_criar_regra", "ig_editar_regra", "ig_apagar_regra", "ig_enviar_token_ao_webhook"]);
+
+/**
+ * 0.12.0: `ig_pausar_regras` é a exceção. PARAR age na hora, sem formulário (o dono diz "para o robô" e a ferramenta tem de
+ * funcionar em qualquer app), então ela NÃO some da lista; religar (`pausar: false`) exige o formulário, e sem ele responde
+ * "Bloqueado". Por isso está entre as que pedem formulário e só existem com ele (`soComFormulario`), mas fora das escondidas.
+ */
+export const FERRAMENTAS_COM_FORMULARIO_SO_AO_RETOMAR: ReadonlySet<string> = new Set(["ig_pausar_regras"]);
+
+/**
  * 0.6.0: as ferramentas da autorização em massa que só existem onde o app declara formulário, como as onze. Ficam num
  * conjunto à parte (o das onze não muda): `ig_autorizar_respostas` abre o formulário (sem cartão nem janela) e
  * `ig_responder_dms_autorizado` só faz sentido onde a autorização pôde ser dada. 0.7.0: `ig_responder_comentarios_autorizado`
@@ -231,12 +245,12 @@ export const FERRAMENTAS_DE_CONFIGURACAO_SO_COM_FORMULARIO: ReadonlySet<string> 
 export const FERRAMENTAS_DA_AUTORIZACAO_SO_COM_FORMULARIO: ReadonlySet<string> = new Set(["ig_autorizar_respostas", "ig_responder_dms_autorizado", "ig_responder_comentarios_autorizado", "ig_responder_privado_autorizado"]);
 
 /** A ferramenta some de `tools/list` e responde "Bloqueado" num app sem formulário? (as onze e as duas da autorização) */
-export const escondidaSemFormulario = (nome: string): boolean => FERRAMENTAS_ESCONDIDAS_SEM_FORMULARIO.has(nome) || FERRAMENTAS_DA_AUTORIZACAO_SO_COM_FORMULARIO.has(nome) || FERRAMENTAS_DE_CONFIGURACAO_SO_COM_FORMULARIO.has(nome);
+export const escondidaSemFormulario = (nome: string): boolean => FERRAMENTAS_ESCONDIDAS_SEM_FORMULARIO.has(nome) || FERRAMENTAS_DA_AUTORIZACAO_SO_COM_FORMULARIO.has(nome) || FERRAMENTAS_DE_CONFIGURACAO_SO_COM_FORMULARIO.has(nome) || FERRAMENTAS_DE_REGRAS_SO_COM_FORMULARIO.has(nome);
 
 /** A escrita que abre formulário e não tem cartão nem janela do Mac: o lote e a autorização. */
-export const soComFormulario = (nome: string): boolean => FERRAMENTAS_SO_COM_FORMULARIO.has(nome) || nome === "ig_autorizar_respostas" || FERRAMENTAS_DE_CONFIGURACAO_SO_COM_FORMULARIO.has(nome);
+export const soComFormulario = (nome: string): boolean => FERRAMENTAS_SO_COM_FORMULARIO.has(nome) || nome === "ig_autorizar_respostas" || FERRAMENTAS_DE_CONFIGURACAO_SO_COM_FORMULARIO.has(nome) || FERRAMENTAS_DE_REGRAS_SO_COM_FORMULARIO.has(nome) || FERRAMENTAS_COM_FORMULARIO_SO_AO_RETOMAR.has(nome);
 
-const ROTULO_SO_COM_FORMULARIO: Readonly<Record<string, string>> = { ig_responder_lote: "responder em lote", ig_autorizar_respostas: "autorizar respostas em massa", ig_responder_dms_autorizado: "responder em massa com autorização", ig_responder_comentarios_autorizado: "responder comentários em massa com autorização", ig_responder_privado_autorizado: "responder no privado em massa com autorização", ig_definir_ice_breakers: "definir as perguntas de abertura (ice breakers)", ig_apagar_ice_breakers: "apagar as perguntas de abertura (ice breakers)", ig_definir_menu: "definir o menu fixo", ig_apagar_menu: "apagar o menu fixo", ig_criar_boas_vindas: "criar uma mensagem de boas-vindas", ig_editar_boas_vindas: "editar uma mensagem de boas-vindas", ig_apagar_boas_vindas: "apagar uma mensagem de boas-vindas" };
+const ROTULO_SO_COM_FORMULARIO: Readonly<Record<string, string>> = { ig_responder_lote: "responder em lote", ig_autorizar_respostas: "autorizar respostas em massa", ig_responder_dms_autorizado: "responder em massa com autorização", ig_responder_comentarios_autorizado: "responder comentários em massa com autorização", ig_responder_privado_autorizado: "responder no privado em massa com autorização", ig_definir_ice_breakers: "definir as perguntas de abertura (ice breakers)", ig_apagar_ice_breakers: "apagar as perguntas de abertura (ice breakers)", ig_definir_menu: "definir o menu fixo", ig_apagar_menu: "apagar o menu fixo", ig_criar_boas_vindas: "criar uma mensagem de boas-vindas", ig_editar_boas_vindas: "editar uma mensagem de boas-vindas", ig_apagar_boas_vindas: "apagar uma mensagem de boas-vindas", ig_criar_regra: "criar uma regra de resposta automática", ig_editar_regra: "editar uma regra de resposta automática", ig_apagar_regra: "apagar uma regra de resposta automática", ig_enviar_token_ao_webhook: "enviar o token do Instagram ao webhook", ig_pausar_regras: "religar as respostas automáticas" };
 
 /** Pasta padrão da extensão no Mac, a partir da pasta do usuário. */
 export const PASTA_DA_EXTENSAO_NO_MAC = "Library/Application Support/Claude/Claude Extensions/local.mcpb.thales-laray.instagram-mcp";

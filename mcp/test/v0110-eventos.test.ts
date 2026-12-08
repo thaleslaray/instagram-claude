@@ -409,6 +409,8 @@ describe("0.11.0: endereço e token do webhook", () => {
 function cofresFalsos(inicial: Record<string, string> = {}, falhaAoGravar = false) {
   const keychain = new Map(Object.entries(inicial));
   let arquivoWindows: string | null = null;
+  // 0.12.0: o segredo de administração tem o arquivo dele (webhook-admin-secret.dpapi), separado do token.
+  let arquivoAdminWindows: string | null = null;
   const chamadas: Array<{ comando: string; args: readonly string[]; entrada?: string | undefined }> = [];
   const executar: Executor = async (comando, args, entrada) => {
     chamadas.push({ comando, args, entrada });
@@ -425,16 +427,19 @@ function cofresFalsos(inicial: Record<string, string> = {}, falhaAoGravar = fals
     }
     if (comando === "powershell.exe") {
       const roteiro = String(args[args.length - 1]);
+      const doAdmin = roteiro.includes("webhook-admin-secret");
       if (roteiro.includes("ReadToEnd")) {
         if (falhaAoGravar) return { codigo: 1, stdout: "", stderr: "" };
-        arquivoWindows = (entrada ?? "").trim();
+        if (doAdmin) arquivoAdminWindows = (entrada ?? "").trim();
+        else arquivoWindows = (entrada ?? "").trim();
         return { codigo: 0, stdout: "", stderr: "" };
       }
-      return arquivoWindows === null ? { codigo: 44, stdout: "", stderr: "" } : { codigo: 0, stdout: arquivoWindows, stderr: "" };
+      const guardado = doAdmin ? arquivoAdminWindows : arquivoWindows;
+      return guardado === null ? { codigo: 44, stdout: "", stderr: "" } : { codigo: 0, stdout: guardado, stderr: "" };
     }
     return { codigo: 127, stdout: "", stderr: "" };
   };
-  return { executar, keychain, chamadas, windows: () => arquivoWindows };
+  return { executar, keychain, chamadas, windows: () => arquivoWindows, windowsAdmin: () => arquivoAdminWindows };
 }
 
 const saiu = (chamadas: Array<{ comando: string; args: readonly string[] }>): string => chamadas.map((c) => `${c.comando} ${c.args.join(" ")}`).join("\n");
@@ -488,7 +493,8 @@ describe("0.11.0: resolver a configuração do webhook", () => {
     await c.executar("powershell.exe", ["-Command", "ReadToEnd"], TOKEN); // grava no arquivo falso
     const r = await resolverWebhook({ executar: c.executar, env: {}, plataforma: "win32", caminhoConfiguracao, caminhoTokenWindows: "C:\\x\\webhook-token.dpapi" });
     assert.deepEqual(r, { estado: "ok", url: URL_DO_WORKER, token: TOKEN });
-    assert.match(String(c.chamadas.at(-1)!.args.at(-1)), /webhook-token\.dpapi/);
+    assert.ok(c.chamadas.some((x) => /webhook-token\.dpapi/.test(String(x.args.at(-1)))), "leu o arquivo do token do webhook");
+    assert.ok(!c.chamadas.some((x) => /[\\/]token\.dpapi/.test(String(x.args.at(-1)))), "nunca o do token do Instagram");
   });
 
   it("sem endereço guardado o Keychain nem é consultado, e lerGuardado:false não lê arquivo nenhum", async () => {

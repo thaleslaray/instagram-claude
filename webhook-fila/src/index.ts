@@ -3,41 +3,25 @@
 // - POST / e /webhook  : confere a assinatura X-Hub-Signature-256 (HMAC-SHA256 do corpo bruto com o APP_SECRET), tira os
 //                        eventos úteis (eventos.ts) e guarda na fila (Durable Object com SQLite, dedupe, 7 dias);
 // - GET  /pull         : o conector puxa os eventos novos (?after=<id>&limite=<n>), com `Authorization: Bearer <RELAY_TOKEN>`.
+// - 0.12.0: depois do 200, `ctx.waitUntil` roda as regras de resposta automática (motor.ts) e as rotas de administração delas
+//   (admin.ts: /estado, /regras, /pausa, /disparos, /token), todas com Bearer + assinatura HMAC.
 // O texto das DMs nunca vai para o log.
 
+import { ehRotaDeAdmin, tratarAdmin } from "./admin.ts";
+import { assinaturaValida, iguaisConstante } from "./cripto.ts";
 import { extrairEventos } from "./eventos.ts";
-import type { Env, NovoEvento } from "./tipos.ts";
+import { agoraDe, processarEventos } from "./motor.ts";
+import type { EventoInserido } from "./repositorio.ts";
+import type { ContextoDeExecucao, Env, NovoEvento } from "./tipos.ts";
 
 export { Fila } from "./fila.ts";
+export { assinaturaValida, iguaisConstante };
 export type { Env } from "./tipos.ts";
-
-const enc = new TextEncoder();
-
-function hex(buf: ArrayBuffer): string {
-  return [...new Uint8Array(buf)].map((b) => b.toString(16).padStart(2, "0")).join("");
-}
-
-/** Comparação em tempo constante: tira o SHA-256 dos dois lados (tamanho fixo) e faz XOR. */
-export async function iguaisConstante(a: string, b: string): Promise<boolean> {
-  const [ha, hb] = await Promise.all([crypto.subtle.digest("SHA-256", enc.encode(a)), crypto.subtle.digest("SHA-256", enc.encode(b))]);
-  const x = new Uint8Array(ha);
-  const y = new Uint8Array(hb);
-  let diff = 0;
-  for (let i = 0; i < x.length; i++) diff |= x[i]! ^ y[i]!;
-  return diff === 0;
-}
-
-export async function assinaturaValida(segredo: string | undefined, corpo: string, cabecalho: string | null): Promise<boolean> {
-  if (!segredo || !cabecalho || !cabecalho.startsWith("sha256=")) return false;
-  const chave = await crypto.subtle.importKey("raw", enc.encode(segredo), { name: "HMAC", hash: "SHA-256" }, false, ["sign"]);
-  const esperado = `sha256=${hex(await crypto.subtle.sign("HMAC", chave, enc.encode(corpo)))}`;
-  return iguaisConstante(esperado, cabecalho.toLowerCase());
-}
 
 const ehRaizOuWebhook = (caminho: string): boolean => caminho === "/" || caminho === "/webhook";
 
 export default {
-  async fetch(req: Request, env: Env): Promise<Response> {
+  async fetch(req: Request, env: Env, ctx?: ContextoDeExecucao): Promise<Response> {
     const url = new URL(req.url);
     const fila = (): ReturnType<Env["FILA"]["get"]> => env.FILA.get(env.FILA.idFromName("principal"));
 
@@ -66,12 +50,18 @@ export default {
         return new Response("EVENT_RECEIVED", { status: 200 });
       }
       if (eventos.length > 0) {
-        const r = await fila().fetch("https://fila/inserir", { method: "POST", body: JSON.stringify(eventos) });
-        const { novos } = (await r.json()) as { novos: number };
+        const r = await fila().fetch("https://fila/inserir", { method: "POST", headers: { "x-agora": String(agoraDe(env)) }, body: JSON.stringify(eventos) });
+        const { novos, inseridos } = (await r.json()) as { novos: number; inseridos: EventoInserido[] };
         // Só contagem e tipos: nunca texto, título, payload nem quem escreveu.
         const porTipo: Record<string, number> = {};
         for (const e of eventos) porTipo[e.tipo] = (porTipo[e.tipo] ?? 0) + 1;
         console.log(`webhook: ${eventos.length} evento(s), ${novos} novo(s) ${JSON.stringify(porTipo)}`);
+        // As regras de resposta automática rodam DEPOIS do 200: a Meta exige resposta rápida (só os eventos novos; o reenvio não dispara de novo).
+        if (inseridos.length > 0) {
+          const trabalho = processarEventos(env, fila(), inseridos);
+          if (ctx?.waitUntil) ctx.waitUntil(trabalho);
+          else await trabalho;
+        }
       }
       return new Response("EVENT_RECEIVED", { status: 200 });
     }
@@ -84,6 +74,8 @@ export default {
       const r = await fila().fetch(`https://fila/pull${url.search}`);
       return new Response(r.body, { status: r.status, headers: { "content-type": "application/json", "cache-control": "no-store" } });
     }
+
+    if (ehRotaDeAdmin(url.pathname)) return tratarAdmin(req, url, env, fila(), agoraDe(env));
 
     return new Response("nao encontrado", { status: 404 });
   },
