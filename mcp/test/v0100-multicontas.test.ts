@@ -417,7 +417,7 @@ describe("0.10.0: as ferramentas com várias contas", () => {
       const r = await chamar(c, "ig_responder_dm", { usuario_id: PESSOA_FILIAL, texto: "Oi, Beltrana!", conta: "@filial_sul" });
       assert.ok(!r.isError, textoDe(r));
       assert.equal(formularios.length, 1);
-      assert.equal(formularios[0]!.message, "No @filial_sul (Portfólio da Ana): Responder @beltrana por DM.");
+      assert.equal(formularios[0]!.message, "No @filial_sul: Responder @beltrana por DM.");
       assert.deepEqual(Object.fromEntries(Object.entries(formularios[0]!.requestedSchema.properties).map(([k, p]) => [k, p.title])), { texto: "Mensagem" });
       const envio = m.graphFalsa.pedidos.find((p) => p.metodo === "POST" && p.caminho === `/${FILIAL.id}/messages`);
       assert.ok(envio, "a DM saiu pela rota da filial");

@@ -214,10 +214,10 @@ export class RegistroDeContas {
     return this.clientes[t.ref] || t.usuario || `token ${t.posicao}`;
   }
 
-  /** O nome do cliente da conta, só quando há um nome de verdade (dado pelo dono ou vindo da Meta); senão null. */
+  /** O nome do cliente da conta, só quando o dono deu um nome na página; senão null (o nome técnico do usuário do sistema da Meta não vai para formulário nem resultado). */
   clienteDaConta(c: ContaDoRegistro): string | null {
     const t = this.tokens[c.indiceDoToken];
-    return t ? this.clientes[t.ref] || t.usuario || null : null;
+    return t ? this.clientes[t.ref] || null : null;
   }
 
   primeira(): ContaDoRegistro | undefined {

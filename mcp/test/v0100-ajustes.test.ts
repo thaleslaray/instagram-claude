@@ -11,7 +11,7 @@ import { descobertaDoContexto, descobrirContas, RegistroDeContas, resolverConta 
 import { abrirPaginaDeContas } from "../src/pagina-de-contas.ts";
 import { esquecerSegredos } from "../src/segredos.ts";
 import { instrucoes } from "../src/servidor.ts";
-import { lerClientes } from "../src/sincronia.ts";
+import { gravarCliente, lerClientes } from "../src/sincronia.ts";
 import { refDoToken } from "../src/tokens-extras.ts";
 import { montar, type Montagem } from "./ajuda.ts";
 import { chamar, conectarComFormulario, textoDe, type Cliente, type FormularioPedido, type RespostaDoDono } from "./formulario-ajuda.ts";
@@ -77,6 +77,7 @@ describe("0.10.0 (ajustes): conta, formulário, descoberta e cliente", () => {
 
   describe("1. cada resultado diz de qual conta é", () => {
     it("uma leitura com 2 contas traz `conta` e `cliente` no topo do structuredContent e do JSON em texto", async () => {
+      gravarCliente(refDoToken(T1), "Portfólio da Ana", m.caminhoConfiguracao);
       await ligar(DUAS);
       m.graphFalsa.rota("GET", `/${FILIAL.id}/media`, { corpo: { data: [] } });
       const { c } = await cliente();
@@ -105,6 +106,7 @@ describe("0.10.0 (ajustes): conta, formulário, descoberta e cliente", () => {
     });
 
     it("uma escrita com 2 contas traz `conta` no resultado final", async () => {
+      gravarCliente(refDoToken(T1), "Portfólio da Ana", m.caminhoConfiguracao);
       await ligar(DUAS);
       rotasDeDm(FILIAL, PESSOA_FILIAL, "beltrana", "convFilial");
       const { c } = await cliente((f) => ({ acao: "aceitar", conteudo: { texto: String(f.requestedSchema.properties.texto?.default ?? "") } }));
@@ -112,6 +114,27 @@ describe("0.10.0 (ajustes): conta, formulário, descoberta e cliente", () => {
       assert.ok(!r.isError, textoDe(r));
       assert.equal(r.structuredContent!.conta, "@filial_sul");
       assert.equal(r.structuredContent!.cliente, "Portfólio da Ana");
+    });
+
+    it("sem nome dado pelo dono, o resultado não traz `cliente` (o usuário do sistema da Meta não vale)", async () => {
+      await ligar(DUAS);
+      m.graphFalsa.rota("GET", `/${FILIAL.id}/media`, { corpo: { data: [] } });
+      const { c } = await cliente();
+      const r = await chamar(c, "ig_listar_midias", { conta: "@filial_sul" });
+      assert.ok(!r.isError, textoDe(r));
+      assert.equal(r.structuredContent!.conta, "@filial_sul");
+      assert.ok(!("cliente" in r.structuredContent!));
+      assert.ok(!("cliente" in (JSON.parse(textoDe(r)) as Record<string, unknown>)));
+    });
+
+    it("sem nome dado pelo dono, o formulário começa com \"No @conta: \" (sem parênteses)", async () => {
+      await ligar(DUAS);
+      rotasDeDm(FILIAL, PESSOA_FILIAL, "beltrana", "convFilial");
+      const { c, formularios } = await cliente((f) => ({ acao: "aceitar", conteudo: { texto: String(f.requestedSchema.properties.texto?.default ?? "") } }));
+      const r = await chamar(c, "ig_responder_dm", { usuario_id: PESSOA_FILIAL, texto: "Oi, Beltrana!", conta: "@filial_sul" });
+      assert.ok(!r.isError, textoDe(r));
+      assert.equal(formularios[0]!.message, "No @filial_sul: Responder @beltrana por DM.");
+      assert.ok(!("cliente" in r.structuredContent!));
     });
 
     it("as instruções dizem de `conta` no resultado, do formulário que pergunta e do limite de 10 contas", () => {
@@ -125,6 +148,7 @@ describe("0.10.0 (ajustes): conta, formulário, descoberta e cliente", () => {
 
   describe("2. escrita sem conta: o dono escolhe no formulário", () => {
     it("abre \"Em qual conta?\" com um campo `conta` de escolha única (os @, sem padrão); escolhida a segunda, envia por ela com o formulário \"No @conta (Cliente):\"", async () => {
+      gravarCliente(refDoToken(T1), "Portfólio da Ana", m.caminhoConfiguracao);
       await ligar(DUAS);
       rotasDeDm(LOJA, "17841400000001111", "fulano", "convLoja");
       rotasDeDm(FILIAL, PESSOA_FILIAL, "beltrana", "convFilial");
