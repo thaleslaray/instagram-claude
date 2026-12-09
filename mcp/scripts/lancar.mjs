@@ -318,6 +318,20 @@ async function conferirPublicado(versao) {
   }
 }
 
+/**
+ * Põe a versão nova no topo do CHANGELOG.md da raiz (logo antes da primeira "## v"), com a data de hoje e as mesmas notas da
+ * release. Assim o changelog do repositório nunca fica para trás das releases do GitHub.
+ */
+export function acrescentarAoChangelog(caminho, tag, notas, hoje = new Date()) {
+  const data = `${hoje.getFullYear()}-${String(hoje.getMonth() + 1).padStart(2, "0")}-${String(hoje.getDate()).padStart(2, "0")}`;
+  const entrada = `## ${tag} (${data})\n\n${notas.trim()}\n\n`;
+  const atual = existsSync(caminho) ? readFileSync(caminho, "utf8") : "# Changelog\n\n";
+  if (atual.includes(`## ${tag} (`)) throw new Falha(`o CHANGELOG.md já tem ${tag}. Nada foi commitado nem publicado.`);
+  const i = atual.indexOf("\n## v");
+  const novo = i === -1 ? `${atual.trimEnd()}\n\n${entrada}` : `${atual.slice(0, i + 1)}${entrada}${atual.slice(i + 1)}`;
+  writeFileSync(caminho, novo);
+}
+
 async function publicar(versao, notas) {
   exigirVersaoNova(versao);
   if (!notas || !notas.trim()) throw new Falha('--notas é obrigatório: npm run lancar -- publicar X.Y.Z --notas "o que mudou"');
@@ -339,8 +353,16 @@ async function publicar(versao, notas) {
   const mensagem = `${tag}: ${primeiraLinha}`;
   let desfazer = "nada foi alterado";
   try {
+    passo("Changelog");
+    const changelog = join(RAIZ, "CHANGELOG.md");
+    if (simular) console.log(`  (simular) acrescentaria "## ${tag}" no topo do CHANGELOG.md`);
+    else {
+      acrescentarAoChangelog(changelog, tag, notas);
+      console.log(`  ${tag} no topo do CHANGELOG.md`);
+      desfazer = "git checkout -- CHANGELOG.md   (só o changelog mudou)";
+    }
     passo("Commit, tag, push e release");
-    externo("git", ["add", ...ARQUIVOS_DA_VERSAO], { escreve: true });
+    externo("git", ["add", ...ARQUIVOS_DA_VERSAO, "CHANGELOG.md"], { escreve: true });
     externo("git", ["commit", "-m", mensagem], { escreve: true });
     desfazer = `git reset --soft HEAD~1   (o commit ainda não foi enviado)`;
     externo("git", ["tag", "-a", tag, "-m", tag], { escreve: true });
