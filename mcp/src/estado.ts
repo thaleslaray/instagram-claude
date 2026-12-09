@@ -34,6 +34,8 @@ export interface EstadoDoToken {
   perfil: string;
   grupos_so_leitura: string[];
   problemas: string[];
+  /** Conta que aparece em mais de um token: normal numa agência, por isso não derruba `saudavel`. */
+  avisos: string[];
   /** 0.8.1: só na cópia da extensão: o token do campo está no cofre do computador, onde a aba Code o procura? */
   keychain_sincronizado?: boolean;
   /** Só quando a sincronia falhou: a aba Code pode não achar o token. */
@@ -50,6 +52,7 @@ export type ContextoDoEstado = Pick<Contexto, "config" | "graph" | "cofre" | "co
 export async function verificarEstado(ctx: ContextoDoEstado, politica: Politica, signal?: AbortSignal): Promise<EstadoDoToken> {
   const opcoes = signal ? { signal } : {};
   const problemas: string[] = [];
+  const avisos: string[] = [];
   let tokenCadastrado = false;
   try {
     tokenCadastrado = (await ctx.cofre.ler(CONTA_TOKEN)) !== null;
@@ -107,7 +110,7 @@ export async function verificarEstado(ctx: ContextoDoEstado, politica: Politica,
       }
       if (permissoes === null) permissoes = doToken.permissoes;
     }
-    for (const r of ctx.contas.repetidas) problemas.push(`A conta ${r.arroba ? `@${r.arroba}` : r.id} aparece nos tokens ${r.token_mantido} e ${r.token_ignorado}: vale o token ${r.token_mantido}.`);
+    for (const r of ctx.contas.repetidas) avisos.push(`A conta ${r.arroba ? `@${r.arroba}` : r.id} aparece nos tokens ${r.token_mantido} e ${r.token_ignorado}: vale o token ${r.token_mantido}.`);
   }
   const sincronia = (await ctx.sincronia) ?? null;
   return {
@@ -121,5 +124,6 @@ export async function verificarEstado(ctx: ContextoDoEstado, politica: Politica,
     perfil: politica.perfil,
     grupos_so_leitura: [...politica.soLeitura].sort(),
     problemas,
+    avisos,
   };
 }

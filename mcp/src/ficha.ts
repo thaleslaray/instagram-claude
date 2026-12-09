@@ -2,7 +2,7 @@
 // `contas/<id>/ficha.md`, ao lado dos outros arquivos da conta. Quem cuida de vários clientes lê a ficha antes de escrever por uma conta
 // (ig_ficha) e segue. Sem formulário: é uma nota local, não muda nada na Meta.
 
-import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, renameSync, rmdirSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { pastaDaConta } from "./config.ts";
 import type { Contexto } from "./contexto.ts";
@@ -33,6 +33,12 @@ export function gravarFicha(base: Contexto, contaId: string, texto: string): num
   const caminho = caminhoDaFicha(base, contaId);
   if (texto.trim() === "") {
     if (existsSync(caminho)) rmSync(caminho, { force: true });
+    // A pasta da conta fica só se tiver outra coisa dentro (rmdir recusa pasta cheia).
+    try {
+      rmdirSync(dirname(caminho));
+    } catch {
+      /* cheia ou já não existe */
+    }
     return 0;
   }
   mkdirSync(dirname(caminho), { recursive: true, mode: 0o700 });

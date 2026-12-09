@@ -29,6 +29,7 @@ const EstadoSchema = z.object({
   perfil: z.string().describe("Perfil de ferramentas ativo (IG_PERFIL)"),
   grupos_so_leitura: z.array(z.string()),
   problemas: z.array(z.string()),
+  avisos: z.array(z.string()).describe("Coisas que não são defeito, como a mesma conta em mais de um token; não mudam `saudavel`"),
   keychain_sincronizado: z.boolean().optional().describe("Só na cópia da extensão: o token do campo está guardado no cofre do computador (Keychain no Mac, arquivo cifrado no Windows), onde a aba Code o procura"),
   aviso_keychain: z.string().optional().describe("Só quando a gravação falhou: a aba Code pode não achar o token"),
   este_app: z

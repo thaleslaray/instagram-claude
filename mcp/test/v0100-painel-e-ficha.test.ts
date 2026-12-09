@@ -2,7 +2,7 @@
 // Tudo contra a Graph falsa em 127.0.0.1, cofre em memória, relógio falso e pasta temporária: nada toca a Meta, o Keychain nem a pasta de dados.
 
 import assert from "node:assert/strict";
-import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { afterEach, beforeEach, describe, it } from "node:test";
@@ -286,7 +286,19 @@ describe("0.10.0 (agência): ig_painel e ig_ficha", () => {
       const apagada = await chamar(c, "ig_ficha", { conta: "@lojadaana", acao: "gravar", texto: "" });
       assert.match((apagada.structuredContent as { frase: string }).frase, /apagada/);
       assert.ok(!existsSync(caminho));
+      assert.ok(!existsSync(dirname(caminho)), "a pasta da conta, vazia, também some");
       assert.equal(formularios.length, 0, "nenhum formulário");
+    });
+
+    it("apagar a ficha não mexe na pasta da conta quando há outro arquivo nela", async () => {
+      await ligar(TRES, { [refDoToken(T1)]: "Loja da Ana" });
+      const { c } = await cliente();
+      await chamar(c, "ig_ficha", { conta: "@lojadaana", acao: "gravar", texto: "Trata por você." });
+      const pastaDaConta = join(dirname(m.caminhoConfiguracao), "contas", LOJA.id);
+      writeFileSync(join(pastaDaConta, "outro.json"), "{}");
+      await chamar(c, "ig_ficha", { conta: "@lojadaana", acao: "gravar", texto: "" });
+      assert.ok(!existsSync(join(pastaDaConta, "ficha.md")));
+      assert.ok(existsSync(join(pastaDaConta, "outro.json")), "a pasta com outro arquivo fica");
     });
 
     it("a ficha é de cada conta: gravar numa não mexe na outra", async () => {

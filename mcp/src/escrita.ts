@@ -361,9 +361,10 @@ export function camposDoFormulario(previa: Previa, edicao: EdicaoDeTexto<unknown
   }
   // Ação sem volta (apagar): a caixa começa desmarcada (aceitar sem marcar não faz nada). As outras: aceitar já confirma.
   const semVolta = previa.irreversivel === true;
+  // `campo` com `quem` é o título do campo de TEXTO ("Mensagem"); na caixa de confirmação sem esse campo (cartão), vale o texto do botão.
   return {
     type: "object",
-    properties: { confirmo: { type: "boolean", title: previa.formulario?.campo ?? (semVolta ? `Sim: ${previa.botao.toLowerCase()} (não tem volta)` : previa.botao), default: !semVolta } },
+    properties: { confirmo: { type: "boolean", title: (previa.formulario?.quem === undefined ? previa.formulario?.campo : undefined) ?? (semVolta ? `Sim: ${previa.botao.toLowerCase()} (não tem volta)` : previa.botao), default: !semVolta } },
     required: ["confirmo"],
   };
 }

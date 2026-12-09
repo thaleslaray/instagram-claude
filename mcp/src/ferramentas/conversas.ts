@@ -86,6 +86,8 @@ export function registrarConversas(server: McpServer, _base: Contexto): void {
             id: z.string(),
             updated_time: z.string().optional(),
             participantes: z.array(ParticipanteSchema),
+            participante: z.null().optional().describe("Só quando o perfil da outra pessoa não está disponível (apagado): a conversa veio só com a conta"),
+            frase: z.string().optional().describe("Só junto de `participante: null`: por que não dá para responder"),
             ultima_da_pessoa: z.string().optional().describe("Só com `sem_resposta`: quando a pessoa escreveu a última mensagem (ISO UTC)"),
             responder_ate: z.string().optional().describe("Só com `sem_resposta`: até quando dá para responder (ISO UTC)"),
           }),
@@ -99,7 +101,12 @@ export function registrarConversas(server: McpServer, _base: Contexto): void {
     },
     async (args, mcp, ctx) => {
       const opcoes = { signal: mcp.mcpReq.signal };
-      const resumo = (c: ConversaCrua) => ({ id: c.id, ...(c.updated_time ? { updated_time: c.updated_time } : {}), participantes: participantes(c.participants) });
+      const resumo = (c: ConversaCrua) => {
+        const lista = participantes(c.participants);
+        // Perfil apagado ou que a Meta não mostra: a conversa vem só com a conta. Marcada, para ninguém tentar responder a "ninguém".
+        const semOutro = !lista.some((p) => p.id !== ctx.config.contaId);
+        return { id: c.id, ...(c.updated_time ? { updated_time: c.updated_time } : {}), participantes: lista, ...(semOutro ? { participante: null, frase: "Perfil indisponível: a pessoa apagou a conta ou a Meta não a mostra. Não dá para responder esta conversa." } : {}) };
+      };
 
       if (args.sem_resposta === true && args.usuario !== undefined) throw new Error("`sem_resposta` não vale junto com `usuario`: use um dos dois.");
       if (args.usuario !== undefined) {

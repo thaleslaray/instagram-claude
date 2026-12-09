@@ -313,7 +313,8 @@ describe("0.10.0: as ferramentas com várias contas", () => {
       assert.match(e.tokens[2]!.motivo, /./);
       assert.equal(e.saudavel, false);
       assert.ok(e.problemas.some((p) => /^token 3: /.test(p)));
-      assert.ok(e.problemas.some((p) => /aparece nos tokens 1 e 2/.test(p)));
+      assert.ok(!e.problemas.some((p) => /aparece nos tokens/.test(p)), "conta repetida não é problema");
+      assert.ok((e as unknown as { avisos: string[] }).avisos.some((p) => /aparece nos tokens 1 e 2/.test(p)));
       assert.equal(e.conta.username, "lojadaana");
       semTokenNoTexto(r);
     });

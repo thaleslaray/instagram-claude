@@ -158,7 +158,7 @@ export function registrarConta(server: McpServer, base: Contexto): void {
       }
       const total = registro.contas.length;
       const cabecalho =
-        busca !== "" ? `${lidas.length} de ${total} contas combinam com "${args.busca}"${lidas.length > 0 ? `: ${listaDeContas(escolhidas)}` : ""}.` : lidas.length === 0 ? "Nenhuma conta disponível." : `${lidas.length === 1 ? "1 conta conectada" : `${lidas.length} contas conectadas`}: ${listaDeContas(registro.contas)}.`;
+        busca !== "" ? `${lidas.length} de ${total} ${lidas.length === 1 ? "conta combina" : "contas combinam"} com "${args.busca}"${lidas.length > 0 ? `: ${listaDeContas(escolhidas)}` : ""}.` : lidas.length === 0 ? "Nenhuma conta disponível." : `${lidas.length === 1 ? "1 conta conectada" : `${lidas.length} contas conectadas`}: ${listaDeContas(registro.contas)}.`;
       const frase = [cabecalho, ...blocos, ...tokensFora.map((t) => `${t.token}${t.usuario ? ` (${t.usuario})` : ""} ficou fora: ${t.motivo}`), ...(aviso ? [aviso] : [])].join("\n");
       return respostaJson({ contas: lidas, tokens_fora: tokensFora, repetidas, ...(aviso ? { aviso } : {}), frase });
     },

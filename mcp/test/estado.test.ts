@@ -62,6 +62,7 @@ describe("ig_estado_do_token", () => {
       perfil: "atendimento",
       grupos_so_leitura: [],
       problemas: [],
+      avisos: [],
     });
     assert.ok(!JSON.stringify(r).includes(TOKEN_TESTE));
   });
