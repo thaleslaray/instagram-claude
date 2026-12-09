@@ -13,6 +13,7 @@ import { CAMPOS_DE_HORA, comHorasLocais, fusoDaMaquina } from "./fuso.ts";
 import { fecharPreviaDoPedido } from "./previa-visual.ts";
 import { arrobaOuId, derivarContexto, escolherConta, rotuloDaConta, type ContaDoRegistro, type RegistroDeContas } from "./contas.ts";
 import { idDoEstadoDoFormulario, type RetornoDoFormulario } from "./confirmacao.ts";
+import { conferirDonoDoObjeto } from "./dono.ts";
 import type { Contexto } from "./contexto.ts";
 import { escondidaSemFormulario, executarEscrita, soComFormulario, ferramentaTemFormulario, mensagemSemFormulario, responderFormulario, URI_TELA, type Escrever, type EscreverBase } from "./escrita.ts";
 import { limpar } from "./segredos.ts";
@@ -414,6 +415,15 @@ function registrar<Entrada extends StandardSchemaWithJSON, Saida extends Standar
           if (!escolhida) throw new Error("A conta escolhida não está entre as opções. Nada foi feito.");
         } else throw new Error(e.erro);
         daChamada = derivarContexto(base, escolhida!);
+      }
+      // 0.10.1: o objeto (mídia ou comentário) é da conta pedida? Leitura de objeto de outra conta conectada sai com o rótulo da dona; escrita é recusada.
+      // A volta de um formulário já foi conferida na chamada que o abriu.
+      if (escolhida && !(escritaComFormulario && retorno?.estado !== undefined && !ehEstadoDaEscolha(retorno.estado))) {
+        const dona = await conferirDonoDoObjeto(base, daChamada, nome, args, escolhida, mcp.mcpReq.signal);
+        if (dona) {
+          escolhida = dona;
+          daChamada = derivarContexto(base, dona);
+        }
       }
       const resultado = await manipulador(args, mcp, daChamada);
       if (escolhida && escritaComFormulario) lembrarConta(base, resultado, escolhida);
