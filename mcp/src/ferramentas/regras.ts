@@ -61,7 +61,7 @@ const DESCRICAO_DAS_CONTAS = "Para quais contas a regra vale: o @, o ID ou o nom
 
 const listaDeNomes = (nomes: readonly string[]): string => (nomes.length > 1 ? `${nomes.slice(0, -1).join(", ")} e ${nomes.at(-1)}` : (nomes[0] ?? ""));
 
-const AVISO_DO_TOKEN = "O Worker guarda uma cópia cifrada de cada token para responder com o Mac desligado: ative a verificação em duas etapas (2FA) na conta da Cloudflare, porque quem entra nela e conhece o ADMIN_SECRET manda DM por estas contas.";
+const AVISO_DO_TOKEN = "O Worker guarda uma cópia cifrada de cada token para responder com o Mac desligado: ative a verificação em duas etapas (2FA) na conta da Cloudflare, porque quem entra nela e conhece a senha de administração do Worker manda DM por estas contas.";
 
 export function registrarRegras(server: McpServer, _base: Contexto): void {
   const opcoes = (ctx: Contexto, signal?: AbortSignal) => ({ ...(ctx.webhook?.fetch ? { fetch: ctx.webhook.fetch } : {}), ...(signal ? { signal } : {}) });
@@ -125,7 +125,7 @@ export function registrarRegras(server: McpServer, _base: Contexto): void {
       if (lista.pausado) avisos.push("As regras estão PAUSADAS em todas as contas: nenhuma responde até religar (ig_pausar_regras com pausar false, pelo formulário).");
       else if (pausadas.length > 0) avisos.push(`As regras de ${listaDeNomes(pausadas)} estão PAUSADAS: religue com ig_pausar_regras (pausar false, com a conta, pelo formulário).`);
       if (!estado.token.presente) avisos.push("O Worker ainda não tem os tokens do Instagram: nenhuma regra consegue responder (só marcar). Peça \"manda os tokens para o Worker\" (ferramenta ig_enviar_token_ao_webhook).");
-      else if (estado.token.renovado_ilegivel) avisos.push("O Worker tem token que não abre com o ADMIN_SECRET dele: envie os tokens de novo com ig_enviar_token_ao_webhook.");
+      else if (estado.token.renovado_ilegivel) avisos.push("O Worker tem token que não abre com a senha de administração dele (a senha mudou): peça \"manda os tokens para o Worker\" (ferramenta ig_enviar_token_ao_webhook).");
       if (estado.multicontas === true && estado.token.presente) {
         const noWorker = new Set((estado.contas ?? []).map((c) => c.id));
         const fora = ctx.contas.contas.filter((c) => !noWorker.has(c.id));

@@ -81,7 +81,7 @@ export function normalizarEnderecoDoWebhook(texto: string): { ok: true; url: str
 export function conferirSegredoDeAdminDoWebhook(segredo: string): string | null {
   return PADRAO_TOKEN_DO_WEBHOOK.test(segredo)
     ? null
-    : "O segredo de administração do webhook deve ter de 16 a 200 caracteres, só letras, números, ponto, hífen e sublinhado (sem espaço nem aspas). Gere um com `openssl rand -hex 32` e use o mesmo valor no ADMIN_SECRET do Worker.";
+    : "O segredo de administração do webhook deve ter de 16 a 200 caracteres, só letras, números, ponto, hífen e sublinhado (sem espaço nem aspas). Use a mesma senha de administração que o Worker guarda (a skill instagram-app-meta ensina a criar).";
 }
 
 /** O token do webhook: só letras, números, ponto, hífen e sublinhado, de 16 a 200 (é o que o `openssl rand -hex 24` gera). */
