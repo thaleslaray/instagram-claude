@@ -7,6 +7,7 @@
 
 import { cifrar, decifrar, hmacHex, iguaisConstante, mensagemDaAssinaturaAdmin } from "./cripto.ts";
 import { limiteGlobalDe, versaoDaGraph } from "./motor.ts";
+import { VERSAO_DO_WORKER } from "./versao.ts";
 import type { Env, PecaDaFila } from "./tipos.ts";
 
 const JANELA_DE_5_MIN_MS = 5 * 60 * 1000;
@@ -74,6 +75,8 @@ async function estado(env: Env, fila: PecaDaFila, agora: number): Promise<Respon
     else if (e.token) token = { presente: false, origem: null, gravado_em: null, renovado_ilegivel: true };
   }
   return resposta({
+    // A versão deste Worker, igual à do conector que o publicou: o conector avisa se o Worker estiver atrasado (Worker de antes da 0.11.1 não tem o campo).
+    versao: VERSAO_DO_WORKER,
     // Os conectores de antes das várias contas não leem este campo: com ele, o conector novo sabe que este Worker entende `contas`.
     multicontas: true,
     // O conector que vai agendar confere este campo: um Worker de antes do agendamento não o tem (e não tem as rotas /agendamentos).
