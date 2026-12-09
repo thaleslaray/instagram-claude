@@ -8,7 +8,7 @@ Regra de ouro: **publicar, responder e apagar nunca acontecem direto, e só exis
 
 | Área | Ferramentas |
 |---|---|
-| Conta | `ig_conta`, `ig_estado_do_token` |
+| Conta | `ig_conta`, `ig_estado_do_token`, `ig_contas` (lista as contas e os tokens), `ig_gerenciar_contas` (abre a página local para adicionar ou remover contas) |
 | DMs | `ig_listar_conversas` (com `sem_resposta: true`: só quem falta responder), `ig_ler_conversa` (com a janela de 24 h), `ig_ver_mensagem`, `ig_perfil_contato`; escrita: `ig_responder_dm`, `ig_enviar_midia_dm`, `ig_reagir_dm`; `ig_responder_dm` aceita `respostas_rapidas` (quick replies, 0.10.0); autorização em massa (0.6.0, uma só para DMs e comentários desde a 0.8.0): `ig_autorizar_respostas` (formulário, uma vez; 0.9.0: escopo `privado` e botões ou cartão; 0.10.0: respostas rápidas), `ig_responder_dms_autorizado` (de 1 a 500 por chamada), `ig_responder_privado_autorizado` (0.9.0, de 1 a 500, uma DM por pessoa), `ig_parar_autorizacao`, `ig_estado_da_autorizacao` |
 | Webhook com fila (0.11.0) | leitura livre: `ig_eventos_recebidos` (toque em ice breaker, item de menu e resposta rápida, referral de `ig.me` ou de anúncio, mensagens; puxa do Worker da pasta [`webhook-fila/`](../webhook-fila/), marca como lido, `desde_o_inicio`, `marcar_como_lidos`, `limite` de 1 a 100) |
 | Respostas automáticas (0.12.0) | regras fixas que o Worker do webhook com fila executa 24 h, com o Mac desligado (gatilho: toque com payload exato ou palavra na DM). Leitura livre: `ig_listar_regras`, `ig_disparos_das_regras`; escrita só pelo formulário (só na aba Code): `ig_criar_regra`, `ig_editar_regra`, `ig_apagar_regra`, `ig_enviar_token_ao_webhook`; `ig_pausar_regras` (`pausar: true` para tudo na hora, sem formulário, em qualquer app; `pausar: false` religa e pede o formulário) |
@@ -40,6 +40,12 @@ A API oficial não oferece estas ações, ou elas não valem para este login e e
 | Editar a legenda de um post publicado | Fora da v1 |
 | Saber na hora que chegou DM ou comentário | Não há aviso na hora: o Claude só vê quando consulta. Os toques em botão e as mensagens que chegam por webhook se leem da fila com `ig_eventos_recebidos` (0.11.0), se o webhook com fila estiver ligado |
 | Passar a conversa para outro app (handover) | Não suportado no login unificado |
+
+## Adicionar e remover contas: a página local (0.10.0)
+
+O campo "Token do Instagram" da extensão guarda o token da primeira conta (aceita vários separados por vírgula, mas isso não é mais divulgado). Para mais contas, o dono diz "quero adicionar uma conta do Instagram" e o Claude chama `ig_gerenciar_contas` (nas duas cópias, sem formulário): sobe um servidor HTTP em `127.0.0.1`, porta aleatória, e abre o navegador em `http://127.0.0.1:<porta>/<codigo>/` (código de 32 bytes aleatórios; toda rota fora dele é 404). A especificação MCP proíbe pedir credencial por formulário do cliente, por isso o token é colado na página e nunca passa pelo chat. Na página, "Verificar" confere o token na Meta (`/me` e `/me/assigned_instagram_accounts`) e mostra as contas sem guardar nada; "Adicionar" grava, e cada token da página tem "Remover" (com confirmação, porque tira todas as contas dele). "Concluir", ou 10 minutos sem ação, desliga o servidor. Só aceita conexão de `127.0.0.1`, confere `Host` e `Origin`, responde `Cache-Control: no-store` e CSP sem script (a página não usa JavaScript).
+
+Os tokens da página ficam num item separado do cofre: Keychain, serviço `instagram-mcp`, conta `tokens-extras` (lista por vírgula); Windows `%APPDATA%\instagram-mcp\tokens-extras.dpapi`. A sincronia do campo da extensão só mexe em `token-suat`. Ordem dos tokens: os do campo e depois os da página. A cópia que abriu a página refaz a descoberta na hora e sobe `contas_versao` em `configuracao.json`; a outra cópia confere esse número (no máximo a cada 2 s) antes de resolver uma conta e, se mudou, relê o cofre e refaz a descoberta.
 
 ## Antes de instalar: token (e, se quiser, a chave do Uploadcare)
 

@@ -47,7 +47,7 @@ Você conduz o aluno por 10 etapas, mais duas opcionais. A extensão do Instagra
 
 - **Instagram Login não serve para app novo.** A Meta mostra o aviso de que a configuração com "login do Instagram" não está disponível para apps recentes. O caminho certo é o **login unificado**. Não procure a outra opção.
 - **O token aparece uma vez só.** Se perder, gere outro. Não tem problema, só repete o clique.
-- **Mais de uma conta?** O caminho mais simples é pôr todas as contas no **mesmo portfólio** (etapa 6): um token só cobre todas. Contas de portfólios diferentes pedem um token para cada: na etapa 9, cole os tokens no mesmo campo, separados por vírgula. Com mais de uma conta, o Claude passa a perguntar de qual conta é cada pedido (`ig_contas` lista as conectadas).
+- **Mais de uma conta?** O caminho mais simples é pôr todas as contas no **mesmo portfólio** (etapa 6): um token só cobre todas. Contas de portfólios diferentes pedem um token para cada: depois da instalação, diga ao Claude "quero adicionar uma conta do Instagram" e ele abre uma página no computador, onde você cola o outro token (nunca no chat). Com mais de uma conta, o Claude passa a perguntar de qual conta é cada pedido (`ig_contas` lista as conectadas).
 - **Permissão nova pede token novo.** Por isso as 8 permissões já entram na etapa 5, antes de gerar o token.
 - **Janela que fecha sozinha.** Algumas janelas da Meta fecham sem mensagem. Nada foi salvo; refaça a etapa da janela.
 - **A tela da Meta demora.** Se ficar em branco, espere uns 10 segundos antes de recarregar.

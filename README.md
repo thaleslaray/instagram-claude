@@ -197,7 +197,7 @@ Achou uma falha de segurança? Veja [SECURITY.md](SECURITY.md).
 
 ## Mais de uma conta
 
-Se você tem mais de uma conta profissional, ponha todas no **mesmo portfólio** da Meta: **um token só cobre todas elas**. Se alguma está em outro portfólio, ela precisa de um token próprio: cole os tokens no mesmo campo **"Token do Instagram"**, separados por vírgula (ou um por linha). O "IG ID da conta" é opcional: preenchido, é a conta que aparece primeiro.
+Se você tem mais de uma conta profissional, ponha todas no **mesmo portfólio** da Meta: **um token só cobre todas elas**. Se alguma está em outro portfólio, ela precisa de um token próprio: diga ao Claude **"quero adicionar uma conta do Instagram"**. Ele abre uma página no seu computador, onde você cola o token, confere as contas que ele traz e confirma (e onde também remove uma conta). O token é colado só ali, nunca no chat. O campo "Token do Instagram" da extensão é só o da primeira conta, e o "IG ID da conta" é opcional: preenchido, é a conta que aparece primeiro.
 
 Com mais de uma conta, você diz de qual é cada pedido ("no @loja, quem me chamou no direct?") e todo formulário começa com a conta ("No @loja: ..."). A autorização em massa é uma só, com uma caixa por conta e o limite valendo para cada uma. Se um token vencer, só as contas dele ficam de fora. As respostas automáticas e os eventos do webhook ainda funcionam só com a primeira conta da lista.
 

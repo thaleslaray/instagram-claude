@@ -110,4 +110,4 @@ Termine com um resumo curto do que foi instalado e onde, e com estas instruçõe
    - acesso de administrador a um portfólio empresarial na Meta.
 
    A etapa 0 confere os dois.
-6. Se a pessoa tem mais de uma conta, o caminho mais simples é pôr todas no mesmo portfólio: um token só cobre todas. Contas de portfólios diferentes pedem um token para cada, colados no mesmo campo da extensão, separados por vírgula.
+6. Se a pessoa tem mais de uma conta, o caminho mais simples é pôr todas no mesmo portfólio: um token só cobre todas. Contas de portfólios diferentes pedem um token para cada: com a extensão instalada, a pessoa diz ao Claude "quero adicionar uma conta do Instagram", e ele abre uma página no computador para colar o outro token (nunca no chat) e remover contas.

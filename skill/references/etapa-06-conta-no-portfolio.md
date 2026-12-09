@@ -24,7 +24,7 @@ Depois de adicionada, a conta pode aparecer com a etiqueta **"Login necessário"
 
 ## Mais de uma conta
 
-Se o aluno tem mais de uma conta profissional, repita os passos 1 a 5 para cada uma, **no mesmo portfólio**. Um token só cobre todas as contas do portfólio. Se alguma conta já está em outro portfólio, não mova: ela vai pedir um token só dela, na etapa 8 (e na etapa 9 os tokens vão no mesmo campo, separados por vírgula).
+Se o aluno tem mais de uma conta profissional, repita os passos 1 a 5 para cada uma, **no mesmo portfólio**. Um token só cobre todas as contas do portfólio. Se alguma conta já está em outro portfólio, não mova: ela vai pedir um token só dela, na etapa 8. O primeiro token vai no campo da extensão (etapa 9); os outros entram depois, pela página de contas: o aluno diz ao Claude "quero adicionar uma conta do Instagram", e o Claude abre uma página no computador para colar o token (nunca no chat).
 
 ## Como saber que deu certo
 
