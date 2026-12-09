@@ -38,6 +38,7 @@ import {
   RegraIdSchema,
   resolverContasDaRegra,
   TravasSchema,
+  verboDaRegra,
   webhookParaRegras,
   type DadosDaRegra,
   type MudancasDaRegra,
@@ -272,7 +273,7 @@ export function registrarRegras(server: McpServer, _base: Contexto): void {
         botao: "Criar",
         formulario: {
           blocos: [[`Criar a regra "${dados.nome}" para ${quais}${dados.ligada ? "" : " (nasce DESLIGADA)"}.`], ...blocosDaRegra(dados)],
-          avisos: dados.ligada ? ["A regra responde sozinha, a qualquer hora, mesmo com o seu computador desligado."] : [],
+          avisos: dados.ligada ? [dados.acao.so_marcar ? "A regra marca o evento sozinha, a qualquer hora, mesmo com o seu computador desligado." : "A regra responde sozinha, a qualquer hora, mesmo com o seu computador desligado."] : [],
           campo: "Criar regra",
         },
       });
@@ -332,7 +333,7 @@ export function registrarRegras(server: McpServer, _base: Contexto): void {
         botao: "Editar",
         formulario: {
           blocos: [
-            [`Mudar a regra "${atual.nome}" de ${dela} (muda: ${campos.map(rotulo).join(", ")}). Fica assim${depois.ligada ? "" : ", DESLIGADA"}:`],
+            [`Mudar a regra "${atual.nome}" de ${dela} (muda: ${campos.map(rotulo).join(", ")}). Fica assim, ${depois.ligada ? "LIGADA" : "DESLIGADA"}:`],
             [`Nome: ${depois.nome}`, ...(ids ? [`Contas: ${contasEmTexto(ctx, ids)}`] : [])],
             ...blocosDaRegra(depois),
           ],
@@ -373,7 +374,7 @@ export function registrarRegras(server: McpServer, _base: Contexto): void {
         botao: "Apagar",
         irreversivel: true,
         formulario: {
-          blocos: [[`Apagar a regra "${atual.nome}" de ${dela}.`, `Ela responde quando ${fraseDoGatilho(atual.gatilho)}.`, `Já disparou ${atual.disparos} ${atual.disparos === 1 ? "vez" : "vezes"}.`, "Apagar não tem volta."]],
+          blocos: [[`Apagar a regra "${atual.nome}" de ${dela}.`, `Ela ${verboDaRegra(atual.acao)} quando ${fraseDoGatilho(atual.gatilho)}.`, `Já disparou ${atual.disparos} ${atual.disparos === 1 ? "vez" : "vezes"}.`, "Apagar não tem volta."]],
           campo: "Apagar regra",
         },
       });

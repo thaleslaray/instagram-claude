@@ -648,6 +648,41 @@ describe("0.12.0: as ferramentas das regras (Worker de verdade em memória)", ()
       assert.match(textoDe(vazio), /Nada para mudar/);
     });
 
+    it("0.10.1 (N7): regra que só marca não fala em responder, nem em uma resposta por pessoa, nem em 30 por hora (criar, editar e apagar)", async () => {
+      const c = await cliente();
+      const marcar = { nome: "Falar com gente", gatilho: { tipo: "palavra_chave_dm", palavras: ["humano"] }, acao: { so_marcar: true } };
+      // criar: o formulário diz o que ela faz (marca), sem as travas de resposta
+      const abertoCriar = await abrir(c, "ig_criar_regra", regraDePreco(marcar));
+      const criar = formularioDe(abertoCriar).message;
+      assert.match(criar, /Não responde: só marca a conversa para o Claude olhar\./);
+      assert.match(criar, /A regra marca o evento sozinha/);
+      assert.doesNotMatch(criar, /Uma resposta por pessoa|por hora|A regra responde sozinha/);
+      const feito = await voltar(c, "ig_criar_regra", regraDePreco(marcar), abertoCriar, aceitar({ confirmo: true }));
+      const id = resultadoDe(feito).resultado.regra_id as string;
+      // editar mantendo ligada: diz LIGADA; a regra que só marca continua sem as travas de resposta
+      const editar = formularioDe(await abrir(c, "ig_editar_regra", { regra_id: id, ligada: true, nome: "Falar com a equipe" })).message;
+      assert.match(editar, /Fica assim, LIGADA:/);
+      assert.doesNotMatch(editar, /Uma resposta por pessoa|por hora/);
+      const desligar = formularioDe(await abrir(c, "ig_editar_regra", { regra_id: id, ligada: false })).message;
+      assert.match(desligar, /Fica assim, DESLIGADA:/);
+      // apagar: "Ela marca o evento quando...", nunca "Ela responde"
+      const apagar = formularioDe(await abrir(c, "ig_apagar_regra", { regra_id: id })).message;
+      assert.match(apagar, /Ela marca o evento quando alguém manda uma DM com a palavra "humano"/);
+      assert.doesNotMatch(apagar, /Ela responde/);
+      // travas que ainda valem (validade e modo teste) continuam aparecendo
+      const comLimite = formularioDe(await abrir(c, "ig_criar_regra", regraDePreco({ ...marcar, nome: "Outra", travas: { ate: "2099-01-01T12:00:00-03:00" } }))).message;
+      assert.match(comLimite, /Vale até 01\/01\/2099/);
+      assert.doesNotMatch(comLimite, /Uma resposta por pessoa|por hora/);
+    });
+
+    it("0.10.1 (N7): a regra que responde continua com as travas de resposta e o apagar diz \"Ela responde\"", async () => {
+      const c = await cliente();
+      const id = await criarRegra(c);
+      assert.match(formularioDe(await abrir(c, "ig_criar_regra", regraDePreco({ nome: "Outra" }))).message, /Uma resposta por pessoa\.[\s\S]*No máximo 30 por hora/);
+      assert.match(formularioDe(await abrir(c, "ig_apagar_regra", { regra_id: id })).message, /Ela responde quando alguém manda uma DM/);
+      assert.match(formularioDe(await abrir(c, "ig_editar_regra", { regra_id: id, nome: "Novo" })).message, /Fica assim, LIGADA:/);
+    });
+
     it("apagar: a caixa começa desmarcada; sem marcar nada some; com o sim a regra some", async () => {
       const c = await cliente();
       const id = await criarRegra(c);

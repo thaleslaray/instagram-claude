@@ -300,10 +300,16 @@ export function linhasDasTravas(t: TravasDaRegra): string[] {
   ];
 }
 
-/** O corpo do formulário de uma regra: quando, o que responde, as travas. */
+/** O corpo do formulário de uma regra: quando, o que responde, as travas. Regra que só marca não responde: sem as travas de resposta (uma por pessoa, por hora). */
 export function blocosDaRegra(r: DadosDaRegra): string[][] {
-  return [[`Quando ${fraseDoGatilho(r.gatilho)}:`], linhasDaAcao(r.acao), ["Travas:", ...linhasDasTravas(r.travas).map((l) => `- ${l}`)]];
+  const quando = [`Quando ${fraseDoGatilho(r.gatilho)}:`];
+  if (!r.acao.so_marcar) return [quando, linhasDaAcao(r.acao), ["Travas:", ...linhasDasTravas(r.travas).map((l) => `- ${l}`)]];
+  const limites = [...(r.travas.ate ? [`Vale até ${formatarLocal(r.travas.ate)}.`] : []), ...(r.travas.so_para ? [`Modo teste: só ${r.travas.so_para.length === 1 ? "1 pessoa conta" : `${r.travas.so_para.length} pessoas contam`}.`] : [])];
+  return [quando, linhasDaAcao(r.acao), ...(limites.length > 0 ? [["Limites:", ...limites.map((l) => `- ${l}`)]] : [])];
 }
+
+/** O que a regra faz quando dispara, em uma palavra para frases: "responde" ou "marca o evento". */
+export const verboDaRegra = (a: AcaoDaRegra): string => (a.so_marcar ? "marca o evento" : "responde");
 
 // ---------------------------------------------------------------------------------------------
 // O cliente das rotas de administração do Worker
