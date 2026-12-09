@@ -68,9 +68,36 @@ Publicar **não** é a análise do app (App Review). É só uma chave no painel.
 1. Alguém que **não é testador** do app manda uma DM **nova** para a conta. Mensagem que chegou antes de ligar a assinatura continua bloqueada para sempre: não adianta testar com ela.
 2. Peça ao Claude: "liste minhas conversas do Instagram" e responda essa DM, como na etapa 9f.
 
+## 11e. Opcional: respostas automáticas e posts agendados (o Worker com fila)
+
+Faça só se o aluno quer **uma** destas duas coisas: (1) o Instagram responder sozinho a quem toca num botão ou escreve uma palavra, 24 horas por dia; (2) os posts **saírem na hora marcada, com o computador desligado**. O endereço do 11a só responde "ok" para a Meta; quem faz isso é o Worker da pasta `webhook-fila/`, na mesma conta grátis da Cloudflare. **Não apague o do 11a**: ele serve a política de privacidade e o ícone do app.
+
+Diga em uma frase o que muda: o Worker guarda uma cópia **cifrada** do token de cada conta para responder e publicar com o computador desligado. Peça que ele ative a verificação em duas etapas na Cloudflare (https://dash.cloudflare.com/profile/authentication) antes: quem entrar nela e souber a senha de administração publica e manda DM por essas contas.
+
+São cinco passos curtos. O aluno digita ou cola as senhas **só no Terminal dele**, nunca no chat.
+
+1. **Pasta e Node.** Ele baixa o repositório (https://github.com/thaleslaray/instagram-claude/archive/refs/heads/main.zip), descompacta e abre o Terminal na pasta `webhook-fila`. Precisa do Node (https://nodejs.org, versão LTS); `node -v` mostra a versão. Depois: `npx wrangler login` (abre o navegador; ele aprova).
+2. **As quatro senhas.** No Terminal, uma de cada vez (no Mac):
+   ```bash
+   openssl rand -hex 24 | tee /dev/tty | npx wrangler secret put RELAY_TOKEN
+   openssl rand -hex 32 | tee /dev/tty | npx wrangler secret put ADMIN_SECRET
+   npx wrangler secret put APP_SECRET
+   npx wrangler secret put VERIFY_TOKEN
+   ```
+   As duas primeiras aparecem no Terminal: ele **copia o `RELAY_TOKEN` e o `ADMIN_SECRET` para um bloco de notas** (vão para a extensão no passo 4). `APP_SECRET` é a "Chave secreta do app" (painel do app > **Configurações do app > Básico** > **Mostrar**): ele cola no Terminal. `VERIFY_TOKEN` é `instagram-claude`. No Windows, gere cada valor com `node -e "console.log(require('crypto').randomBytes(24).toString('hex'))"` e cole no comando `secret put`.
+3. **Publicar.** `npx wrangler deploy`. O Terminal mostra o endereço, algo como `https://instagram-webhook-minimo.SEU-NOME.workers.dev` (não é segredo). Confira: `curl <endereço>/health` responde `ok`. O próprio comando já liga o relógio do Worker (a cada minuto) que publica os agendados.
+4. **A extensão.** Em Configurações > Extensões > Instagram, ele preenche **endereço do webhook** (o do passo 3), **token do webhook** (o `RELAY_TOKEN`) e **senha de administração do webhook** (o `ADMIN_SECRET`). Cmd+Q no Claude Desktop, abra de novo e use uma conversa nova.
+5. **Avisar a Meta e mandar os tokens.** Você troca o endereço do aviso: repita o 11b, item 3, com o endereço novo (`fields: ["messages", "messaging_postbacks", "messaging_referral"]`), no lugar do endereço do 11a (o app só aceita um). Depois, na aba Code, o aluno pede **"manda os tokens para o Worker"**: abre um formulário, ele diz sim. Quando ele adiciona ou remove uma conta, o Claude manda a lista nova sozinho.
+
+**Para agendar arquivo do computador (foto ou vídeo)** é preciso a chave do Uploadcare da etapa 10: o arquivo fica guardado lá até a hora de publicar. Com endereço https, não precisa.
+
+**Como usar:** "agende este carrossel para sexta às 19h no @loja". O formulário mostra a conta, a mídia, a legenda e o horário ("sex 11/12 às 19:00 (São Paulo)"), e o aluno diz sim uma vez: na hora de publicar ninguém é perguntado. "O que tenho agendado?" lista o que vai sair, o que saiu (com o link) e o que falhou (com o motivo). Para mudar ou desistir, "muda o horário do post da loja para sábado às 10h" e "cancela o post agendado". Se algo falhar, o Worker tenta de novo 3 vezes (a cada 5 minutos); se a hora passar mais de 1 hora sem ele conseguir publicar (Worker fora do ar, por exemplo), ele **não** publica sozinho e avisa "passou da hora".
+
+**Como saber que deu certo:** peça "liste minhas regras" (o Claude mostra o Worker com as contas e os tokens), depois "agende um post de teste para amanhã às 10h" e, em seguida, "cancele esse agendamento". Nada é publicado nesse teste.
+
 ## Como saber que deu certo
 
-A resposta enviada pelo formulário (aba Code) chega no celular de uma pessoa que não é testadora do app.
+A resposta enviada pelo formulário (aba Code) chega no celular de uma pessoa que não é testadora do app. (O 11e tem o teste dele.)
 
 ## Se der erro
 
@@ -78,4 +105,8 @@ A resposta enviada pelo formulário (aba Code) chega no celular de uma pessoa qu
 |---|---|
 | `(#10)` "fora do período permitido" com DM que chegou **depois** de ligar a assinatura | Confira de novo a chave "Assinatura do webhook" (11b, item 5) e o modo Live (11c). Depois peça outra DM nova. |
 | `(#10)` com DM que chegou **antes** de ligar a assinatura | Não tem conserto: peça uma DM nova. |
+| O Claude diz que "o Worker precisa estar ligado" ao agendar | Falta o endereço, o token ou a senha de administração na extensão (11e, passo 4), ou faltou Cmd+Q depois de salvar. |
+| "O Worker ainda não tem o token de @conta" | Peça "manda os tokens para o Worker" (11e, passo 5). |
+| Um agendado aparece como `falhou: Passou da hora` | O Worker ficou mais de 1 hora sem conseguir publicar. Diga o novo horário: "reagenda esse post para hoje às 20h". |
+| Um agendado falhou por token (`código 190`) | O token venceu: gere outro (etapa 8), atualize a extensão e peça de novo "manda os tokens para o Worker". |
 | A DM de outra pessoa nem aparece na lista | Veja Solicitações e Pedidos ocultos (etapa 9d) e confira o modo Live (11c). |

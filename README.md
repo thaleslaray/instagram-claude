@@ -79,8 +79,13 @@ Depois de instalado, é só conversar com o Claude do seu jeito. Não precisa sa
 | "Posta esse vídeo nos stories" | Story de foto ou de vídeo de até 60 s | Sim |
 | "Já saiu aquele post?" | Diz em que passo a publicação está e dá o link quando sai | — |
 | "Quantos posts ainda posso fazer hoje?" | Mostra a cota de 24 h da Meta | — |
+| "Agenda este carrossel para sexta às 19h" | Agenda post, carrossel, Reels ou story: o Worker publica na hora marcada, com o computador desligado | Sim, uma vez |
+| "O que tenho agendado?" | Lista o que vai sair, o que saiu (com o link) e o que falhou (com o motivo) | — |
+| "Muda o horário desse post" ou "cancela esse agendado" | Muda o horário ou a legenda de um post que ainda não saiu, ou cancela | Sim |
 
 A foto ou o vídeo pode ser um link ou um arquivo do seu computador. O vídeo do computador vai direto para a Meta. A foto do computador precisa de uma chave gratuita do Uploadcare, que a etapa 10 da skill configura.
+
+**Agendar** precisa do Worker ligado (o passo 11e da skill liga em poucos passos): é ele que publica na hora marcada, mesmo com o computador desligado, e o formulário de agendar mostra a conta, a mídia, a legenda e o horário ("sex 11/12 às 19:00 (São Paulo)"). Se algo falhar, o Worker tenta de novo 3 vezes; se a hora passar mais de 1 hora sem ele conseguir publicar, não publica sozinho e avisa. Arquivo do computador também precisa da chave do Uploadcare: ele fica guardado lá até a hora de publicar (vídeo do computador, até 100 MB; acima disso, use um link). O Claude mostra os agendados e o que falhou no painel dos clientes.
 
 Quer que o Claude responda DMs de qualquer pessoa? A etapa 11 cria um webhook grátis com um botão (pasta [`webhook/`](webhook/) deste repositório).
 
@@ -199,7 +204,7 @@ Achou uma falha de segurança? Veja [SECURITY.md](SECURITY.md).
 
 Se você tem mais de uma conta profissional, ponha todas no **mesmo portfólio** da Meta: **um token só cobre todas elas**. Se alguma está em outro portfólio, ela precisa de um token próprio: diga ao Claude **"quero adicionar uma conta do Instagram"**. Ele abre uma página no seu computador, onde você cola o token, confere as contas que ele traz e confirma (e onde também remove uma conta). O token é colado só ali, nunca no chat. O campo "Token do Instagram" da extensão é só o da primeira conta, e o "IG ID da conta" é opcional: preenchido, é a conta que aparece primeiro.
 
-Com mais de uma conta, você diz de qual é cada pedido ("no @loja, quem me chamou no direct?") e todo formulário começa com a conta ("No @loja: ..."). A autorização em massa é uma só, com uma caixa por conta e o limite valendo para cada uma. Se um token vencer, só as contas dele ficam de fora. As respostas automáticas e os eventos do webhook ainda funcionam só com a primeira conta da lista.
+Com mais de uma conta, você diz de qual é cada pedido ("no @loja, quem me chamou no direct?") e todo formulário começa com a conta ("No @loja: ..."). A autorização em massa é uma só, com uma caixa por conta e o limite valendo para cada uma. Se um token vencer, só as contas dele ficam de fora. As respostas automáticas, os eventos do webhook e os posts agendados valem para todas as contas: um Worker só guarda o token de cada cliente (o 11e da skill).
 
 ## Instalação manual
 

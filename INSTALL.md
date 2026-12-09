@@ -111,3 +111,4 @@ Termine com um resumo curto do que foi instalado e onde, e com estas instruçõe
 
    A etapa 0 confere os dois.
 6. Se a pessoa tem mais de uma conta, o caminho mais simples é pôr todas no mesmo portfólio: um token só cobre todas. Contas de portfólios diferentes pedem um token para cada: com a extensão instalada, a pessoa diz ao Claude "quero adicionar uma conta do Instagram", e ele abre uma página no computador para colar o outro token (nunca no chat) e remover contas.
+7. Para **agendar posts** (que saem na hora marcada, com o computador desligado) e para respostas automáticas, existe o passo 11e da skill, que liga o Worker em poucos passos. Sem ele, o Claude responde em uma frase como ligar quando a pessoa pedir para agendar.
