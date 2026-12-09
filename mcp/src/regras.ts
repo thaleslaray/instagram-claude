@@ -19,8 +19,9 @@ import {
   type ElementoDeCartao,
   type RespostaRapida,
 } from "./botoes-e-cartao.ts";
-import { CONTA_TOKEN } from "./cofre.ts";
+import { CONTA_TOKEN, lerTokensDoCofre, mensagemSemToken } from "./cofre.ts";
 import { ehExtensao } from "./config.ts";
+import { arrobaOuId, escolherConta, listaDeContas, type ContaDoRegistro } from "./contas.ts";
 import type { Contexto } from "./contexto.ts";
 import { log as logar } from "./log.ts";
 import { formatarLocal } from "./fuso.ts";
@@ -68,6 +69,8 @@ export interface RegraDoWorker extends DadosDaRegra {
   id: string;
   criada_em: string;
   disparos: number;
+  /** Os IDs das contas para as quais a regra dispara. Ausente numa regra de antes das várias contas (vale para qualquer conta até o Worker receber os tokens). */
+  contas?: string[];
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -241,6 +244,8 @@ export function conferirRegra(entrada: { nome: unknown; ligada?: unknown; gatilh
 /** O que muda numa edição: só os campos que vieram, já limpos. Nas travas vão só as chaves que o dono mandou (o Worker junta às de antes). */
 export interface MudancasDaRegra extends Partial<Omit<DadosDaRegra, "travas">> {
   travas?: Partial<TravasDaRegra>;
+  /** Troca as contas da regra (IDs). Só vai ao Worker quando o dono mudou as contas. */
+  contas?: string[];
 }
 
 /** Confere a edição e devolve o que enviar e como a regra fica. Lança a frase em português. */
@@ -339,7 +344,10 @@ export interface OpcoesDeAdmin {
   agora?: () => number;
 }
 
-function fraseDoErro(status: number, erroDoWorker: string | null): string {
+export const FRASE_WORKER_ANTIGO =
+  "Esse Worker é de antes das várias contas: ele guarda um token só. Publique de novo o Worker da pasta webhook-fila/ (o README dela tem o passo a passo) e tente outra vez.";
+
+function fraseDoErro(status: number, erroDoWorker: string | null, caminho = ""): string {
   if (status === 401) {
     return erroDoWorker !== null && /assinatura/i.test(erroDoWorker)
       ? `O webhook recusou a assinatura de administração (${erroDoWorker.replace(/\.$/, "")}). Confira se o segredo de administração da extensão é o mesmo ADMIN_SECRET do Worker e se o relógio do computador está certo.`
@@ -351,6 +359,7 @@ function fraseDoErro(status: number, erroDoWorker: string | null): string {
       : "O Worker ainda não tem RELAY_TOKEN. Rode `npx wrangler secret put RELAY_TOKEN` na pasta webhook-fila/.";
   }
   if (erroDoWorker !== null) return erroDoWorker;
+  if (status === 404 && caminho.startsWith("/tokens")) return `${FRASE_WORKER_ANTIGO} Nada foi alterado.`;
   if (status === 404) return "Esse Worker não tem as rotas das regras: o publicado talvez seja de antes da versão com regras. Publique de novo o da pasta webhook-fila/ (o README dela tem o passo a passo).";
   return `O webhook com fila respondeu ${status}.`;
 }
@@ -394,26 +403,155 @@ export async function chamarAdmin<T>(web: WebhookPronto, chamada: ChamadaDeAdmin
   }
   if (!r.ok) {
     const doWorker = ehObjeto(dados) && typeof dados.erro === "string" ? limpar(dados.erro) : null;
-    throw new ErroDoWebhook(limpar(fraseDoErro(r.status, doWorker)));
+    throw new ErroDoWebhook(limpar(fraseDoErro(r.status, doWorker, chamada.caminho)));
   }
   if (!ehObjeto(dados)) throw new ErroDoWebhook("O webhook com fila devolveu algo que não é JSON: confira se o endereço é o do Worker da pasta webhook-fila/.");
   return dados as T;
 }
 
 // ---------------------------------------------------------------------------------------------
-// O token do Instagram no Worker
+// As contas e os tokens no Worker
+
+/** O que o Worker diz de si em `GET /estado` (só o que o conector usa). */
+export interface EstadoDoWorker {
+  /** true só nos Workers que entendem várias contas; os de antes não têm o campo. */
+  multicontas?: boolean;
+  pausado: boolean;
+  pausadas?: string[];
+  token: { presente: boolean; origem: string | null; gravado_em: string | null; renovado_ilegivel?: boolean };
+  contas?: Array<{ id: string; arroba: string | null; token: number; regras: number; usados_na_ultima_hora: number; pausada: boolean }>;
+  limite_global_por_hora: number;
+  usados_na_ultima_hora: number;
+  ultimo_problema: { quando: string; motivo: string } | null;
+}
+
+export const lerEstadoDoWorker = (web: WebhookPronto, opcoes: OpcoesDeAdmin = {}): Promise<EstadoDoWorker> => chamarAdmin<EstadoDoWorker>(web, { metodo: "GET", caminho: "/estado" }, opcoes);
+
+const nomeDaContaPorId = (ctx: Contexto, id: string): string => {
+  const c = ctx.contas.contas.find((x) => x.id === id);
+  return c ? arrobaOuId(c) : id;
+};
+export const contasEmTexto = (ctx: Contexto, ids: readonly string[]): string => {
+  const nomes = ids.map((id) => nomeDaContaPorId(ctx, id));
+  return nomes.length > 1 ? `${nomes.slice(0, -1).join(", ")} e ${nomes.at(-1)}` : (nomes[0] ?? "nenhuma conta");
+};
 
 /**
- * Manda o token do Instagram do cofre ao Worker (`PUT /token`): o Worker o guarda cifrado e responde às regras com o Mac desligado.
- * Lança a frase em português; o token nunca aparece nela. Devolve quando o Worker o gravou.
+ * As contas de uma regra, a partir do que o dono disse (`contas`: @, ID ou nome de cliente; um cliente com várias contas vale por todas
+ * elas). Sem `contas`: a conta única; com várias contas conectadas, recusa e lista os @. Lança a frase em português.
  */
-export async function enviarTokenAoWebhook(ctx: Contexto, opcoes: OpcoesDeAdmin = {}): Promise<{ gravado_em: string }> {
+export async function resolverContasDaRegra(ctx: Contexto, pedidas?: readonly string[]): Promise<ContaDoRegistro[]> {
+  await ctx.contas.esperar();
+  const todas = ctx.contas.contas;
+  if (pedidas === undefined || pedidas.length === 0) {
+    if (todas.length === 1) return [todas[0]!];
+    if (todas.length === 0) throw new Error("Nenhuma conta do Instagram está disponível agora. Confira o token no campo da extensão e reinicie o Claude Desktop. Nada foi alterado.");
+    throw new Error(`Há ${todas.length} contas conectadas: ${listaDeContas(todas)}. Diga para quais contas é a regra no parâmetro \`contas\` (o @, o ID ou o nome do cliente). Nada foi alterado.`);
+  }
+  const achadas: ContaDoRegistro[] = [];
+  for (const pedido of pedidas) {
+    const e = await escolherConta(ctx.contas, pedido);
+    if ("conta" in e) {
+      if (!achadas.some((x) => x.id === e.conta.id)) achadas.push(e.conta);
+      continue;
+    }
+    if (e.perguntar.length === 0) throw new Error(e.erro);
+    for (const c of e.perguntar) if (!achadas.some((x) => x.id === c.id)) achadas.push(c);
+  }
+  return achadas;
+}
+
+/**
+ * O que mandar em `contas` ao criar ou mudar uma regra. Worker com contas: os IDs (as contas precisam estar nele). Worker sem nenhuma
+ * conta (ou de antes das várias contas) e uma conta só conectada: nada (a regra fica sem dono, vale para a conta única, e passa a ter
+ * dono quando os tokens forem enviados). Com várias contas, exige o Worker novo e os tokens enviados. Lança a frase em português.
+ */
+export async function contasParaOWorker(ctx: Contexto, web: WebhookPronto, contas: readonly ContaDoRegistro[], opcoes: OpcoesDeAdmin = {}): Promise<string[] | undefined> {
+  const estado = await lerEstadoDoWorker(web, opcoes);
+  const unica = ctx.contas.contas.length === 1;
+  if (estado.multicontas !== true) {
+    if (unica) return undefined;
+    throw new Error(`${FRASE_WORKER_ANTIGO} Nada foi alterado.`);
+  }
+  const noWorker = new Set((estado.contas ?? []).map((c) => c.id));
+  if (noWorker.size === 0) {
+    if (unica) return undefined;
+    throw new Error("O Worker ainda não tem os tokens das contas: envie-os primeiro com ig_enviar_token_ao_webhook. Nada foi alterado.");
+  }
+  const fora = contas.filter((c) => !noWorker.has(c.id));
+  if (fora.length > 0) throw new Error(`${listaDeContas(fora)} ainda ${fora.length === 1 ? "não está" : "não estão"} no Worker: envie os tokens com ig_enviar_token_ao_webhook (ele manda todos de uma vez) e tente de novo. Nada foi alterado.`);
+  return contas.map((c) => c.id);
+}
+
+export interface TokenParaOWorker {
+  token: string;
+  contas: Array<{ id: string; arroba: string | null }>;
+}
+
+/**
+ * Os tokens que o Worker deve ter: cada token que funcionou, com as contas que ele alcança (as que a descoberta do conector atribuiu a
+ * ele; conta em dois tokens fica com o primeiro). Token que falhou ou não alcança conta nenhuma fica de fora. `primeira` é a conta
+ * configurada primeiro. Nunca mostra nem devolve o valor fora do corpo do pedido.
+ */
+export async function coletarTokensParaOWorker(ctx: Contexto): Promise<{ tokens: TokenParaOWorker[]; primeira: string | null }> {
+  await ctx.contas.esperar();
+  const registro = ctx.contas;
+  let doCofre: string[] | null = null;
+  const tokens: TokenParaOWorker[] = [];
+  for (const t of registro.tokens) {
+    const contas = registro.contas.filter((c) => c.indiceDoToken === t.posicao - 1);
+    if (!t.ok || contas.length === 0) continue;
+    let valor: string | null = null;
+    if (t.cofre) valor = await t.cofre.ler(CONTA_TOKEN);
+    else {
+      // Registro de uma conta só (sem descoberta): o token é o do cofre geral do Contexto.
+      doCofre ??= await lerTokensDoCofre(ctx.cofre);
+      valor = doCofre[t.posicao - 1] ?? null;
+    }
+    if (valor === null || valor === "") continue;
+    registrar(valor);
+    tokens.push({ token: valor, contas: contas.map((c) => ({ id: c.id, arroba: c.conta.arroba })) });
+  }
+  return { tokens, primeira: registro.primeira()?.id ?? null };
+}
+
+/**
+ * Manda ao Worker TODOS os tokens de uma vez (`PUT /tokens`, substitui os que ele tinha): o Worker os guarda cifrados, um por token, com
+ * as contas de cada um, e passa a responder cada evento com o token da conta que o recebeu. `permitirVazio` deixa mandar a lista vazia
+ * (a página tirou o último token: o Worker esquece todos). Lança a frase em português; token e segredo nunca aparecem nela.
+ */
+export async function enviarTokenAoWebhook(ctx: Contexto, opcoes: OpcoesDeAdmin & { permitirVazio?: boolean } = {}): Promise<{ gravado_em: string; tokens: number; contas: number; regras_migradas: number }> {
   const web = await webhookParaRegras(ctx, true);
-  const token = await ctx.cofre.ler(CONTA_TOKEN);
-  if (token === null || token === "") throw new Error("Token do Instagram não cadastrado: não há o que enviar ao webhook.");
-  registrar(token);
-  const r = await chamarAdmin<{ gravado_em?: unknown }>(web, { metodo: "PUT", caminho: "/token", corpo: { token } }, opcoes);
-  return { gravado_em: typeof r.gravado_em === "string" ? r.gravado_em : new Date().toISOString() };
+  const { tokens, primeira } = await coletarTokensParaOWorker(ctx);
+  if (tokens.length === 0 && opcoes.permitirVazio !== true) {
+    const falhas = ctx.contas.falhas();
+    throw new Error(falhas.length > 0 ? `Nenhum token funcionou agora, então não há o que enviar ao webhook. ${falhas.join("; ")}. Nada foi alterado.` : (ctx.contas.erroDeLeitura ?? mensagemSemToken()));
+  }
+  const { permitirVazio: _p, ...paraChamar } = opcoes;
+  const r = await chamarAdmin<{ gravado_em?: unknown; tokens?: unknown; contas?: unknown; regras_migradas?: unknown }>(web, { metodo: "PUT", caminho: "/tokens", corpo: { tokens, ...(primeira ? { primeira } : {}) } }, paraChamar);
+  const n = (v: unknown, padrao: number): number => (typeof v === "number" && Number.isInteger(v) && v >= 0 ? v : padrao);
+  return {
+    gravado_em: typeof r.gravado_em === "string" ? r.gravado_em : new Date().toISOString(),
+    tokens: n(r.tokens, tokens.length),
+    contas: n(r.contas, tokens.reduce((s, t) => s + t.contas.length, 0)),
+    regras_migradas: n(r.regras_migradas, 0),
+  };
+}
+
+/**
+ * A página de contas adicionou ou removeu um token: se o webhook com fila está ligado (endereço, token e segredo de administração), manda
+ * a lista nova ao Worker. Devolve a frase que a página mostra ao dono, ou null quando não há webhook (nada a dizer). Nunca lança.
+ */
+export async function reenviarTokensDaPagina(ctx: Contexto, opcoes: OpcoesDeAdmin = {}): Promise<string | null> {
+  try {
+    const web = ctx.webhook ? await ctx.webhook.resolver() : ({ estado: "nao_configurado" } as const);
+    if (web.estado !== "ok") return null;
+    if (web.admin === undefined) return "O Worker ficou como estava: falta o segredo de administração do webhook para atualizar os tokens dele.";
+    await enviarTokenAoWebhook(ctx, { ...(ctx.webhook?.fetch ? { fetch: ctx.webhook.fetch } : {}), ...opcoes, permitirVazio: true });
+    return "O Worker já recebeu a lista nova de tokens.";
+  } catch (erro) {
+    return limpar(`Não consegui atualizar o Worker (${erro instanceof Error ? erro.message.replace(/\s*Nada foi (alterado|marcado como lido)\.$/, "") : String(erro)}). Use ig_enviar_token_ao_webhook para tentar de novo.`);
+  }
 }
 
 /**

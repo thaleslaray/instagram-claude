@@ -4,14 +4,17 @@
 // - escrita SEMPRE pelo formulário do app (como a configuração da 0.10.0; só existem onde o app abre formulário): ig_criar_regra,
 //   ig_editar_regra, ig_apagar_regra e ig_enviar_token_ao_webhook (a primeira vez que o Worker recebe o token do Instagram);
 // - ig_pausar_regras: PARAR age na hora, sem formulário ("para o robô" tem de funcionar em qualquer app); religar exige o formulário.
+// Várias contas: um Worker serve todas. A regra tem `contas` (uma ou mais), o `conta` das leituras e da pausa é opcional (sem ele, todas) e o
+// formulário nomeia as contas de que se trata. O token de cada cliente vai ao Worker de uma vez por ig_enviar_token_ao_webhook.
 // O formulário é enxuto (0.8.2): o gatilho, a mensagem exata, os botões com a URL inteira e as travas; nenhum número interno.
 // Texto de DM nunca passa por aqui: o histórico do Worker guarda quem, quando e o resultado, não o que a pessoa escreveu.
 
 import type { McpServer } from "@modelcontextprotocol/server";
 import * as z from "zod/v4";
 import type { Previa } from "../confirmacao.ts";
-import { CONTA_TOKEN, mensagemSemToken } from "../cofre.ts";
+import { mensagemSemToken } from "../cofre.ts";
 import { ehExtensao } from "../config.ts";
+import { arrobaOuId, listaDeContas, resolverConta } from "../contas.ts";
 import { clienteTemFormulario, registrarEscrita, registrarLeitura, respostaJson } from "../respostas.ts";
 import { fraseDeConfiguracaoDoWebhook } from "../webhook-fila.ts";
 import { mensagemSemFormulario } from "../escrita.ts";
@@ -21,18 +24,26 @@ import {
   AcaoSchema,
   blocosDaRegra,
   chamarAdmin,
+  coletarTokensParaOWorker,
   conferirEdicao,
   conferirRegra,
+  contasEmTexto,
+  contasParaOWorker,
   enviarTokenAoWebhook,
+  type EstadoDoWorker,
+  FRASE_WORKER_ANTIGO,
   fraseDoGatilho,
   GatilhoSchema,
+  lerEstadoDoWorker,
   RegraIdSchema,
+  resolverContasDaRegra,
   TravasSchema,
   webhookParaRegras,
+  type DadosDaRegra,
+  type MudancasDaRegra,
   type RegraDoWorker,
   type WebhookPronto,
 } from "../regras.ts";
-import { nomeDaConta } from "./comum.ts";
 
 const RegraSchema = z.object({
   id: z.string(),
@@ -43,14 +54,18 @@ const RegraSchema = z.object({
   travas: z.looseObject({}),
   criada_em: z.string(),
   disparos: z.number().int().describe("Quantas vezes a regra já disparou com sucesso (respostas enviadas e marcações)"),
+  contas: z.array(z.string()).optional().describe("As contas (@) para as quais a regra vale: só dispara para eventos delas. Ausente: regra de antes das várias contas, vale para qualquer conta"),
 });
 
-const AVISO_DO_TOKEN = "O Worker guarda uma cópia cifrada do token do Instagram para responder com o Mac desligado: ative a verificação em duas etapas (2FA) na conta da Cloudflare, porque quem entra nela e conhece o ADMIN_SECRET manda DM por esta conta.";
+const DESCRICAO_DAS_CONTAS = "Para quais contas a regra vale: o @, o ID ou o nome do cliente de cada uma (um cliente com várias contas vale por todas). Obrigatório quando há mais de uma conta conectada; com uma só, é ela";
+
+const listaDeNomes = (nomes: readonly string[]): string => (nomes.length > 1 ? `${nomes.slice(0, -1).join(", ")} e ${nomes.at(-1)}` : (nomes[0] ?? ""));
+
+const AVISO_DO_TOKEN = "O Worker guarda uma cópia cifrada de cada token para responder com o Mac desligado: ative a verificação em duas etapas (2FA) na conta da Cloudflare, porque quem entra nela e conhece o ADMIN_SECRET manda DM por estas contas.";
 
 export function registrarRegras(server: McpServer, _base: Contexto): void {
-  const conta = (ctx: Contexto) => nomeDaConta(ctx);
   const opcoes = (ctx: Contexto, signal?: AbortSignal) => ({ ...(ctx.webhook?.fetch ? { fetch: ctx.webhook.fetch } : {}), ...(signal ? { signal } : {}) });
-  const lerRegras = async (ctx: Contexto, web: WebhookPronto, signal?: AbortSignal) => chamarAdmin<{ pausado: boolean; regras: RegraDoWorker[] }>(web, { metodo: "GET", caminho: "/regras" }, opcoes(ctx, signal));
+  const lerRegras = async (ctx: Contexto, web: WebhookPronto, signal?: AbortSignal) => chamarAdmin<{ pausado: boolean; pausadas?: string[]; regras: RegraDoWorker[] }>(web, { metodo: "GET", caminho: "/regras" }, opcoes(ctx, signal));
   const achar = (regras: RegraDoWorker[], id: string): RegraDoWorker => {
     const r = regras.find((x) => x.id === id);
     if (!r) throw new Error(`Não existe regra com o id ${id}. Veja os ids com ig_listar_regras. Nada foi alterado.`);
@@ -64,21 +79,29 @@ export function registrarRegras(server: McpServer, _base: Contexto): void {
     {
       title: "Listar as regras de resposta automática",
       description:
-        "Lista as regras de resposta automática que o Worker do webhook com fila executa (elas respondem DMs 24 h, com o Mac desligado): cada regra com `id`, `nome`, se está `ligada`, o `gatilho` (toque com payload exato, ou palavras na DM), a `acao` (o texto exato, botões, cartão, respostas rápidas, ou só marcar), as `travas` (uma vez por pessoa, por hora, validade, só para quem) e quantas vezes já disparou. " +
-        "Traz também se as regras estão `pausado` e o estado do Worker (se tem o token do Instagram e de onde, o último problema). Leitura livre, sem formulário. " +
+        "Lista as regras de resposta automática que o Worker do webhook com fila executa (elas respondem DMs 24 h, com o Mac desligado): cada regra com `id`, `nome`, se está `ligada`, as `contas` para as quais vale, o `gatilho` (toque com payload exato, ou palavras na DM), a `acao` (o texto exato, botões, cartão, respostas rápidas, ou só marcar), as `travas` (uma vez por pessoa, por hora, validade, só para quem) e quantas vezes já disparou. " +
+        "Com `conta` (o @, o ID ou o nome do cliente), só as regras dessa conta; sem ela, as de todas. " +
+        "Traz também se as regras estão `pausado` (todas) ou `contas_pausadas`, e o estado do Worker: o que ele tem de cada conta (se tem o token dela, quantas regras, quantas respostas na última hora) e o último problema. Leitura livre, sem formulário. " +
         "Só funciona com o webhook com fila ligado (endereço e token na configuração da extensão); sem ele a resposta diz como ligar. " +
-        'Exemplos: "que respostas automáticas eu tenho?", "a regra do preço está funcionando?", "o robô está pausado?".',
-      inputSchema: z.strictObject({}),
+        'Exemplos: "que respostas automáticas eu tenho?", "as regras do @loja", "a regra do preço está funcionando?", "o robô está pausado?".',
+      inputSchema: z.strictObject({
+        conta: z.string().max(100).optional().describe("Opcional: o @, o ID ou o nome do cliente de uma conta. Sem ela, as regras de todas as contas"),
+      }),
       outputSchema: z.object({
         configurado: z.boolean(),
-        pausado: z.boolean().optional(),
+        pausado: z.boolean().optional().describe("true: TODAS as contas estão pausadas"),
+        contas_pausadas: z.array(z.string()).optional().describe("As contas (@) pausadas uma a uma (quando a pausa geral está desligada)"),
         regras: z.array(RegraSchema),
         total: z.number().int(),
         administracao_configurada: z.boolean().optional().describe("false: falta o segredo de administração; dá para ler as regras, mas não criar, mudar nem pausar"),
         worker: z
           .object({
-            token_do_instagram: z.object({ presente: z.boolean(), origem: z.string().nullable(), gravado_em: z.string().nullable() }).describe("Se o Worker tem o token do Instagram para responder, e de onde vem (segredo do Worker ou renovado pelo conector). Nunca o valor"),
-            limite_global_por_hora: z.number().int(),
+            token_do_instagram: z.object({ presente: z.boolean(), origem: z.string().nullable(), gravado_em: z.string().nullable() }).describe("Se o Worker tem token para responder, e de onde vem (das contas enviadas pelo conector, ou, no Worker de antes das várias contas, do segredo ou do token renovado). Nunca o valor"),
+            contas: z
+              .array(z.object({ conta: z.string(), cliente: z.string().optional(), regras: z.number().int(), usados_na_ultima_hora: z.number().int(), pausada: z.boolean() }))
+              .optional()
+              .describe("As contas que o Worker conhece (as que receberam token): quantas regras e quantas respostas na última hora cada uma tem. Cada conta tem o próprio teto por hora"),
+            limite_global_por_hora: z.number().int().describe("O teto de respostas por hora, POR CONTA"),
             usados_na_ultima_hora: z.number().int(),
             ultimo_problema: z.object({ quando: z.string(), motivo: z.string() }).nullable(),
           })
@@ -86,27 +109,53 @@ export function registrarRegras(server: McpServer, _base: Contexto): void {
         aviso: z.string().optional(),
       }),
     },
-    async (_args, mcp, ctx) => {
+    async (args, mcp, ctx) => {
       const web = ctx.webhook ? await ctx.webhook.resolver() : ({ estado: "nao_configurado" } as const);
       if (web.estado !== "ok") {
         return respostaJson({ configurado: false, regras: [], total: 0, aviso: fraseDeConfiguracaoDoWebhook(web, ehExtensao()) });
       }
-      const [lista, estado] = await Promise.all([
-        lerRegras(ctx, web, mcp.mcpReq.signal),
-        chamarAdmin<{ token: { presente: boolean; origem: string | null; gravado_em: string | null }; limite_global_por_hora: number; usados_na_ultima_hora: number; ultimo_problema: { quando: string; motivo: string } | null }>(web, { metodo: "GET", caminho: "/estado" }, opcoes(ctx, mcp.mcpReq.signal)),
-      ]);
+      await ctx.contas.esperar();
+      const filtro = args.conta !== undefined && args.conta.trim() !== "" ? await resolverConta(ctx.contas, args.conta) : undefined;
+      const [lista, estado] = await Promise.all([lerRegras(ctx, web, mcp.mcpReq.signal), lerEstadoDoWorker(web, opcoes(ctx, mcp.mcpReq.signal))]);
+      const regras = filtro ? lista.regras.filter((r) => r.contas === undefined || r.contas.includes(filtro.id)) : lista.regras;
+      const pausadas = (lista.pausadas ?? estado.pausadas ?? []).map((id) => contasEmTexto(ctx, [id]));
       const avisos: string[] = [];
       if (web.admin === undefined) avisos.push(web.adminProblema ?? "Falta o segredo de administração do webhook (IG_WEBHOOK_ADMIN_SECRET): dá para ler, mas não criar, mudar, apagar nem pausar regras.");
-      if (lista.pausado) avisos.push("As regras estão PAUSADAS: nenhuma responde até religar (ig_pausar_regras com pausar false, pelo formulário).");
+      if (estado.multicontas !== true && ctx.contas.contas.length > 1) avisos.push(`${FRASE_WORKER_ANTIGO} Enquanto isso, ele só responde com um token.`);
+      if (lista.pausado) avisos.push("As regras estão PAUSADAS em todas as contas: nenhuma responde até religar (ig_pausar_regras com pausar false, pelo formulário).");
+      else if (pausadas.length > 0) avisos.push(`As regras de ${listaDeNomes(pausadas)} estão PAUSADAS: religue com ig_pausar_regras (pausar false, com a conta, pelo formulário).`);
       if (!estado.token.presente) avisos.push("O Worker não tem o token do Instagram: nenhuma regra consegue responder (só marcar). Use ig_enviar_token_ao_webhook ou ponha o segredo IG_TOKEN no Worker.");
-      if (lista.regras.length === 0) avisos.push("Nenhuma regra criada ainda.");
+      else if (estado.token.renovado_ilegivel) avisos.push("O Worker tem token que não abre com o ADMIN_SECRET dele: envie os tokens de novo com ig_enviar_token_ao_webhook.");
+      if (estado.multicontas === true && estado.token.presente) {
+        const noWorker = new Set((estado.contas ?? []).map((c) => c.id));
+        const fora = ctx.contas.contas.filter((c) => !noWorker.has(c.id));
+        if (noWorker.size === 0 && ctx.contas.contas.length > 0) avisos.push("O Worker ainda não tem os tokens das contas: envie-os com ig_enviar_token_ao_webhook.");
+        else if (fora.length > 0) avisos.push(`${listaDeContas(fora)} ${fora.length === 1 ? "ainda não está" : "ainda não estão"} no Worker (conta nova ou token novo): envie os tokens com ig_enviar_token_ao_webhook.`);
+      }
+      if (regras.length === 0) avisos.push(filtro ? `Nenhuma regra para ${arrobaOuId(filtro)} ainda.` : "Nenhuma regra criada ainda.");
+      const porId = new Map(ctx.contas.contas.map((c) => [c.id, c] as const));
       return respostaJson({
         configurado: true,
         pausado: lista.pausado,
-        regras: lista.regras,
-        total: lista.regras.length,
+        ...(pausadas.length > 0 ? { contas_pausadas: pausadas } : {}),
+        regras: regras.map((r) => ({ ...r, ...(r.contas ? { contas: r.contas.map((id) => contasEmTexto(ctx, [id])) } : {}) })),
+        total: regras.length,
         administracao_configurada: web.admin !== undefined,
-        worker: { token_do_instagram: estado.token, limite_global_por_hora: estado.limite_global_por_hora, usados_na_ultima_hora: estado.usados_na_ultima_hora, ultimo_problema: estado.ultimo_problema },
+        worker: {
+          token_do_instagram: estado.token,
+          ...(estado.contas && estado.contas.length > 0
+            ? {
+                contas: estado.contas.map((c) => {
+                  const dela = porId.get(c.id);
+                  const cliente = dela ? ctx.contas.clienteDaConta(dela) : null;
+                  return { conta: contasEmTexto(ctx, [c.id]), ...(cliente ? { cliente } : {}), regras: c.regras, usados_na_ultima_hora: c.usados_na_ultima_hora, pausada: c.pausada };
+                }),
+              }
+            : {}),
+          limite_global_por_hora: estado.limite_global_por_hora,
+          usados_na_ultima_hora: estado.usados_na_ultima_hora,
+          ultimo_problema: estado.ultimo_problema,
+        },
         ...(avisos.length > 0 ? { aviso: avisos.join(" ") } : {}),
       });
     },
@@ -118,10 +167,12 @@ export function registrarRegras(server: McpServer, _base: Contexto): void {
     {
       title: "Histórico dos disparos das regras",
       description:
-        "Lê o histórico do que as regras de resposta automática fizeram: para cada disparo, a regra, `quem` (o IGSID), `quando` (ISO UTC) e o `resultado` (`ok` enviou, `erro` com o `codigo` da Meta ou `sem_token`, `marcado` quando a regra só marcou). Nunca traz o texto da DM de quem escreveu. " +
+        "Lê o histórico do que as regras de resposta automática fizeram: para cada disparo, a regra, a `conta` (@) que recebeu, `quem` (o IGSID), `quando` (ISO UTC) e o `resultado` (`ok` enviou, `erro` com o `codigo` da Meta ou `sem_token`, `marcado` quando a regra só marcou). Nunca traz o texto da DM de quem escreveu. " +
+        "Com `conta` (o @, o ID ou o nome do cliente), só os disparos dessa conta; sem ela, os de todas. " +
         "`depois_de` é o id do último disparo já visto (padrão 0, do começo); `limite` vai de 1 a 100 (padrão 50); se `tem_mais` vier true, chame de novo com `proximo`. O histórico fica 30 dias. Leitura livre, sem formulário. " +
-        'Exemplos: "a regra do preço respondeu hoje?", "deu algum erro nas respostas automáticas?".',
+        'Exemplos: "a regra do preço respondeu hoje?", "deu algum erro nas respostas automáticas do @loja?".',
       inputSchema: z.strictObject({
+        conta: z.string().max(100).optional().describe("Opcional: o @, o ID ou o nome do cliente de uma conta. Sem ela, os disparos de todas as contas"),
         depois_de: z.number().int().min(0).default(0).describe("O id do último disparo que você já viu (0: do começo)"),
         limite: z.number().int().min(1).max(100).default(50).describe("Quantos disparos no máximo (1 a 100, padrão 50)"),
       }),
@@ -132,6 +183,7 @@ export function registrarRegras(server: McpServer, _base: Contexto): void {
             id: z.number().int(),
             regra_id: z.string(),
             regra: z.string().describe("O nome da regra na hora do disparo"),
+            conta: z.string().optional().describe("A conta (@) que recebeu o evento. Ausente nos disparos de antes das várias contas"),
             quem: z.string().describe("O IGSID de quem recebeu"),
             quando: z.string(),
             resultado: z.enum(["pendente", "ok", "erro", "marcado"]),
@@ -149,12 +201,27 @@ export function registrarRegras(server: McpServer, _base: Contexto): void {
       if (web.estado !== "ok") {
         return respostaJson({ configurado: false, disparos: [], total: 0, tem_mais: false, proximo: args.depois_de, aviso: fraseDeConfiguracaoDoWebhook(web, ehExtensao()) });
       }
-      const r = await chamarAdmin<{ disparos: Array<{ id: number; regra_id: string; regra_nome: string; pessoa: string; quando: string; resultado: "pendente" | "ok" | "erro" | "marcado"; codigo: string | null }>; cursor: number; tem_mais: boolean }>(
+      await ctx.contas.esperar();
+      const filtro = args.conta !== undefined && args.conta.trim() !== "" ? await resolverConta(ctx.contas, args.conta) : undefined;
+      // Com várias contas, o filtro precisa de um Worker que o entenda: um de antes devolveria tudo sem avisar.
+      if (filtro && ctx.contas.contas.length > 1 && (await lerEstadoDoWorker(web, opcoes(ctx, mcp.mcpReq.signal))).multicontas !== true) throw new Error(FRASE_WORKER_ANTIGO);
+      const consulta = new URLSearchParams({ after: String(args.depois_de), limite: String(args.limite), ...(filtro && ctx.contas.contas.length > 1 ? { conta: filtro.id } : {}) });
+      const r = await chamarAdmin<{ disparos: Array<{ id: number; regra_id: string; regra_nome: string; conta?: string | null; pessoa: string; quando: string; resultado: "pendente" | "ok" | "erro" | "marcado"; codigo: string | null }>; cursor: number; tem_mais: boolean }>(
         web,
-        { metodo: "GET", caminho: `/disparos?${new URLSearchParams({ after: String(args.depois_de), limite: String(args.limite) })}` },
+        { metodo: "GET", caminho: `/disparos?${consulta}` },
         opcoes(ctx, mcp.mcpReq.signal),
       );
-      const disparos = r.disparos.map((d) => ({ id: d.id, regra_id: d.regra_id, regra: d.regra_nome, quem: d.pessoa, quando: d.quando, resultado: d.resultado, ...(d.codigo ? { codigo: d.codigo } : {}) }));
+      const varias = ctx.contas.contas.length > 1;
+      const disparos = r.disparos.map((d) => ({
+        id: d.id,
+        regra_id: d.regra_id,
+        regra: d.regra_nome,
+        ...(d.conta && varias ? { conta: contasEmTexto(ctx, [d.conta]) } : {}),
+        quem: d.pessoa,
+        quando: d.quando,
+        resultado: d.resultado,
+        ...(d.codigo ? { codigo: d.codigo } : {}),
+      }));
       return respostaJson({
         configurado: true,
         disparos,
@@ -174,13 +241,15 @@ export function registrarRegras(server: McpServer, _base: Contexto): void {
     {
       title: "Criar uma regra de resposta automática",
       description:
-        "Cria uma regra que o Worker do webhook com fila executa sozinho, 24 h por dia, mesmo com o Mac desligado. `gatilho`: `{tipo: \"postback\", payload}` (toque em ice breaker ou item de menu), `{tipo: \"quick_reply\", payload}` (toque em resposta rápida) ou `{tipo: \"palavra_chave_dm\", palavras: [...], modo?: \"contem\" | \"igual\"}` (a palavra inteira na DM, sem acento e sem maiúsculas; `contem` é o padrão). " +
+        "Cria uma regra que o Worker do webhook com fila executa sozinho, 24 h por dia, mesmo com o Mac desligado. `contas`: para quais contas a regra vale (o @, o ID ou o nome do cliente; um cliente com várias contas vale por todas elas); a regra só dispara para eventos dessas contas. Com mais de uma conta conectada, `contas` é obrigatório; com uma só, é ela. Cada conta aceita até 50 regras. " +
+        "`gatilho`: `{tipo: \"postback\", payload}` (toque em ice breaker ou item de menu), `{tipo: \"quick_reply\", payload}` (toque em resposta rápida) ou `{tipo: \"palavra_chave_dm\", palavras: [...], modo?: \"contem\" | \"igual\"}` (a palavra inteira na DM, sem acento e sem maiúsculas; `contem` é o padrão). " +
         "`acao`: `{texto, botoes?}` (botões com link, até 3), `{cartao}`, `{texto, respostas_rapidas}` ou `{so_marcar: true}` (não responde; só marca o evento para você olhar). O texto vai exatamente como escrito, sem {nome}. Os mesmos limites de ig_responder_dm. " +
-        "`travas` (opcional): `uma_vez_por_pessoa` (padrão true), `por_hora` (padrão 30, até 200), `ate` (validade com fuso) e `so_para` (lista de IGSIDs: modo teste, só eles recebem). O Worker ainda limita 100 por hora no total, só responde a quem escreveu nas últimas 24 h e nunca à própria conta. `ligada` (padrão true). " +
-        "Comentário não é gatilho nesta versão. Pede o sim do dono da conta no formulário do app, onde ele vê o gatilho, a mensagem exata, os botões com o endereço inteiro e as travas, e SÓ cria depois dele. Só existe na aba Code: na conversa comum não aparece e responde \"Bloqueado\". Precisa do segredo de administração do webhook. " +
-        'Exemplo: "quando alguém mandar \'preço\' na DM, responde com o link da loja".',
+        "`travas` (opcional): `uma_vez_por_pessoa` (padrão true), `por_hora` (padrão 30, até 200), `ate` (validade com fuso) e `so_para` (lista de IGSIDs: modo teste, só eles recebem). O Worker ainda limita 100 respostas por hora POR CONTA, só responde a quem escreveu nas últimas 24 h e nunca à própria conta. `ligada` (padrão true). " +
+        "Comentário não é gatilho nesta versão. Pede o sim do dono da conta no formulário do app, onde ele vê as contas, o gatilho, a mensagem exata, os botões com o endereço inteiro e as travas, e SÓ cria depois dele. Só existe na aba Code: na conversa comum não aparece e responde \"Bloqueado\". Precisa do segredo de administração do webhook e, com várias contas, dos tokens já enviados ao Worker (ig_enviar_token_ao_webhook). " +
+        'Exemplo: "quando alguém mandar \'preço\' na DM do @loja, responde com o link da loja".',
       inputSchema: z.strictObject({
         nome: z.string().describe("Nome da regra, para você reconhecer (até 80 caracteres)"),
+        contas: z.array(z.string().max(100)).max(50).optional().describe(DESCRICAO_DAS_CONTAS),
         gatilho: GatilhoSchema.describe("Quando a regra dispara"),
         acao: AcaoSchema.describe("O que a regra faz"),
         travas: TravasSchema.optional().describe("Opcional: limites da regra"),
@@ -188,24 +257,29 @@ export function registrarRegras(server: McpServer, _base: Contexto): void {
       }),
     },
     async (args, _mcp, escrever, ctx) => {
-      const dados = conferirRegra(args);
-      await webhookParaRegras(ctx, true);
+      const { contas: contasPedidas, ...resto } = args;
+      const dados = conferirRegra(resto);
+      const contas = await resolverContasDaRegra(ctx, contasPedidas);
+      const web = await webhookParaRegras(ctx, true);
+      const ids = await contasParaOWorker(ctx, web, contas, opcoes(ctx));
+      const quais = listaDeContas(contas);
+      const corpo = { ...dados, ...(ids ? { contas: ids } : {}) };
       const previa = (): Previa => ({
-        titulo: `Criar a regra "${dados.nome}" em nome de ${conta(ctx)}`,
-        conta: conta(ctx),
+        titulo: `Criar a regra "${dados.nome}" em nome de ${quais}`,
+        conta: quais,
         alvo: "regra de resposta automática",
-        registro: `criou a regra de resposta automática "${dados.nome}" (${dados.gatilho.tipo})`,
+        registro: `criou a regra de resposta automática "${dados.nome}" (${dados.gatilho.tipo}) para ${quais}`,
         botao: "Criar",
         formulario: {
-          blocos: [[`Criar a regra "${dados.nome}" para ${conta(ctx)}${dados.ligada ? "" : " (nasce DESLIGADA)"}.`], ...blocosDaRegra(dados)],
+          blocos: [[`Criar a regra "${dados.nome}" para ${quais}${dados.ligada ? "" : " (nasce DESLIGADA)"}.`], ...blocosDaRegra(dados)],
           avisos: dados.ligada ? ["A regra responde sozinha, a qualquer hora, mesmo com o seu computador desligado."] : [],
           campo: "Criar regra",
         },
       });
-      return escrever("ig_criar_regra", dados, previa, async (c) => {
-        const web = await webhookParaRegras(ctx, true);
-        const r = await chamarAdmin<{ regra: RegraDoWorker }>(web, { metodo: "POST", caminho: "/regras", corpo: c }, opcoes(ctx));
-        return { regra_id: r.regra.id, nome: r.regra.nome, ligada: r.regra.ligada };
+      return escrever("ig_criar_regra", corpo, previa, async (c) => {
+        const w = await webhookParaRegras(ctx, true);
+        const r = await chamarAdmin<{ regra: RegraDoWorker }>(w, { metodo: "POST", caminho: "/regras", corpo: c }, opcoes(ctx));
+        return { regra_id: r.regra.id, nome: r.regra.nome, ligada: r.regra.ligada, ...(r.regra.contas ? { contas: contasEmTexto(ctx, r.regra.contas) } : {}) };
       });
     },
   );
@@ -218,32 +292,50 @@ export function registrarRegras(server: McpServer, _base: Contexto): void {
     {
       title: "Editar uma regra de resposta automática",
       description:
-        "Muda uma regra que já existe (veja os ids com ig_listar_regras). Mande só o que muda: `nome`, `ligada` (liga ou desliga a regra), `gatilho` ou `acao` (cada um troca o anterior inteiro) e `travas` (só os campos que vierem; `ate: null` e `so_para: null` tiram). Os mesmos formatos e limites de ig_criar_regra. " +
+        "Muda uma regra que já existe (veja os ids com ig_listar_regras). Mande só o que muda: `nome`, `ligada` (liga ou desliga a regra), `contas` (troca a lista de contas inteira: o @, o ID ou o nome do cliente), `gatilho` ou `acao` (cada um troca o anterior inteiro) e `travas` (só os campos que vierem; `ate: null` e `so_para: null` tiram). Os mesmos formatos e limites de ig_criar_regra. " +
         'Pede o sim do dono da conta no formulário do app, onde ele vê como a regra fica, e SÓ muda depois dele. Só existe na aba Code: na conversa comum não aparece e responde "Bloqueado". Precisa do segredo de administração do webhook. ' +
-        'Exemplo: "desliga a regra do preço", "muda o texto da regra de boas-vindas".',
+        'Exemplo: "desliga a regra do preço", "muda o texto da regra de boas-vindas", "põe a regra também no @filial".',
       inputSchema: z.strictObject({
         regra_id: RegraIdSchema,
         nome: z.string().optional().describe("Novo nome"),
         ligada: z.boolean().optional().describe("true liga, false desliga a regra"),
+        contas: z.array(z.string().max(100)).min(1).max(50).optional().describe("Novas contas da regra (troca a lista inteira): o @, o ID ou o nome do cliente"),
         gatilho: GatilhoSchema.optional().describe("Novo gatilho (troca o anterior inteiro)"),
         acao: AcaoSchema.optional().describe("Nova ação (troca a anterior inteira)"),
         travas: TravasSchema.optional().describe("Travas a mudar (só os campos que vierem)"),
       }),
     },
-    async ({ regra_id, ...mudancasBrutas }, mcp, escrever, ctx) => {
+    async ({ regra_id, contas: contasPedidas, ...mudancasBrutas }, mcp, escrever, ctx) => {
       const web = await webhookParaRegras(ctx, true);
       const atual = achar((await lerRegras(ctx, web, mcp.mcpReq.signal)).regras, regra_id);
-      const { mudancas, depois } = conferirEdicao(atual, mudancasBrutas);
-      const campos = (["nome", "ligada", "gatilho", "acao", "travas"] as const).filter((k) => mudancas[k] !== undefined);
+      const semOutros = Object.values(mudancasBrutas).every((v) => v === undefined);
+      let mudancas: MudancasDaRegra;
+      let depois: DadosDaRegra = atual;
+      if (semOutros && contasPedidas !== undefined) mudancas = {};
+      else ({ mudancas, depois } = conferirEdicao(atual, mudancasBrutas));
+      let ids: string[] | undefined;
+      if (contasPedidas !== undefined) {
+        const contas = await resolverContasDaRegra(ctx, contasPedidas);
+        ids = await contasParaOWorker(ctx, web, contas, opcoes(ctx, mcp.mcpReq.signal));
+        if (ids) mudancas = { ...mudancas, contas: ids };
+        else if (semOutros) throw new Error("Esse Worker ainda não separa as regras por conta (ele guarda um token só): não há o que mudar em `contas`. Nada foi alterado.");
+      }
+      const campos = (["nome", "ligada", "contas", "gatilho", "acao", "travas"] as const).filter((k) => mudancas[k] !== undefined);
       const corpo = { regra_id, mudancas };
+      const dela = atual.contas ? contasEmTexto(ctx, ids ?? atual.contas) : listaDeContas(ctx.contas.contas);
+      const rotulo = (c: string): string => (c === "ligada" ? "ligar ou desligar" : c === "acao" ? "mensagem" : c);
       const previa = (): Previa => ({
-        titulo: `Editar a regra "${atual.nome}" em nome de ${conta(ctx)}`,
-        conta: conta(ctx),
+        titulo: `Editar a regra "${atual.nome}" em nome de ${dela}`,
+        conta: dela,
         alvo: "regra de resposta automática",
         registro: `editou a regra de resposta automática "${atual.nome}" (${campos.join(", ")})`,
         botao: "Editar",
         formulario: {
-          blocos: [[`Mudar a regra "${atual.nome}" de ${conta(ctx)} (muda: ${campos.map((c) => (c === "ligada" ? "ligar ou desligar" : c === "acao" ? "mensagem" : c)).join(", ")}). Fica assim${depois.ligada ? "" : ", DESLIGADA"}:`], [`Nome: ${depois.nome}`], ...blocosDaRegra(depois)],
+          blocos: [
+            [`Mudar a regra "${atual.nome}" de ${dela} (muda: ${campos.map(rotulo).join(", ")}). Fica assim${depois.ligada ? "" : ", DESLIGADA"}:`],
+            [`Nome: ${depois.nome}`, ...(ids ? [`Contas: ${contasEmTexto(ctx, ids)}`] : [])],
+            ...blocosDaRegra(depois),
+          ],
           avisos: ["A mudança vale já para as próximas mensagens."],
           campo: "Editar regra",
         },
@@ -251,7 +343,7 @@ export function registrarRegras(server: McpServer, _base: Contexto): void {
       return escrever("ig_editar_regra", corpo, previa, async (c) => {
         const w = await webhookParaRegras(ctx, true);
         const r = await chamarAdmin<{ regra: RegraDoWorker }>(w, { metodo: "PUT", caminho: `/regras/${c.regra_id}`, corpo: c.mudancas }, opcoes(ctx));
-        return { regra_id: r.regra.id, nome: r.regra.nome, ligada: r.regra.ligada };
+        return { regra_id: r.regra.id, nome: r.regra.nome, ligada: r.regra.ligada, ...(r.regra.contas ? { contas: contasEmTexto(ctx, r.regra.contas) } : {}) };
       });
     },
   );
@@ -264,22 +356,26 @@ export function registrarRegras(server: McpServer, _base: Contexto): void {
     {
       title: "Apagar uma regra de resposta automática",
       description:
-        "Apaga uma regra de resposta automática (veja os ids com ig_listar_regras). Não tem volta: para só parar de usar, prefira ig_editar_regra com `ligada: false`. O histórico de disparos dela continua. " +
+        "Apaga uma regra de resposta automática (veja os ids com ig_listar_regras). Não tem volta: para só parar de usar, prefira ig_editar_regra com `ligada: false`. Se a regra vale para mais de uma conta, some de todas. O histórico de disparos dela continua. " +
         'Pede o sim do dono da conta no formulário do app (a caixa começa desmarcada) e SÓ apaga depois dele. Só existe na aba Code: na conversa comum não aparece e responde "Bloqueado". Precisa do segredo de administração do webhook.',
       inputSchema: z.strictObject({ regra_id: RegraIdSchema }),
     },
     async ({ regra_id }, mcp, escrever, ctx) => {
       const web = await webhookParaRegras(ctx, true);
       const atual = achar((await lerRegras(ctx, web, mcp.mcpReq.signal)).regras, regra_id);
+      const dela = atual.contas ? contasEmTexto(ctx, atual.contas) : listaDeContas(ctx.contas.contas);
       const previa = (): Previa => ({
-        titulo: `Apagar a regra "${atual.nome}" em nome de ${conta(ctx)}`,
-        conta: conta(ctx),
+        titulo: `Apagar a regra "${atual.nome}" em nome de ${dela}`,
+        conta: dela,
         alvo: "regra de resposta automática",
         registro: `apagou a regra de resposta automática "${atual.nome}"`,
         detalhes: ["Ação sem volta: a regra some."],
         botao: "Apagar",
         irreversivel: true,
-        formulario: { blocos: [[`Apagar a regra "${atual.nome}" de ${conta(ctx)}.`, `Ela responde quando ${fraseDoGatilho(atual.gatilho)}.`, `Já disparou ${atual.disparos} ${atual.disparos === 1 ? "vez" : "vezes"}.`, "Apagar não tem volta."]], campo: "Apagar regra" },
+        formulario: {
+          blocos: [[`Apagar a regra "${atual.nome}" de ${dela}.`, `Ela responde quando ${fraseDoGatilho(atual.gatilho)}.`, `Já disparou ${atual.disparos} ${atual.disparos === 1 ? "vez" : "vezes"}.`, "Apagar não tem volta."]],
+          campo: "Apagar regra",
+        },
       });
       return escrever("ig_apagar_regra", { regra_id }, previa, async (c) => {
         const w = await webhookParaRegras(ctx, true);
@@ -297,73 +393,113 @@ export function registrarRegras(server: McpServer, _base: Contexto): void {
     {
       title: "Pausar ou religar as respostas automáticas",
       description:
-        "O \"para tudo\" das respostas automáticas: `pausar: true` PARA todas as regras na hora, sem formulário (nenhuma dispara até religar). Use no mesmo instante em que o dono disser \"para o robô\", \"chega\" ou \"desliga as respostas\". " +
-        "`pausar: false` religa, e isso SIM pede o sim do dono da conta no formulário do app (só existe na aba Code; sem formulário responde \"Bloqueado\"). Pausar não apaga nem desliga nenhuma regra. Precisa do segredo de administração do webhook.",
-      inputSchema: z.strictObject({ pausar: z.boolean().describe("true: para todas as regras agora. false: religa (pede o formulário)") }),
+        "O \"para tudo\" das respostas automáticas: `pausar: true` PARA as regras na hora, sem formulário (nenhuma dispara até religar). Sem `conta`, pausa TODAS as contas; com `conta` (o @, o ID ou o nome do cliente), só ela. Use no mesmo instante em que o dono disser \"para o robô\", \"chega\" ou \"desliga as respostas\". " +
+        "`pausar: false` religa (sem `conta`, todas; com `conta`, só ela), e isso SIM pede o sim do dono da conta no formulário do app (só existe na aba Code; sem formulário responde \"Bloqueado\"). Pausar não apaga nem desliga nenhuma regra. Precisa do segredo de administração do webhook.",
+      inputSchema: z.strictObject({
+        pausar: z.boolean().describe("true: para agora. false: religa (pede o formulário)"),
+        conta: z.string().max(100).optional().describe("Opcional: o @, o ID ou o nome do cliente de uma conta. Sem ela, vale para todas as contas"),
+      }),
     },
-    async ({ pausar }, mcp, escrever, ctx) => {
+    async ({ pausar, conta }, mcp, escrever, ctx) => {
+      const varias = ctx.contas.contas.length > 1;
+      const alvo = conta !== undefined && conta.trim() !== "" ? await resolverContasDaRegra(ctx, [conta]) : undefined;
+      // Uma conta só conectada: pausar "a conta" é pausar tudo (o Worker de antes das várias contas também entende).
+      const porConta = alvo !== undefined && varias ? alvo : undefined;
+      const dela = porConta ? listaDeContas(porConta) : "todas as contas";
       if (pausar) {
         const web = await webhookParaRegras(ctx, true);
-        const r = await executarEscritaDireta(ctx, { ferramenta: "ig_pausar_regras", alvo: "respostas automáticas", desfazer: "ig_pausar_regras com pausar false (pede o formulário)", detalhes: { pausar: true } }, () =>
-          chamarAdmin<{ pausado: boolean }>(web, { metodo: "POST", caminho: "/pausa", corpo: { pausado: true } }, opcoes(ctx, mcp.mcpReq.signal)),
-        );
-        return respostaJson({ pausado: r.pausado, aviso: "As respostas automáticas estão PAUSADAS: nenhuma regra dispara até religar (ig_pausar_regras com pausar false, pelo formulário). Nenhuma regra foi apagada." });
+        if (porConta) await contasParaOWorker(ctx, web, porConta, opcoes(ctx, mcp.mcpReq.signal));
+        const r = await executarEscritaDireta(ctx, { ferramenta: "ig_pausar_regras", alvo: porConta ? `respostas automáticas de ${dela}` : "respostas automáticas", desfazer: "ig_pausar_regras com pausar false (pede o formulário)", detalhes: { pausar: true, ...(porConta ? { contas: porConta.map((c) => c.id) } : {}) } }, async () => {
+          if (!porConta) return chamarAdmin<{ pausado: boolean }>(web, { metodo: "POST", caminho: "/pausa", corpo: { pausado: true } }, opcoes(ctx, mcp.mcpReq.signal));
+          let ultimo: { pausado: boolean } = { pausado: false };
+          for (const c of porConta) ultimo = await chamarAdmin<{ pausado: boolean }>(web, { metodo: "POST", caminho: "/pausa", corpo: { pausado: true, conta: c.id } }, opcoes(ctx, mcp.mcpReq.signal));
+          return ultimo;
+        });
+        return respostaJson({
+          pausado: porConta ? false : r.pausado,
+          ...(porConta ? { contas_pausadas: porConta.map(arrobaOuId) } : {}),
+          aviso: porConta
+            ? `As respostas automáticas de ${dela} estão PAUSADAS: nenhuma regra delas dispara até religar (ig_pausar_regras com pausar false e a conta, pelo formulário). As outras contas seguem. Nenhuma regra foi apagada.`
+            : "As respostas automáticas estão PAUSADAS: nenhuma regra dispara até religar (ig_pausar_regras com pausar false, pelo formulário). Nenhuma regra foi apagada.",
+        });
       }
       if (!clienteTemFormulario(server, mcp)) throw new Error(mensagemSemFormulario("ig_pausar_regras", ctx.config.contaId));
       const web = await webhookParaRegras(ctx, true);
+      if (porConta) await contasParaOWorker(ctx, web, porConta, opcoes(ctx, mcp.mcpReq.signal));
       const { regras } = await lerRegras(ctx, web, mcp.mcpReq.signal);
-      const ligadas = regras.filter((r) => r.ligada).length;
+      const doEscopo = porConta ? regras.filter((r) => r.contas === undefined || r.contas.some((id) => porConta.some((c) => c.id === id))) : regras;
+      const ligadas = doEscopo.filter((r) => r.ligada).length;
+      const quais = porConta ? dela : listaDeContas(ctx.contas.contas);
       const previa = (): Previa => ({
-        titulo: `Religar as respostas automáticas de ${conta(ctx)}`,
-        conta: conta(ctx),
+        titulo: porConta ? `Religar as respostas automáticas de ${dela}` : `Religar as respostas automáticas${varias ? " de todas as contas" : ` de ${quais}`}`,
+        conta: quais,
         alvo: "respostas automáticas",
-        registro: "religou as respostas automáticas",
+        registro: porConta ? `religou as respostas automáticas de ${dela}` : "religou as respostas automáticas",
         botao: "Religar",
         formulario: {
-          blocos: [[`Religar as respostas automáticas de ${conta(ctx)}.`, ligadas === 0 ? "Nenhuma regra está ligada hoje." : `${ligadas} ${ligadas === 1 ? "regra volta" : "regras voltam"} a responder sozinha${ligadas === 1 ? "" : "s"}.`]],
+          blocos: [[porConta ? `Religar as respostas automáticas de ${dela}.` : varias ? `Religar as respostas automáticas de todas as contas (${quais}).` : `Religar as respostas automáticas de ${quais}.`, ligadas === 0 ? "Nenhuma regra está ligada hoje." : `${ligadas} ${ligadas === 1 ? "regra volta" : "regras voltam"} a responder sozinha${ligadas === 1 ? "" : "s"}.`]],
           avisos: ["Respondem a qualquer hora, mesmo com o seu computador desligado."],
           campo: "Religar respostas",
         },
       });
-      return escrever("ig_pausar_regras", { pausar: false }, previa, async () => {
+      return escrever("ig_pausar_regras", { pausar: false, ...(porConta ? { contas: porConta.map((c) => c.id) } : {}) }, previa, async (c) => {
         const w = await webhookParaRegras(ctx, true);
-        const r = await chamarAdmin<{ pausado: boolean }>(w, { metodo: "POST", caminho: "/pausa", corpo: { pausado: false } }, opcoes(ctx));
-        return { pausado: r.pausado };
+        const so = (c as { contas?: string[] }).contas;
+        if (!so) {
+          const r = await chamarAdmin<{ pausado: boolean }>(w, { metodo: "POST", caminho: "/pausa", corpo: { pausado: false } }, opcoes(ctx));
+          return { pausado: r.pausado };
+        }
+        let ultimo: { pausado: boolean } = { pausado: false };
+        for (const id of so) ultimo = await chamarAdmin<{ pausado: boolean }>(w, { metodo: "POST", caminho: "/pausa", corpo: { pausado: false, conta: id } }, opcoes(ctx));
+        return { pausado: ultimo.pausado, contas_religadas: contasEmTexto(ctx, so) };
       });
     },
   );
 
-  // ================== o token no Worker ==================
+  // ================== os tokens no Worker ==================
   registrarEscrita(
     server,
     "ig_enviar_token_ao_webhook",
     { destrutiva: false, idempotente: true },
     {
-      title: "Enviar o token do Instagram ao webhook",
+      title: "Enviar os tokens do Instagram ao webhook",
       description:
-        "Manda o token do Instagram (o que está no cofre do computador, nunca pela conversa) ao Worker do webhook com fila, que o guarda cifrado para as regras responderem com o Mac desligado. Faça na primeira vez e sempre que o token mudar; se o token já estiver no Worker como segredo `IG_TOKEN`, este envio o substitui. " +
-        'Pede o sim do dono da conta no formulário do app e SÓ envia depois dele. Só existe na aba Code: na conversa comum não aparece e responde "Bloqueado". Precisa do segredo de administração do webhook. O token nunca é mostrado nem devolvido.',
+        "Manda ao Worker do webhook com fila TODOS os tokens do Instagram (os que estão no cofre do computador, nunca pela conversa), de uma vez, com as contas de cada um. O Worker os guarda cifrados e passa a responder cada conta com o token dela, com o Mac desligado. Substitui os tokens que o Worker já tinha (e, se havia regras de antes das várias contas, elas passam para a primeira conta). Faça na primeira vez e sempre que um token ou uma conta mudar; quando a página de contas adiciona ou remove um token, o conector já reenvia sozinho se o Worker estiver ligado. " +
+        'Pede o sim do dono da conta no formulário do app e SÓ envia depois dele. Só existe na aba Code: na conversa comum não aparece e responde "Bloqueado". Precisa do segredo de administração do webhook. Os tokens nunca são mostrados nem devolvidos.',
       inputSchema: z.strictObject({}),
     },
-    async (_args, _mcp, escrever, ctx) => {
-      await webhookParaRegras(ctx, true);
-      const temToken = await ctx.cofre.ler(CONTA_TOKEN);
-      if (temToken === null || temToken === "") throw new Error(mensagemSemToken());
+    async (_args, mcp, escrever, ctx) => {
+      const web = await webhookParaRegras(ctx, true);
+      const { tokens } = await coletarTokensParaOWorker(ctx);
+      if (tokens.length === 0) {
+        const falhas = ctx.contas.falhas();
+        throw new Error(falhas.length > 0 ? `Nenhum token funcionou agora, então não há o que enviar ao webhook. ${falhas.join("; ")}. Nada foi alterado.` : (ctx.contas.erroDeLeitura ?? mensagemSemToken()));
+      }
+      const estado: EstadoDoWorker = await lerEstadoDoWorker(web, opcoes(ctx, mcp.mcpReq.signal));
+      if (estado.multicontas !== true) throw new Error(`${FRASE_WORKER_ANTIGO} Nada foi alterado.`);
+      const contas = tokens.flatMap((t) => t.contas.map((c) => ({ id: c.id, conta: { arroba: c.arroba } })));
+      const quais = listaDeContas(contas);
+      const migram = estado.contas === undefined || estado.contas.length === 0;
       const previa = (): Previa => ({
-        titulo: `Enviar o token do Instagram de ${conta(ctx)} ao webhook`,
-        conta: conta(ctx),
+        titulo: contas.length === 1 ? `Enviar o token do Instagram de ${quais} ao webhook` : `Enviar os tokens de ${contas.length} contas ao webhook`,
+        conta: quais,
         alvo: "webhook com fila",
-        registro: "enviou o token do Instagram ao webhook com fila (cifrado no Worker)",
-        botao: "Enviar token",
+        registro: `enviou ${tokens.length === 1 ? "o token" : `os ${tokens.length} tokens`} do Instagram ao webhook com fila (cifrado no Worker)`,
+        botao: "Enviar tokens",
         formulario: {
-          blocos: [[`Enviar o token do Instagram de ${conta(ctx)} ao webhook com fila.`, "O Worker guarda uma cópia cifrada para responder com o seu computador desligado. O token não aparece aqui nem na conversa."]],
+          blocos: [
+            contas.length === 1
+              ? [`Enviar o token do Instagram de ${quais} ao webhook com fila.`, "O Worker guarda uma cópia cifrada para responder com o seu computador desligado. O token não aparece aqui nem na conversa."]
+              : [`Enviar ao webhook com fila ${tokens.length === 1 ? "o token" : `os ${tokens.length} tokens`} das ${contas.length} contas: ${quais}.`, "O Worker guarda uma cópia cifrada de cada um e responde cada conta com o token dela, com o seu computador desligado. Substitui os tokens que ele já tinha. Os tokens não aparecem aqui nem na conversa."],
+            ...(migram ? [["As regras de antes das várias contas, se houver, passam a valer só para a primeira conta."]] : []),
+          ],
           avisos: [AVISO_DO_TOKEN],
-          campo: "Enviar token",
+          campo: "Enviar tokens",
         },
       });
       return escrever("ig_enviar_token_ao_webhook", {}, previa, async () => {
         const r = await enviarTokenAoWebhook(ctx, opcoes(ctx));
-        return { enviado: true, origem: "renovado", gravado_em: r.gravado_em };
+        return { enviado: true, origem: "contas", tokens: r.tokens, contas: r.contas, regras_migradas: r.regras_migradas, gravado_em: r.gravado_em };
       });
     },
   );

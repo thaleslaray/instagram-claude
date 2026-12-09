@@ -460,22 +460,6 @@ export async function contextoDaConta(base: Contexto, valor?: string | null): Pr
   return derivarContexto(base, await resolverConta(base.contas, valor));
 }
 
-export const FRASE_SO_A_PRIMEIRA = (arroba: string): string => `Respostas automáticas e eventos ainda funcionam só com ${arroba}. As outras contas chegam numa próxima versão.`;
-
-/**
- * Regras de resposta automática e eventos (o Worker da etapa 1 serve uma conta só): valem só para a primeira conta da lista.
- * Sem `conta`, é a primeira; com outra, recusa com a frase.
- */
-export async function contextoDaPrimeiraConta(base: Contexto, valor?: string | null): Promise<Contexto> {
-  await base.contas.esperar();
-  const primeira = base.contas.primeira();
-  const pedido = (valor ?? "").trim();
-  if (pedido === "" || !primeira) return contextoDaConta(base, primeira ? primeira.id : pedido);
-  const doPedido = await resolverConta(base.contas, pedido);
-  if (doPedido.id !== primeira.id) throw new Error(FRASE_SO_A_PRIMEIRA(arrobaOuId(primeira)));
-  return derivarContexto(base, doPedido);
-}
-
 // ---- dados guardados por conta ----
 
 /**

@@ -279,25 +279,68 @@ export async function sincronizarWebhookComACodeTab(config: Config, deps: Depend
 // ---------------------------------------------------------------------------------------------
 // Cursor: o último evento que o dono já leu, num arquivo da pasta de dados (como privados.json)
 
-/** O cursor guardado para este endereço; 0 se não há arquivo, está estragado ou é de outro endereço. */
-export function lerCursor(caminho: string, url: string): number {
+interface ArquivoDoCursor {
+  /** O cursor de antes das várias contas (uma conta só): o de `ig_eventos_recebidos` quando há uma conta. */
+  cursor: number;
+  /** O cursor de cada conta (ID), quando há várias. */
+  contas: Record<string, number>;
+}
+
+const inteiroPositivo = (v: unknown): v is number => typeof v === "number" && Number.isInteger(v) && v > 0;
+
+/** O arquivo do cursor lido para este endereço; vazio se não há arquivo, está estragado ou é de outro endereço. */
+function lerArquivoDoCursor(caminho: string, url: string): ArquivoDoCursor {
+  const vazio: ArquivoDoCursor = { cursor: 0, contas: {} };
   try {
     const dados: unknown = JSON.parse(readFileSync(caminho, "utf8"));
-    if (typeof dados !== "object" || dados === null) return 0;
-    const { url: guardada, cursor } = dados as { url?: unknown; cursor?: unknown };
-    return guardada === url && typeof cursor === "number" && Number.isInteger(cursor) && cursor > 0 ? cursor : 0;
+    if (typeof dados !== "object" || dados === null) return vazio;
+    const { url: guardada, cursor, contas } = dados as { url?: unknown; cursor?: unknown; contas?: unknown };
+    if (guardada !== url) return vazio;
+    const porConta: Record<string, number> = {};
+    if (typeof contas === "object" && contas !== null && !Array.isArray(contas)) {
+      for (const [id, n] of Object.entries(contas)) if (/^\d+$/.test(id) && inteiroPositivo(n)) porConta[id] = n;
+    }
+    return { cursor: inteiroPositivo(cursor) ? cursor : 0, contas: porConta };
   } catch {
-    return 0;
+    return vazio;
   }
+}
+
+function gravarArquivoDoCursor(caminho: string, url: string, dados: ArquivoDoCursor, agora: Date): void {
+  mkdirSync(dirname(caminho), { recursive: true, mode: 0o700 });
+  const temporario = `${caminho}.${process.pid}.tmp`;
+  const contas = Object.keys(dados.contas).length > 0 ? { contas: dados.contas } : {};
+  writeFileSync(temporario, `${JSON.stringify({ url, cursor: dados.cursor, ...contas, atualizado_em: agora.toISOString() }, null, 2)}\n`, { mode: 0o600 });
+  renameSync(temporario, caminho);
+}
+
+/** O cursor guardado para este endereço; 0 se não há arquivo, está estragado ou é de outro endereço. */
+export function lerCursor(caminho: string, url: string): number {
+  return lerArquivoDoCursor(caminho, url).cursor;
 }
 
 /** Grava o cursor (pasta 700, arquivo 600, troca atômica). Nunca anda para trás: guarda o maior entre o gravado e o novo. */
 export function gravarCursor(caminho: string, url: string, cursor: number, agora: Date = new Date()): number {
-  const final = Math.max(lerCursor(caminho, url), cursor);
-  mkdirSync(dirname(caminho), { recursive: true, mode: 0o700 });
-  const temporario = `${caminho}.${process.pid}.tmp`;
-  writeFileSync(temporario, `${JSON.stringify({ url, cursor: final, atualizado_em: agora.toISOString() }, null, 2)}\n`, { mode: 0o600 });
-  renameSync(temporario, caminho);
+  const atual = lerArquivoDoCursor(caminho, url);
+  const final = Math.max(atual.cursor, cursor);
+  gravarArquivoDoCursor(caminho, url, { ...atual, cursor: final }, agora);
+  return final;
+}
+
+/**
+ * Várias contas: o cursor de UMA conta. Sem cursor próprio ainda, a conta `herdaDoAntigo` (a primeira) começa do cursor de antes das
+ * várias contas (o que o dono já leu quando só havia uma); as outras começam do zero.
+ */
+export function lerCursorDaConta(caminho: string, url: string, conta: string, herdaDoAntigo = false): number {
+  const a = lerArquivoDoCursor(caminho, url);
+  return a.contas[conta] ?? (herdaDoAntigo ? a.cursor : 0);
+}
+
+/** Grava o cursor de uma conta (nunca anda para trás) sem mexer nos das outras nem no cursor de antes. */
+export function gravarCursorDaConta(caminho: string, url: string, conta: string, cursor: number, herdaDoAntigo = false, agora: Date = new Date()): number {
+  const a = lerArquivoDoCursor(caminho, url);
+  const final = Math.max(a.contas[conta] ?? (herdaDoAntigo ? a.cursor : 0), cursor);
+  gravarArquivoDoCursor(caminho, url, { ...a, contas: { ...a.contas, [conta]: final } }, agora);
   return final;
 }
 
@@ -356,10 +399,11 @@ function lerEvento(bruto: unknown): EventoRecebido | null {
 }
 
 /** `GET <url>/pull?after=&limite=`. O token vai só no cabeçalho; redirecionamento é recusado (não levar o token a outro lugar). */
-export async function puxarEventos(web: { url: string; token: string }, depois: number, limite: number, opcoes: { fetch?: typeof fetch; signal?: AbortSignal } = {}): Promise<RespostaDoPull> {
+export async function puxarEventos(web: { url: string; token: string }, depois: number, limite: number, opcoes: { fetch?: typeof fetch; signal?: AbortSignal; conta?: string } = {}): Promise<RespostaDoPull> {
   registrar(web.token); // qualquer erro daqui para a frente sai sem ele
   const pedir = opcoes.fetch ?? fetch;
-  const alvo = `${web.url}/pull?${new URLSearchParams({ after: String(depois), limite: String(limite) })}`;
+  // Com `conta`, o Worker devolve só os eventos dela (um Worker de antes das várias contas ignora o parâmetro: quem chama confere o recipient_id).
+  const alvo = `${web.url}/pull?${new URLSearchParams({ after: String(depois), limite: String(limite), ...(opcoes.conta ? { conta: opcoes.conta } : {}) })}`;
   const sinal = opcoes.signal ? AbortSignal.any([opcoes.signal, AbortSignal.timeout(TEMPO_LIMITE_MS)]) : AbortSignal.timeout(TEMPO_LIMITE_MS);
   let r: Response;
   try {

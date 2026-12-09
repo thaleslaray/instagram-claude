@@ -230,7 +230,7 @@
     },
     {
       "name": "ig_enviar_token_ao_webhook",
-      "description": "Manda o token do Instagram, cifrado, ao webhook para as regras responderem com o Mac desligado (só na aba Code, com formulário)"
+      "description": "Manda os tokens de todas as contas, cifrados, ao webhook: cada conta responde com o token dela, com o Mac desligado (só na aba Code, com formulário)"
     },
     {
       "name": "ig_listar_midias",

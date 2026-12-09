@@ -11,7 +11,7 @@ import { inputRequired, inputResponse } from "@modelcontextprotocol/server";
 import * as z from "zod/v4";
 import { CAMPOS_DE_HORA, comHorasLocais, fusoDaMaquina } from "./fuso.ts";
 import { fecharPreviaDoPedido } from "./previa-visual.ts";
-import { arrobaOuId, contextoDaPrimeiraConta, derivarContexto, escolherConta, type ContaDoRegistro } from "./contas.ts";
+import { arrobaOuId, derivarContexto, escolherConta, type ContaDoRegistro } from "./contas.ts";
 import { idDoEstadoDoFormulario, type RetornoDoFormulario } from "./confirmacao.ts";
 import type { Contexto } from "./contexto.ts";
 import { escondidaSemFormulario, executarEscrita, soComFormulario, ferramentaTemFormulario, mensagemSemFormulario, responderFormulario, URI_TELA, type Escrever } from "./escrita.ts";
@@ -55,9 +55,9 @@ type Manipulador<Entrada extends StandardSchemaWithJSON> = (
 ) => Promise<CallToolResult>;
 
 /**
- * 0.10.0: as ferramentas que NÃO levam o parâmetro `conta`: a que lista as contas, o estado dos tokens, o caminho de reserva do cartão (o
- * pedido já sabe de qual conta é) e a autorização em massa, que é uma só para todas as contas (ig_autorizar_respostas tem `contas`;
- * ig_estado_da_autorizacao mostra a contagem de cada conta; ig_parar_autorizacao para tudo).
+ * 0.10.0: as ferramentas que NÃO levam o parâmetro `conta` do wrapper: a que lista as contas, o estado dos tokens, o caminho de reserva do
+ * cartão (o pedido já sabe de qual conta é), a autorização em massa, que é uma só para todas as contas (ig_autorizar_respostas tem `contas`;
+ * ig_estado_da_autorizacao mostra a contagem de cada conta; ig_parar_autorizacao para tudo) e as do Worker (um só para todas as contas).
  */
 export const FERRAMENTAS_SEM_PARAMETRO_CONTA: ReadonlySet<string> = new Set([
   "ig_contas",
@@ -72,13 +72,8 @@ export const FERRAMENTAS_SEM_PARAMETRO_CONTA: ReadonlySet<string> = new Set([
   "ig_autorizar_respostas",
   "ig_estado_da_autorizacao",
   "ig_parar_autorizacao",
-]);
-
-/**
- * 0.10.0: respostas automáticas, eventos e o token do webhook valem só para a primeira conta nesta etapa (o Worker serve uma conta). O
- * parâmetro `conta` é opcional (sem ele, a primeira); outra conta recusa com a frase de FRASE_SO_A_PRIMEIRA.
- */
-export const FERRAMENTAS_SO_DA_PRIMEIRA_CONTA: ReadonlySet<string> = new Set([
+  // Respostas automáticas, eventos e o token do webhook falam com o Worker, que serve todas as contas: cada ferramenta resolve a(s) conta(s)
+  // sozinha (`conta` opcional: sem ela, todas; `contas` ao criar e mudar regra) e o formulário nomeia as contas de que se trata.
   "ig_listar_regras",
   "ig_criar_regra",
   "ig_editar_regra",
@@ -90,13 +85,11 @@ export const FERRAMENTAS_SO_DA_PRIMEIRA_CONTA: ReadonlySet<string> = new Set([
 ]);
 
 const DESCRICAO_DO_PARAMETRO_CONTA = "@ ou ID da conta, ou o nome do cliente; obrigatório quando há mais de uma";
-const DESCRICAO_DO_PARAMETRO_CONTA_DA_PRIMEIRA = "@ ou ID da conta, ou o nome do cliente; por enquanto só a primeira conta da lista funciona aqui (sem `conta`, é ela)";
 
 /** O esquema da ferramenta com o parâmetro opcional `conta` a mais (o que sobra nos argumentos nunca chega a ser usado pelo manipulador). */
 function comParametroConta<Entrada extends StandardSchemaWithJSON>(schema: Entrada, nome: string): Entrada {
   if (!(schema instanceof z.ZodObject)) return schema;
-  const descricao = FERRAMENTAS_SO_DA_PRIMEIRA_CONTA.has(nome) ? DESCRICAO_DO_PARAMETRO_CONTA_DA_PRIMEIRA : DESCRICAO_DO_PARAMETRO_CONTA;
-  return schema.safeExtend({ conta: z.string().max(100).optional().describe(descricao) }) as unknown as Entrada;
+  return schema.safeExtend({ conta: z.string().max(100).optional().describe(DESCRICAO_DO_PARAMETRO_CONTA) }) as unknown as Entrada;
 }
 
 /** O esquema de saída com `conta` e `cliente` (opcionais) a mais: com várias contas, cada resultado diz de qual conta é. */
@@ -377,7 +370,6 @@ function registrar<Entrada extends StandardSchemaWithJSON, Saida extends Standar
 ): RegisteredTool {
   if (!nome.startsWith("ig_")) throw new Error(`Ferramenta ${nome} sem o prefixo ig_.`);
   const comConta = !FERRAMENTAS_SEM_PARAMETRO_CONTA.has(nome);
-  const soDaPrimeira = FERRAMENTAS_SO_DA_PRIMEIRA_CONTA.has(nome);
   const semHora: Manipulador<Entrada> = async (args, mcp) => {
     try {
       // 0.10.0: a conta da chamada. Sem o parâmetro (as poucas ferramentas de FERRAMENTAS_SEM_PARAMETRO_CONTA), o Contexto geral.
@@ -396,25 +388,20 @@ function registrar<Entrada extends StandardSchemaWithJSON, Saida extends Standar
         else if (pedida === undefined) daChamada = base;
       }
       if (!daChamada) {
-        if (soDaPrimeira) {
-          daChamada = await contextoDaPrimeiraConta(base, pedida);
-          escolhida = base.contas.contas.find((c) => c.id === daChamada!.config.contaId);
-        } else {
-          const e = await escolherConta(base.contas, pedida);
-          if ("conta" in e) escolhida = e.conta;
-          else if (escritaComFormulario && e.perguntar.length > 1 && clienteTemFormulario(server, mcp)) {
-            const estado = `${PREFIXO_DA_ESCOLHA}${hashDaChamada(nome, args).slice(0, 32)}`;
-            if (retorno?.estado !== estado) return formularioDeConta(e.perguntar, estado);
-            const r = inputResponse(retorno.respostas, CHAVE_DA_ESCOLHA);
-            if (r.kind !== "elicit" || r.action !== "accept") {
-              const quem = r.kind === "elicit" && r.action === "decline" ? "recusou" : "fechou";
-              return { content: [{ type: "text", text: `O dono da conta ${quem} a pergunta "Em qual conta?". Nada foi feito. Não chame de novo, a não ser que ele peça.` }], structuredContent: { estado: quem === "recusou" ? "recusado" : "fechado" } };
-            }
-            const escolha = (r.content as { conta?: unknown } | undefined)?.conta;
-            escolhida = e.perguntar.find((c) => arrobaOuId(c) === escolha);
-            if (!escolhida) throw new Error("A conta escolhida não está entre as opções. Nada foi feito.");
-          } else throw new Error(e.erro);
-        }
+        const e = await escolherConta(base.contas, pedida);
+        if ("conta" in e) escolhida = e.conta;
+        else if (escritaComFormulario && e.perguntar.length > 1 && clienteTemFormulario(server, mcp)) {
+          const estado = `${PREFIXO_DA_ESCOLHA}${hashDaChamada(nome, args).slice(0, 32)}`;
+          if (retorno?.estado !== estado) return formularioDeConta(e.perguntar, estado);
+          const r = inputResponse(retorno.respostas, CHAVE_DA_ESCOLHA);
+          if (r.kind !== "elicit" || r.action !== "accept") {
+            const quem = r.kind === "elicit" && r.action === "decline" ? "recusou" : "fechou";
+            return { content: [{ type: "text", text: `O dono da conta ${quem} a pergunta "Em qual conta?". Nada foi feito. Não chame de novo, a não ser que ele peça.` }], structuredContent: { estado: quem === "recusou" ? "recusado" : "fechado" } };
+          }
+          const escolha = (r.content as { conta?: unknown } | undefined)?.conta;
+          escolhida = e.perguntar.find((c) => arrobaOuId(c) === escolha);
+          if (!escolhida) throw new Error("A conta escolhida não está entre as opções. Nada foi feito.");
+        } else throw new Error(e.erro);
         daChamada = derivarContexto(base, escolhida!);
       }
       const resultado = await manipulador(args, mcp, daChamada);

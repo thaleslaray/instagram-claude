@@ -8,7 +8,7 @@ import { join } from "node:path";
 import { afterEach, beforeEach, describe, it } from "node:test";
 import { cofreDosCamposDoDesktop, CONTA_TOKEN, lerTokensDoCofre, separarTokens } from "../src/cofre.ts";
 import { pastaDaConta } from "../src/config.ts";
-import { descobrirContas, FRASE_SO_A_PRIMEIRA, migrarArquivosDeAntes, RegistroDeContas, resolverConta } from "../src/contas.ts";
+import { descobrirContas, migrarArquivosDeAntes, RegistroDeContas, resolverConta } from "../src/contas.ts";
 import { trocarSaidaDoLog } from "../src/log.ts";
 import { esquecerSegredos } from "../src/segredos.ts";
 import { lerContasSalvas, gravarContasSalvas, sincronizarComACodeTab } from "../src/sincronia.ts";
@@ -370,7 +370,7 @@ describe("0.10.0: as ferramentas com várias contas", () => {
       await ligar(DUAS);
       const { c } = await cliente();
       const { tools } = await c.listTools();
-      const SEM = ["ig_contas", "ig_painel", "ig_gerenciar_contas", "ig_estado_do_token", "ig_confirmar", "ig_confirmar_tela", "ig_cancelar_pedido", "ig_estado_pedido_tela", "ig_cancelar", "ig_autorizar_respostas", "ig_estado_da_autorizacao", "ig_parar_autorizacao"];
+      const SEM = ["ig_contas", "ig_painel", "ig_gerenciar_contas", "ig_estado_do_token", "ig_confirmar", "ig_confirmar_tela", "ig_cancelar_pedido", "ig_estado_pedido_tela", "ig_cancelar", "ig_autorizar_respostas", "ig_estado_da_autorizacao", "ig_parar_autorizacao", "ig_criar_regra", "ig_editar_regra", "ig_apagar_regra", "ig_enviar_token_ao_webhook"];
       for (const t of tools) {
         const schema = t.inputSchema as { properties?: Record<string, { description?: string }>; required?: string[] };
         if (SEM.includes(t.name)) {
@@ -423,36 +423,6 @@ describe("0.10.0: as ferramentas com várias contas", () => {
       assert.ok(envio, "a DM saiu pela rota da filial");
       assert.equal(envio!.cabecalhos.authorization, `Bearer ${T1}`);
       assert.equal(m.graphFalsa.pedidos.filter((p) => p.caminho === `/${LOJA.id}/messages`).length, 0);
-    });
-  });
-
-  describe("regras, eventos e o token do webhook (só a primeira conta nesta etapa)", () => {
-    it("com 2 contas, `conta` que não é a primeira recusa com a frase; a primeira (ou nenhuma) passa da trava", async () => {
-      await ligar(DUAS);
-      const { c } = await cliente();
-      const frase = FRASE_SO_A_PRIMEIRA("@lojadaana");
-      assert.equal(frase, "Respostas automáticas e eventos ainda funcionam só com @lojadaana. As outras contas chegam numa próxima versão.");
-      for (const [nome, args] of [
-        ["ig_listar_regras", {}],
-        ["ig_disparos_das_regras", {}],
-        ["ig_eventos_recebidos", {}],
-        ["ig_pausar_regras", { pausar: true }],
-      ] as const) {
-        const segunda = await chamar(c, nome, { ...args, conta: "@filial_sul" });
-        assert.equal(segunda.isError, true, nome);
-        assert.equal(textoDe(segunda), frase, nome);
-        for (const valida of [{}, { conta: "@lojadaana" }, { conta: LOJA.id }]) {
-          const r = await chamar(c, nome, { ...args, ...valida });
-          assert.doesNotMatch(textoDe(r), /ainda funcionam só com/, `${nome} ${JSON.stringify(valida)}`);
-        }
-      }
-    });
-
-    it("a conta que não existe continua sendo o erro de conta desconhecida", async () => {
-      await ligar(DUAS);
-      const { c } = await cliente();
-      const r = await chamar(c, "ig_listar_regras", { conta: "@ninguem" });
-      assert.match(textoDe(r), /Não achei a conta "@ninguem"/);
     });
   });
 

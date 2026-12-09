@@ -556,7 +556,7 @@ describe("0.12.0: as ferramentas das regras (Worker de verdade em memória)", ()
       assert.ok(!f.message.includes(PESSOA), "nenhum número interno");
       assert.equal(f.requestedSchema.properties.confirmo!.title, "Criar regra");
       assert.deepEqual(escritasAoWorker(), []);
-      assert.equal(w.chamadasAoWorker.length, 0, "o Worker nem foi consultado");
+      assert.ok(w.chamadasAoWorker.every((c) => c.metodo === "GET"), "antes do sim o Worker só é consultado (o estado dele), nunca escrito");
     });
 
     it("com o sim: cria no Worker (assinado), devolve o id, e a regra aparece em ig_listar_regras", async () => {
@@ -704,11 +704,12 @@ describe("0.12.0: as ferramentas das regras (Worker de verdade em memória)", ()
       assert.deepEqual(escritasAoWorker(), []);
       const r = await voltar(c, "ig_enviar_token_ao_webhook", {}, aberto, aceitar({ confirmo: true }));
       assert.equal(r.isError, undefined, textoDe(r));
-      assert.equal(resultadoDe(r).resultado.origem, "renovado");
+      assert.equal(resultadoDe(r).resultado.origem, "contas");
+      assert.deepEqual([resultadoDe(r).resultado.tokens, resultadoDe(r).resultado.contas], [1, 1]);
       assert.ok(!JSON.stringify(r).includes(TOKEN_TESTE), "o token não volta na resposta");
       const lista = resultadoDe(await chamar(c, "ig_listar_regras"));
       assert.equal(lista.worker.token_do_instagram.presente, true);
-      assert.equal(lista.worker.token_do_instagram.origem, "renovado");
+      assert.equal(lista.worker.token_do_instagram.origem, "contas");
       assert.ok(!JSON.stringify(lista).includes(TOKEN_TESTE));
       // O Worker passa a mandar com ele.
       await criarRegra(c);
@@ -751,7 +752,7 @@ describe("0.12.0: as ferramentas das regras (Worker de verdade em memória)", ()
       assert.equal(await reenviarTokenAposRenovar(m.ctx, (l) => avisos.push(l)), true);
       assert.equal(avisos.length, 0);
       const estado = resultadoDe(await chamar(await cliente(), "ig_listar_regras")).worker.token_do_instagram;
-      assert.equal(estado.origem, "renovado");
+      assert.equal(estado.origem, "contas");
     });
 
     it("sem webhook configurado não faz nada nem avisa; sem o segredo avisa; falha do Worker NUNCA quebra (só um aviso sem segredos)", async () => {
@@ -843,7 +844,7 @@ describe("0.12.0: as ferramentas das regras (Worker de verdade em memória)", ()
       await mandarEvento(evento("texto", "Qual o PREÇO?", "mid.a"), evento("texto", "quero falar com um humano", "mid.b", "17841400000000222"), evento("texto", "bom dia", "mid.c", "17841400000000333"));
       assert.equal(w.graph.chamadas.length, 1);
       const envio = w.graph.chamadas[0]!;
-      assert.equal(envio.url, "https://graph.instagram.com/v27.0/me/messages");
+      assert.equal(envio.url, `https://graph.facebook.com/v27.0/${CONTA_TESTE.id}/messages`, "pela rota da conta que recebeu");
       assert.equal(envio.autorizacao, `Bearer ${TOKEN_TESTE}`);
       assert.deepEqual(envio.corpo, {
         recipient: { id: PESSOA },

@@ -17,6 +17,7 @@ import { descobrirContas, type ContaDoRegistro, type TokenDoRegistro } from "./c
 import type { Contexto } from "./contexto.ts";
 import { log } from "./log.ts";
 import { limpar } from "./segredos.ts";
+import { reenviarTokensDaPagina } from "./regras.ts";
 import { gravarCliente, subirContasVersao } from "./sincronia.ts";
 import { lerListaDeTokens, refDoToken } from "./tokens-extras.ts";
 
@@ -315,7 +316,8 @@ export class PaginaDeContas {
     await this.#avisarAsCopias();
     const novas = v.contas.filter((c) => !c.jaConectada);
     log(`[instagram-mcp] página de contas: token ${posicao} adicionado (${plural(novas.length, "conta nova", "contas novas")}).`);
-    return { tipo: "ok", texto: `Pronto: adicionei ${plural(novas.length, "conta", "contas")}: ${juntar(novas.map((c) => (c.arroba ? `@${c.arroba}` : c.id)))}. Já valem, sem reiniciar.` };
+    const doWorker = await reenviarTokensDaPagina(this.#ctx);
+    return { tipo: "ok", texto: `Pronto: adicionei ${plural(novas.length, "conta", "contas")}: ${juntar(novas.map((c) => (c.arroba ? `@${c.arroba}` : c.id)))}. Já valem, sem reiniciar.${doWorker ? ` ${doWorker}` : ""}` };
   }
 
   /** Acha o token da página pelo `ref` (nunca pelo valor) e a posição dele na lista. */
@@ -356,7 +358,8 @@ export class PaginaDeContas {
     }
     await this.#avisarAsCopias();
     log(`[instagram-mcp] página de contas: token ${achado.posicao} removido.`);
-    return { tipo: "ok", texto: tiradas.length > 0 ? `Removi o token ${achado.posicao}: saíram ${juntar(tiradas)}.` : `Removi o token ${achado.posicao}.` };
+    const doWorker = await reenviarTokensDaPagina(this.#ctx);
+    return { tipo: "ok", texto: `${tiradas.length > 0 ? `Removi o token ${achado.posicao}: saíram ${juntar(tiradas)}.` : `Removi o token ${achado.posicao}.`}${doWorker ? ` ${doWorker}` : ""}` };
   }
 
   /** Dá (ou, vazio, tira) o nome de cliente de um token já conectado. Só o nome vai para configuracao.json. */

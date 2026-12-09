@@ -15,6 +15,9 @@ import { instrucoes } from "../src/servidor.ts";
 import { lerContasVersao, sincronizarComACodeTab } from "../src/sincronia.ts";
 import type { Executor } from "../src/sistema.ts";
 import { ArmazemDeExtrasKeychain, ArmazemDeExtrasWindows, lerListaDeTokens, refDoToken } from "../src/tokens-extras.ts";
+import type { Webhook } from "../src/webhook-fila.ts";
+import worker from "../../webhook-fila/src/index.ts";
+import { admin as adminDoWorker, montarEnvDeRegras } from "../../webhook-fila/test/ajuda.ts";
 import { montar, outraCopia, type Montagem } from "./ajuda.ts";
 import { chamar, conectarComFormulario, textoDe, type Cliente } from "./formulario-ajuda.ts";
 import { erroMeta, rotasDeDescoberta, type ContaDoToken } from "./graph-falsa.ts";
@@ -293,6 +296,65 @@ describe("0.10.0: a página de contas", () => {
     const recusada = await postar(url, "remover-confirmado", { ref: refDoToken(T1) });
     assert.match(texto(recusada.corpo), /Não achei esse token entre os adicionados pela página\. Nada foi removido\./);
     assert.deepEqual(m.ctx.contas.contas.map((c) => c.conta.arroba), ["lojadaana"]);
+  });
+
+  describe("com o webhook com fila ligado, a página atualiza os tokens do Worker sozinha (0.10.0, C1)", () => {
+    const RELAY = "relay-token-de-teste-0123456789abcdef";
+    const ADMIN = "admin-segredo-de-teste-0123456789abcdef";
+    const URL_DO_WORKER = "https://instagram-webhook-minimo.exemplo.workers.dev";
+
+    function ligarWorker(estado: Partial<Extract<Webhook, { estado: "ok" }>> = {}) {
+      const w = montarEnvDeRegras({ RELAY_TOKEN: RELAY, ADMIN_SECRET: ADMIN, IG_TOKEN: undefined, RELOGIO: () => Date.now() });
+      m.ctx.webhook = {
+        resolver: async () => ({ estado: "ok", url: URL_DO_WORKER, token: RELAY, admin: ADMIN, ...estado }) as Webhook,
+        fetch: (async (entrada: string | URL | Request, init?: RequestInit) => worker.fetch(new Request(String(entrada), init), w.env)) as typeof fetch,
+      };
+      const contasDoWorker = async (): Promise<string[]> => {
+        const r = await adminDoWorker(w.env, "GET", "/estado", undefined, { bearer: RELAY, segredo: ADMIN });
+        return ((await r.json()) as { contas: Array<{ id: string }> }).contas.map((c) => c.id);
+      };
+      return { w, contasDoWorker };
+    }
+
+    it("Adicionar e Remover reenviam a lista inteira ao Worker e dizem isso ao dono", async () => {
+      const { contasDoWorker } = ligarWorker();
+      const { url } = await abrir();
+      const v = await postar(url, "verificar", { token: T2 });
+      const r = await postar(url, "adicionar", { id: valorOculto(v.corpo, "id") });
+      assert.match(texto(r.corpo), /Pronto: adicionei 2 contas: @estudio_mia e @mia_cursos\. Já valem, sem reiniciar\. O Worker já recebeu a lista nova de tokens\./);
+      assert.deepEqual(await contasDoWorker(), [LOJA.id, ESTUDIO.id, CURSOS.id]);
+      const ref = refDoToken(T2);
+      await postar(url, "remover", { ref });
+      const feito = await postar(url, "remover-confirmado", { ref });
+      assert.match(texto(feito.corpo), /Removi o token 2: saíram @estudio_mia e @mia_cursos\. O Worker já recebeu a lista nova de tokens\./);
+      assert.deepEqual(await contasDoWorker(), [LOJA.id]);
+    });
+
+    it("sem webhook configurado a página não diz nada do Worker; sem o segredo de administração avisa que o Worker ficou como estava", async () => {
+      const { url } = await abrir();
+      const v = await postar(url, "verificar", { token: T2 });
+      const sem = await postar(url, "adicionar", { id: valorOculto(v.corpo, "id") });
+      assert.doesNotMatch(texto(sem.corpo), /Worker/);
+      const { contasDoWorker } = ligarWorker({ admin: undefined });
+      const ref = refDoToken(T2);
+      await postar(url, "remover", { ref });
+      const feito = await postar(url, "remover-confirmado", { ref });
+      assert.match(texto(feito.corpo), /O Worker ficou como estava: falta o segredo de administração do webhook para atualizar os tokens dele\./);
+      assert.deepEqual(await contasDoWorker(), []);
+    });
+
+    it("se o Worker falha, a conta entra do mesmo jeito e a frase manda usar ig_enviar_token_ao_webhook, sem mostrar token nem segredo", async () => {
+      ligarWorker();
+      m.ctx.webhook = { ...m.ctx.webhook!, fetch: (async () => { throw new TypeError(`caiu ${T2} ${ADMIN} ${RELAY}`); }) as typeof fetch };
+      const { url } = await abrir();
+      const v = await postar(url, "verificar", { token: T2 });
+      const r = await postar(url, "adicionar", { id: valorOculto(v.corpo, "id") });
+      const t = texto(r.corpo);
+      assert.match(t, /Pronto: adicionei 2 contas/);
+      assert.match(t, /Não consegui atualizar o Worker \(.*\)\. Use ig_enviar_token_ao_webhook para tentar de novo\./);
+      for (const segredo of [T2, ADMIN, RELAY]) assert.ok(!t.includes(segredo));
+      assert.deepEqual(await m.ctx.armazemDeExtras.ler(), [T2]);
+    });
   });
 
   it("token inválido, vencido, sem conta ou sem EAA: frase clara e nada guardado", async () => {
