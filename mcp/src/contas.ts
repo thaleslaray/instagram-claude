@@ -18,6 +18,7 @@ import { ErroGraph } from "./erros.ts";
 import { ClienteGraph } from "./graph.ts";
 import { limpar } from "./segredos.ts";
 import type { ContaSalva } from "./sincronia.ts";
+import { lerClientes } from "./sincronia.ts";
 import { lerListaDeTokens, refDoToken } from "./tokens-extras.ts";
 
 /** Acima disto `ig_contas` avisa que a lista está longa. */
@@ -80,9 +81,14 @@ export interface ResultadoDaDescoberta {
   repetidas: ContaRepetida[];
   /** Só quando nem deu para ler os tokens do cofre (Keychain trancado, por exemplo): a frase, sem valor nenhum. */
   erro?: string;
+  /** Os nomes de cliente dados pela página (`ref` do token -> nome), lidos de configuracao.json. */
+  clientes?: Record<string, string>;
 }
 
-const arrobaOuId = (c: { id: string; conta: { arroba: string | null } }): string => (c.conta.arroba ? `@${c.conta.arroba}` : c.id);
+export const arrobaOuId = (c: { id: string; conta: { arroba: string | null } }): string => (c.conta.arroba ? `@${c.conta.arroba}` : c.id);
+
+/** Para comparar nomes sem diferenciar maiúscula, acento nem espaço sobrando. */
+export const normalizar = (t: string): string => t.normalize("NFD").replace(/\p{M}/gu, "").toLowerCase().replace(/\s+/g, " ").trim();
 
 /** A lista das contas em uma frase: "@a, @b e @c". */
 export function listaDeContas(contas: readonly { id: string; conta: { arroba: string | null } }[]): string {
@@ -100,6 +106,8 @@ export class RegistroDeContas {
   conhecidasDeAntes: ContaSalva[] = [];
   /** Por que nem os tokens se leram da última vez (null quando leu, ainda que vazio). */
   erroDeLeitura: string | null = null;
+  /** Os nomes de cliente dados pela página, por `ref` de token (nunca o token). */
+  clientes: Record<string, string> = {};
   /** Verdadeiro só no registro de uma conta (os testes e as cópias sem descoberta): não há token para listar nem partida para repetir. `descobrir` o desliga. */
   sintetico: boolean;
   #pronta: Promise<void> = Promise.resolve();
@@ -189,6 +197,29 @@ export class RegistroDeContas {
     }
   }
 
+  /**
+   * Refaz a descoberta se a última foi há 30 s ou mais (no máximo uma a cada 30 s): conta compartilhada há pouco aparece sem reiniciar.
+   * Duas chamadas ao mesmo tempo fazem uma descoberta só.
+   */
+  async atualizar(): Promise<void> {
+    await this.esperar();
+    if (this.#refazer && this.#agora() - this.#ultimaTentativa >= INTERVALO_DE_NOVA_TENTATIVA_MS) {
+      this.#pronta = this.#executar();
+      await this.#pronta;
+    }
+  }
+
+  /** O nome do cliente de um token: o que o dono deu na página, senão o usuário do sistema da Meta, senão "token N". */
+  nomeDoCliente(t: TokenDoRegistro): string {
+    return this.clientes[t.ref] || t.usuario || `token ${t.posicao}`;
+  }
+
+  /** O nome do cliente da conta, só quando há um nome de verdade (dado pelo dono ou vindo da Meta); senão null. */
+  clienteDaConta(c: ContaDoRegistro): string | null {
+    const t = this.tokens[c.indiceDoToken];
+    return t ? this.clientes[t.ref] || t.usuario || null : null;
+  }
+
   primeira(): ContaDoRegistro | undefined {
     return this.contas[0];
   }
@@ -220,6 +251,7 @@ export class RegistroDeContas {
     this.tokens = r.tokens;
     this.repetidas = r.repetidas;
     this.erroDeLeitura = r.erro ?? null;
+    if (r.clientes) this.clientes = r.clientes;
     const presentes = new Set(r.contas.map((c) => c.id));
     this.conhecidasDeAntes = [...this.conhecidasDeAntes, ...anteriores].filter((c, i, todas) => !presentes.has(c.id) && todas.findIndex((x) => x.id === c.id) === i);
     try {
@@ -304,33 +336,68 @@ export async function descobrirContas(o: OpcoesDaDescoberta): Promise<ResultadoD
   return { contas, tokens, repetidas };
 }
 
-/**
- * Escolhe a conta de uma chamada. `valor` é o parâmetro `conta`: o @ (com ou sem "@", sem diferenciar maiúscula) ou o ID.
- * Com uma conta só e sem `valor`, é ela. Com várias e sem `valor`, recusa e lista os @. Lança a frase em português.
- */
-export async function resolverConta(registro: RegistroDeContas, valor?: string | null): Promise<ContaDoRegistro> {
-  await registro.esperar();
+export type Escolha = { conta: ContaDoRegistro } | { perguntar: ContaDoRegistro[]; erro: string };
+
+/** O que o parâmetro `conta` aponta: uma conta, várias (a pessoa escolhe) ou um erro; null se não bate com nada. */
+function procurar(registro: RegistroDeContas, pedido: string): Escolha | null {
   const contas = registro.contas;
-  const falhas = registro.falhas();
-  const textoDasFalhas = falhas.length > 0 ? ` Ficaram de fora: ${falhas.join("; ")}.` : "";
-  if (contas.length === 0) {
+  const procurado = pedido.replace(/^@/, "").toLowerCase();
+  const achada = contas.find((c) => c.id === pedido || (c.conta.arroba !== null && c.conta.arroba.toLowerCase() === procurado));
+  if (achada) return { conta: achada };
+  const nome = normalizar(pedido);
+  const clientes = registro.tokens.filter((t) => normalizar(registro.nomeDoCliente(t)) === nome);
+  if (clientes.length > 1) {
+    const candidatos = clientes.map((t) => `${registro.nomeDoCliente(t)} (token ${t.posicao}: ${listaDeContas(contas.filter((c) => c.indiceDoToken === t.posicao - 1))})`);
+    return { perguntar: [], erro: `O nome "${pedido}" bate com mais de um cliente: ${candidatos.join("; ")}. Diga o @ da conta. Nada foi feito.` };
+  }
+  const cliente = clientes[0];
+  if (!cliente) return null;
+  const doCliente = contas.filter((c) => c.indiceDoToken === cliente.posicao - 1);
+  const nomeCliente = registro.nomeDoCliente(cliente);
+  if (doCliente.length === 0) return { perguntar: [], erro: `O cliente "${nomeCliente}" não tem conta disponível agora${cliente.motivo ? `: ${cliente.motivo}` : ""}. Nada foi feito.` };
+  if (doCliente.length === 1) return { conta: doCliente[0]! };
+  return { perguntar: doCliente, erro: `O cliente "${nomeCliente}" tem ${doCliente.length} contas: ${listaDeContas(doCliente)}. Diga qual usar no parâmetro \`conta\` (o @ ou o ID). Nada foi feito.` };
+}
+
+/**
+ * Escolhe a conta de uma chamada, sem lançar quando a pessoa pode escolher (vários candidatos). `valor` é o parâmetro `conta`: o @ (com ou
+ * sem "@", sem diferenciar maiúscula), o ID ou o nome do cliente (sem diferenciar maiúscula nem acento). Com uma conta só e sem `valor`, é
+ * ela. @, ID ou nome que não está no registro: refaz a descoberta uma vez (no máximo a cada 30 s) antes de recusar.
+ */
+export async function escolherConta(registro: RegistroDeContas, valor?: string | null): Promise<Escolha> {
+  await registro.esperar();
+  const falhas = () => registro.falhas();
+  const textoDasFalhas = () => (falhas().length > 0 ? ` Ficaram de fora: ${falhas().join("; ")}.` : "");
+  if (registro.contas.length === 0) {
     if (registro.tokens.length === 0) throw new Error(registro.erroDeLeitura ?? mensagemSemToken());
     const antes = registro.conhecidasDeAntes.length > 0 ? ` Contas de antes: ${listaDeContas(registro.conhecidasDeAntes.map((c) => ({ id: c.id, conta: { arroba: c.arroba } })))}.` : "";
-    throw new Error(`Nenhuma conta do Instagram está disponível agora.${textoDasFalhas}${antes} Confira o token no campo da extensão e reinicie o Claude Desktop.`);
+    throw new Error(`Nenhuma conta do Instagram está disponível agora.${textoDasFalhas()}${antes} Confira o token no campo da extensão e reinicie o Claude Desktop.`);
   }
   const pedido = (valor ?? "").trim();
   if (pedido === "") {
-    if (contas.length === 1) return contas[0]!;
-    throw new Error(`Há ${contas.length} contas conectadas: ${listaDeContas(contas)}. Diga qual usar no parâmetro \`conta\` (o @ ou o ID). Nada foi feito.${textoDasFalhas} ${FRASE_PARA_ADICIONAR_CONTA}`);
+    const contas = registro.contas;
+    if (contas.length === 1) return { conta: contas[0]! };
+    return { perguntar: [...contas], erro: `Há ${contas.length} contas conectadas: ${listaDeContas(contas)}. Diga qual usar no parâmetro \`conta\` (o @, o ID ou o nome do cliente). Nada foi feito.${textoDasFalhas()} ${FRASE_PARA_ADICIONAR_CONTA}` };
   }
+  let achado = procurar(registro, pedido);
+  if (!achado) {
+    await registro.atualizar();
+    achado = procurar(registro, pedido);
+  }
+  if (achado) return achado;
   const procurado = pedido.replace(/^@/, "").toLowerCase();
-  const achada = contas.find((c) => c.id === pedido || (c.conta.arroba !== null && c.conta.arroba.toLowerCase() === procurado));
-  if (achada) return achada;
   const deAntes = registro.conhecidasDeAntes.find((c) => c.id === pedido || (c.arroba !== null && c.arroba.toLowerCase() === procurado));
-  if (deAntes && falhas.length > 0) {
-    throw new Error(`A conta ${deAntes.arroba ? `@${deAntes.arroba}` : deAntes.id} está fora agora, porque o token dela falhou: ${falhas.join("; ")}. Nada foi feito.`);
+  if (deAntes && falhas().length > 0) {
+    throw new Error(`A conta ${deAntes.arroba ? `@${deAntes.arroba}` : deAntes.id} está fora agora, porque o token dela falhou: ${falhas().join("; ")}. Nada foi feito.`);
   }
-  throw new Error(`Não achei a conta "${pedido}". As contas conectadas são: ${listaDeContas(contas)}. Nada foi feito.${textoDasFalhas} ${FRASE_PARA_ADICIONAR_CONTA}`);
+  throw new Error(`Não achei a conta "${pedido}". As contas conectadas são: ${listaDeContas(registro.contas)}. Nada foi feito.${textoDasFalhas()} ${FRASE_PARA_ADICIONAR_CONTA}`);
+}
+
+/** Como `escolherConta`, mas sempre devolve uma conta ou lança a frase em português. */
+export async function resolverConta(registro: RegistroDeContas, valor?: string | null): Promise<ContaDoRegistro> {
+  const e = await escolherConta(registro, valor);
+  if ("conta" in e) return e.conta;
+  throw new Error(e.erro);
 }
 
 /** Os Contextos já derivados, um por conta: o mesmo objeto a cada chamada, para o estado que se guarda por Contexto (publicação em segundo plano, nomes lembrados) continuar achando o seu. */
@@ -376,7 +443,11 @@ export function derivarContexto(base: Contexto, c: ContaDoRegistro): Contexto {
     caminhoPrivados: () => entrada.conta.caminhoPrivados ?? base.caminhoPrivados,
     caminhoPublicacoes: () => entrada.conta.caminhoPublicacoes ?? base.caminhoPublicacoes,
     // Com mais de uma conta, o formulário começa dizendo em qual delas (o título já cita a conta; o corpo, não).
-    prefixoDoFormulario: () => (base.contas.contas.length > 1 ? `No ${arrobaOuId(entrada.conta)}: ` : undefined),
+    prefixoDoFormulario: () => {
+      if (base.contas.contas.length <= 1) return undefined;
+      const cliente = base.contas.clienteDaConta(entrada.conta);
+      return `No ${arrobaOuId(entrada.conta)}${cliente ? ` (${cliente})` : ""}: `;
+    },
   };
   entrada.contexto = new Proxy(base, {
     get: (alvo, propriedade, receptor) => (typeof propriedade === "string" && propriedade in sobrescritas ? sobrescritas[propriedade]!() : Reflect.get(alvo, propriedade, receptor)),
@@ -448,6 +519,7 @@ export function migrarArquivosDeAntes(contas: readonly { id: string }[], configu
 export function descobertaDoContexto(ctx: Contexto, pasta: string | null): () => Promise<ResultadoDaDescoberta> {
   return async () => {
     const { tokens, doCampo } = await lerListaDeTokens(ctx.cofre, ctx.armazemDeExtras);
-    return descobrirContas({ config: ctx.config, tokens, doCampo, preferida: ctx.config.contaId || null, pasta });
+    const achado = await descobrirContas({ config: ctx.config, tokens, doCampo, preferida: ctx.config.contaId || null, pasta });
+    return { ...achado, clientes: lerClientes(ctx.caminhoConfiguracao) };
   };
 }

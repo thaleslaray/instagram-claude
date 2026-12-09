@@ -100,6 +100,22 @@ export function subirContasVersao(caminho: string = CAMINHO_CONFIGURACAO_PADRAO)
   return novo;
 }
 
+/** 0.10.0: os nomes de cliente dados pela página (`ref` do token -> nome). O nome não é segredo; o token nunca vai aqui. */
+export function lerClientes(caminho: string = CAMINHO_CONFIGURACAO_PADRAO): Record<string, string> {
+  const o = lerArquivoDeConfiguracao(caminho).clientes;
+  if (typeof o !== "object" || o === null || Array.isArray(o)) return {};
+  return Object.fromEntries(Object.entries(o as Record<string, unknown>).filter((e): e is [string, string] => typeof e[1] === "string" && e[1] !== ""));
+}
+
+/** 0.10.0: dá (ou, com null, tira) o nome de cliente de um token, sem mexer no resto do arquivo. Devolve o mapa novo. */
+export function gravarCliente(ref: string, nome: string | null, caminho: string = CAMINHO_CONFIGURACAO_PADRAO): Record<string, string> {
+  const clientes = { ...lerClientes(caminho) };
+  if (nome === null || nome === "") delete clientes[ref];
+  else clientes[ref] = nome;
+  gravarArquivoDeConfiguracao(caminho, { ...lerArquivoDeConfiguracao(caminho), clientes });
+  return clientes;
+}
+
 /** 0.11.0: o endereço do webhook com fila que a extensão guardou (o token fica no cofre, nunca aqui), ou null. */
 export function lerWebhookUrlSalva(caminho: string = CAMINHO_CONFIGURACAO_PADRAO): string | null {
   const url = lerArquivoDeConfiguracao(caminho).webhook_url;

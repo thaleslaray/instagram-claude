@@ -17,7 +17,7 @@ import { descobrirContas, type ContaDoRegistro, type TokenDoRegistro } from "./c
 import type { Contexto } from "./contexto.ts";
 import { log } from "./log.ts";
 import { limpar } from "./segredos.ts";
-import { subirContasVersao } from "./sincronia.ts";
+import { gravarCliente, subirContasVersao } from "./sincronia.ts";
 import { lerListaDeTokens, refDoToken } from "./tokens-extras.ts";
 
 /** A página fecha sozinha depois de tanto tempo sem ação. */
@@ -26,6 +26,8 @@ const LIMITE_DO_CORPO = 16 * 1024;
 
 const nomeDaConta = (c: { id: string; conta: { arroba: string | null } }): string => (c.conta.arroba ? `@${c.conta.arroba}` : c.id);
 const nomeDoTokenNaTela = (t: TokenDoRegistro): string => `token ${t.posicao}${t.usuario ? ` (${t.usuario})` : ""}`;
+/** O nome de cliente digitado: sem espaço sobrando nem caractere de controle, até 60 letras. */
+const limparNome = (texto: string): string => texto.replace(/[\u0000-\u001f\u007f]/g, " ").replace(/\s+/g, " ").trim().slice(0, 60);
 const plural = (n: number, um: string, varios: string): string => `${n} ${n === 1 ? um : varios}`;
 function juntar(nomes: string[]): string {
   return nomes.length > 1 ? `${nomes.slice(0, -1).join(", ")} e ${nomes.at(-1)}` : (nomes[0] ?? "nenhuma");
@@ -41,6 +43,8 @@ interface Aviso {
 interface Verificado {
   id: string;
   token: string;
+  /** O nome de cliente que o dono digitou (pode ser vazio). */
+  nome: string;
   /** As contas que o token alcança, com a marca de quais já estão conectadas. */
   contas: Array<{ id: string; arroba: string | null; jaConectada: boolean }>;
 }
@@ -60,6 +64,11 @@ ul.contas li:first-child{border-top:0}
 small,.nota{color:#6d6a63}
 .erro-linha{color:#9a2b1d}
 form{margin:0}
+.cliente{margin:0 0 16px}
+.cabeca{display:flex;align-items:center;gap:8px;margin-bottom:6px}
+.cabeca form,.cabeca span{margin-left:auto}
+.renomear{margin-top:6px}
+input[type=text]{flex:1;min-width:0;padding:8px 12px;border:1px solid #c9c4b8;border-radius:10px;font-size:15px}
 .linha{display:flex;gap:8px}
 input[type=password]{flex:1;min-width:0;padding:10px 12px;border:1px solid #c9c4b8;border-radius:10px;font-size:16px}
 button{padding:8px 16px;border:1px solid #888;border-radius:10px;background:#fff;font-size:15px;cursor:pointer}
@@ -210,6 +219,8 @@ export class PaginaDeContas {
       if (metodo === "GET") {
         if (resto !== "") return this.#recusar(res, 404, "Não encontrado.");
         this.reiniciarRelogio();
+        // Abrir ou recarregar a página refaz a descoberta (no máximo a cada 30 s): conta nova compartilhada aparece sozinha.
+        await this.#ctx.contas.atualizar();
         return this.#html(res, await this.#paginaInicial());
       }
       if (metodo !== "POST") return this.#recusar(res, 405, "Método não aceito.");
@@ -220,7 +231,9 @@ export class PaginaDeContas {
       this.reiniciarRelogio();
       switch (resto) {
         case "verificar":
-          return this.#html(res, await this.#paginaInicial(await this.#verificar(form.get("token") ?? "")));
+          return this.#html(res, await this.#paginaInicial(await this.#verificar(form.get("token") ?? "", limparNome(form.get("nome") ?? ""))));
+        case "renomear":
+          return this.#html(res, await this.#paginaInicial(await this.#renomear(form.get("ref") ?? "", limparNome(form.get("nome") ?? ""))));
         case "adicionar":
           return this.#html(res, await this.#paginaInicial(await this.#adicionar(form.get("id") ?? "")));
         case "remover":
@@ -250,7 +263,7 @@ export class PaginaDeContas {
 
   // ---- ações ----
 
-  async #verificar(bruto: string): Promise<Aviso> {
+  async #verificar(bruto: string, nome: string): Promise<Aviso> {
     this.#verificado = null;
     const { tokens } = separarTokens(bruto);
     if (tokens.length === 0) return { tipo: "erro", texto: "Cole o token no campo e clique em Verificar. Nada foi guardado." };
@@ -262,18 +275,18 @@ export class PaginaDeContas {
     const achado = await descobrirContas({ config: this.#ctx.config, tokens: [token], pasta: null });
     const t = achado.tokens[0]!;
     if (!t.ok) return { tipo: "erro", texto: `Não consegui usar esse token: ${t.motivo ?? "a Meta recusou"}. Nada foi guardado.` };
-    const nome = t.usuario ? `Token do portfólio "${t.usuario}".` : "Token válido.";
+    const portfolio = t.usuario ? `Token do portfólio "${t.usuario}".` : "Token válido.";
     if (achado.contas.length === 0) {
-      return { tipo: "erro", texto: `${nome} Não encontrei nenhuma conta do Instagram nele. Compartilhe a conta com o portfólio na Meta e gere o token de novo. Nada foi guardado.` };
+      return { tipo: "erro", texto: `${portfolio} Não encontrei nenhuma conta do Instagram nele. Compartilhe a conta com o portfólio na Meta e gere o token de novo. Nada foi guardado.` };
     }
     await this.#ctx.contas.esperar();
     const conectadas = new Set(this.#ctx.contas.contas.map((c) => c.id));
     const contas = achado.contas.map((c) => ({ id: c.id, arroba: c.conta.arroba, jaConectada: conectadas.has(c.id) }));
     const novas = contas.filter((c) => !c.jaConectada).length;
     const nomes = contas.map((c) => `${c.arroba ? `@${c.arroba}` : c.id}${c.jaConectada ? " (já conectada)" : ""}`);
-    const achei = `${nome} Encontrei ${plural(contas.length, "conta", "contas")}: ${juntar(nomes)}.`;
+    const achei = `${portfolio} Encontrei ${plural(contas.length, "conta", "contas")}: ${juntar(nomes)}.`;
     if (novas === 0) return { tipo: "info", texto: `${achei} Todas já estão conectadas: não há o que adicionar.` };
-    this.#verificado = { id: randomBytes(16).toString("base64url"), token, contas };
+    this.#verificado = { id: randomBytes(16).toString("base64url"), token, nome, contas };
     return { tipo: "ok", texto: achei };
   }
 
@@ -292,6 +305,13 @@ export class PaginaDeContas {
       return { tipo: "erro", texto: "Não consegui guardar o token no cofre do computador. Nada foi guardado." };
     }
     const posicao = lista.tokens.length + 1;
+    if (v.nome !== "") {
+      try {
+        gravarCliente(refDoToken(v.token), v.nome, this.#ctx.caminhoConfiguracao);
+      } catch (erro) {
+        log(`[instagram-mcp] página de contas: não consegui guardar o nome do cliente: ${limpar(erro instanceof Error ? erro.message : String(erro))}`);
+      }
+    }
     await this.#avisarAsCopias();
     const novas = v.contas.filter((c) => !c.jaConectada);
     log(`[instagram-mcp] página de contas: token ${posicao} adicionado (${plural(novas.length, "conta nova", "contas novas")}).`);
@@ -339,6 +359,25 @@ export class PaginaDeContas {
     return { tipo: "ok", texto: tiradas.length > 0 ? `Removi o token ${achado.posicao}: saíram ${juntar(tiradas)}.` : `Removi o token ${achado.posicao}.` };
   }
 
+  /** Dá (ou, vazio, tira) o nome de cliente de um token já conectado. Só o nome vai para configuracao.json. */
+  async #renomear(ref: string, nome: string): Promise<Aviso> {
+    await this.#ctx.contas.esperar();
+    const t = this.#ctx.contas.tokens.find((x) => ref !== "" && x.ref === ref);
+    if (!t) return { tipo: "erro", texto: "Não achei esse token. Nada foi mudado." };
+    try {
+      this.#ctx.contas.clientes = gravarCliente(ref, nome, this.#ctx.caminhoConfiguracao);
+    } catch (erro) {
+      log(`[instagram-mcp] página de contas: não consegui guardar o nome do cliente: ${limpar(erro instanceof Error ? erro.message : String(erro))}`);
+      return { tipo: "erro", texto: "Não consegui guardar o nome. Nada foi mudado." };
+    }
+    try {
+      subirContasVersao(this.#ctx.caminhoConfiguracao);
+    } catch {
+      // as outras cópias só vão notar na próxima descoberta
+    }
+    return { tipo: "ok", texto: nome === "" ? `Tirei o nome do token ${t.posicao}: vale o nome do portfólio.` : `Pronto: o token ${t.posicao} agora é "${nome}".` };
+  }
+
   /** Sobe `contas_versao` (as outras cópias leem) e refaz a descoberta desta cópia, na hora. */
   async #avisarAsCopias(): Promise<void> {
     let versao: number | undefined;
@@ -355,20 +394,28 @@ export class PaginaDeContas {
   async #paginaInicial(aviso?: Aviso): Promise<string> {
     const registro = this.#ctx.contas;
     await registro.esperar();
-    const botaoRemover = (t: TokenDoRegistro | undefined): string =>
-      t && t.origem === "pagina" ? `<form method="post" action="remover">${campoOculto("ref", t.ref)}<button type="submit">Remover</button></form>` : `<span class="nota">do campo da extensão</span>`;
-    const linhas: string[] = [];
-    for (const c of registro.contas as ContaDoRegistro[]) {
-      const t = registro.tokens[c.indiceDoToken];
-      linhas.push(`<li><span>${esc(nomeDaConta(c))} <small>· token ${c.indiceDoToken + 1}</small></span>${botaoRemover(t)}</li>`);
-    }
+    const botaoRemover = (t: TokenDoRegistro): string =>
+      t.origem === "pagina" ? `<form method="post" action="remover">${campoOculto("ref", t.ref)}<button type="submit">Remover</button></form>` : `<span class="nota">do campo da extensão</span>`;
+    const blocos: string[] = [];
     for (const t of registro.tokens) {
-      if (t.ok && t.contas.length > 0) continue;
-      const nota = t.ok ? "sem contas" : `falhou: ${t.motivo ?? "sem motivo"}`;
-      linhas.push(`<li><span>${esc(nomeDoTokenNaTela(t))} <small class="erro-linha">· ${esc(nota)}</small></span>${botaoRemover(t)}</li>`);
+      const dele = (registro.contas as ContaDoRegistro[]).filter((c) => c.indiceDoToken === t.posicao - 1);
+      const nomeCliente = registro.nomeDoCliente(t);
+      const itens = dele.map((c) => `<li><span>${esc(nomeDaConta(c))}</span></li>`);
+      if (!t.ok) itens.push(`<li><span class="erro-linha">falhou: ${esc(t.motivo ?? "sem motivo")}</span></li>`);
+      else if (dele.length === 0) itens.push(`<li><span class="nota">sem contas</span></li>`);
+      blocos.push(
+        `<section class="cliente">
+<div class="cabeca"><strong>${esc(nomeCliente)}</strong>${nomeCliente === `token ${t.posicao}` ? "" : ` <small>· token ${t.posicao}</small>`}${botaoRemover(t)}</div>
+<ul class="contas">
+${itens.join("\n")}
+</ul>
+<form method="post" action="renomear" class="linha renomear">${campoOculto("ref", t.ref)}<input type="text" name="nome" maxlength="60" autocomplete="off" aria-label="Nome do cliente" value="${esc(registro.clientes[t.ref] ?? "")}" placeholder="Nome do cliente (ex.: Loja da Ana)"><button type="submit">Renomear</button></form>
+</section>`,
+      );
     }
+    const linhas = blocos;
     const repetidas = registro.repetidas.map((r) => `<p class="nota">${esc(`${r.arroba ? `@${r.arroba}` : r.id} aparece nos tokens ${r.token_mantido} e ${r.token_ignorado}: vale o token ${r.token_mantido}.`)}</p>`);
-    const vazio = linhas.length === 0 ? `<p class="nota">Nenhuma conta conectada agora. ${esc(registro.erroDeLeitura ?? "")}</p>` : `<ul class="contas">\n${linhas.join("\n")}\n</ul>`;
+    const vazio = linhas.length === 0 ? `<p class="nota">Nenhuma conta conectada agora. ${esc(registro.erroDeLeitura ?? "")}</p>` : linhas.join("\n");
     const verificado = this.#verificado;
     const novas = verificado ? verificado.contas.filter((c) => !c.jaConectada).length : 0;
     const botaoAdicionar = verificado
@@ -383,7 +430,8 @@ ${vazio}
 ${repetidas.join("\n")}
 <h2>Adicionar conta</h2>
 <form method="post" action="verificar" autocomplete="off">
-<div class="linha"><input type="password" name="token" autocomplete="off" spellcheck="false" aria-label="Token do Instagram" placeholder="Cole o token (começa com EAA)"><button type="submit">Verificar</button></div>
+<div class="linha"><input type="text" name="nome" maxlength="60" autocomplete="off" aria-label="Nome do cliente (opcional)" placeholder="Nome do cliente (opcional)"></div>
+<div class="linha" style="margin-top:8px"><input type="password" name="token" autocomplete="off" spellcheck="false" aria-label="Token do Instagram" placeholder="Cole o token (começa com EAA)"><button type="submit">Verificar</button></div>
 </form>
 ${avisoHtml}
 ${botaoAdicionar}
