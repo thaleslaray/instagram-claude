@@ -97,6 +97,14 @@
       "description": "Lista as contas conectadas: @, ID, seguidores e de qual token vêm"
     },
     {
+      "name": "ig_painel",
+      "description": "Mostra, numa chamada só, o que pede ação em cada cliente: DMs e comentários sem resposta, token caído"
+    },
+    {
+      "name": "ig_ficha",
+      "description": "Lê ou grava a ficha do cliente: o que vale sempre para aquela conta"
+    },
+    {
       "name": "ig_estado_do_token",
       "description": "Confere os tokens, as contas de cada um, as permissões e a versão da Graph"
     },

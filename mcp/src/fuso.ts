@@ -92,7 +92,7 @@ export function lerDataLocal(texto: string, fimDoDia = false): number | null {
 // ---- os campos de hora dos resultados ----
 
 /** Os campos dos resultados que levam uma hora ISO. Cada um ganha o `<campo>_local` ao lado. */
-export const CAMPOS_DE_HORA: ReadonlySet<string> = new Set(["created_time", "updated_time", "timestamp", "quando", "ate", "desde", "fim", "ultima_da_pessoa", "responder_ate", "criada_em", "valido_ate", "iniciado_em", "atualizado_em", "gravado_em"]);
+export const CAMPOS_DE_HORA: ReadonlySet<string> = new Set(["created_time", "updated_time", "timestamp", "quando", "ate", "desde", "fim", "ultima_da_pessoa", "responder_ate", "criada_em", "valido_ate", "iniciado_em", "atualizado_em", "gravado_em", "gerado_em"]);
 
 const ISO_COM_HORA = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(?::\d{2}(?:\.\d+)?)?(?:Z|[+-]\d{2}:?\d{2})$/;
 

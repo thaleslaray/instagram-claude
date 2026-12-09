@@ -43,6 +43,8 @@ export interface Contexto {
   armazemDeExtras: ArmazemDeExtras;
   /** 0.10.0: configuracao.json (IG ID, lista de contas, `contas_versao`). Os testes passam uma pasta temporária. */
   caminhoConfiguracao: string;
+  /** 0.10.0: o relógio (ms) do painel e do que depende do "agora". Ausente: `Date.now`. Os testes passam um falso. */
+  agora?: () => number;
   /** 0.10.0: a página de contas, enquanto estiver aberta (uma só por vez). */
   paginaDeContas: PaginaDeContas | null;
   /** Troca o relógio da página de contas (testes): agenda a função e devolve como cancelar. */
@@ -147,6 +149,7 @@ export function criarContexto(
     caminhoConfiguracao: opcoes.caminhoConfiguracao ?? CAMINHO_CONFIGURACAO_PADRAO,
     paginaDeContas: null,
     ...(opcoes.agendar ? { agendar: opcoes.agendar } : {}),
+    ...(opcoes.agora ? { agora: opcoes.agora } : {}),
     ...(opcoes.conferirImagem ? { conferirImagem: opcoes.conferirImagem } : {}),
     ...(opcoes.abrirNavegador ? { abrirNavegador: opcoes.abrirNavegador } : {}),
     hospedagem,

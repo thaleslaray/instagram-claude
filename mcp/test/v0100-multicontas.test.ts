@@ -271,9 +271,9 @@ describe("0.10.0: as ferramentas com várias contas", () => {
       assert.ok(!r.isError, textoDe(r));
       const d = r.structuredContent as { contas: Array<Record<string, unknown>>; tokens_fora: Array<Record<string, unknown>>; repetidas: unknown[]; frase: string };
       assert.deepEqual(d.contas, [
-        { arroba: "lojadaana", id: LOJA.id, seguidores: 1200, midias: 80, cliente: "Portfólio da Ana", token: "token 1" },
-        { arroba: "filial_sul", id: FILIAL.id, seguidores: 340, midias: 12, cliente: "Portfólio da Ana", token: "token 1" },
-        { arroba: "estudio_mia", id: ESTUDIO.id, seguidores: 5100, midias: 230, cliente: "Portfólio do Estúdio", token: "token 2" },
+        { arroba: "lojadaana", id: LOJA.id, seguidores: 1200, midias: 80, cliente: "Portfólio da Ana", token: "token 1", tem_ficha: false },
+        { arroba: "filial_sul", id: FILIAL.id, seguidores: 340, midias: 12, cliente: "Portfólio da Ana", token: "token 1", tem_ficha: false },
+        { arroba: "estudio_mia", id: ESTUDIO.id, seguidores: 5100, midias: 230, cliente: "Portfólio do Estúdio", token: "token 2", tem_ficha: false },
       ]);
       assert.equal(d.tokens_fora.length, 1);
       assert.equal(d.tokens_fora[0]!.token, "token 3");
@@ -370,7 +370,7 @@ describe("0.10.0: as ferramentas com várias contas", () => {
       await ligar(DUAS);
       const { c } = await cliente();
       const { tools } = await c.listTools();
-      const SEM = ["ig_contas", "ig_gerenciar_contas", "ig_estado_do_token", "ig_confirmar", "ig_confirmar_tela", "ig_cancelar_pedido", "ig_estado_pedido_tela", "ig_cancelar", "ig_autorizar_respostas", "ig_estado_da_autorizacao", "ig_parar_autorizacao"];
+      const SEM = ["ig_contas", "ig_painel", "ig_gerenciar_contas", "ig_estado_do_token", "ig_confirmar", "ig_confirmar_tela", "ig_cancelar_pedido", "ig_estado_pedido_tela", "ig_cancelar", "ig_autorizar_respostas", "ig_estado_da_autorizacao", "ig_parar_autorizacao"];
       for (const t of tools) {
         const schema = t.inputSchema as { properties?: Record<string, { description?: string }>; required?: string[] };
         if (SEM.includes(t.name)) {

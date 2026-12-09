@@ -5,6 +5,7 @@ import * as z from "zod/v4";
 import type { Contexto } from "../contexto.ts";
 import { mensagemSemToken } from "../cofre.ts";
 import { LISTA_LONGA_DE_CONTAS, listaDeContas, normalizar } from "../contas.ts";
+import { temFicha } from "../ficha.ts";
 import { abrirPaginaDeContas } from "../pagina-de-contas.ts";
 import { registrarApoioDeConfirmacao, registrarLeitura, respostaErro, respostaJson } from "../respostas.ts";
 import { limpar } from "../segredos.ts";
@@ -104,6 +105,7 @@ export function registrarConta(server: McpServer, base: Contexto): void {
             seguidores: z.number().int().optional(),
             midias: z.number().int().optional(),
             cliente: z.string().describe('O cliente: o nome dado na página de contas, senão o usuário do sistema da Meta, senão "token N"'),
+            tem_ficha: z.boolean().describe("A conta tem ficha do cliente (leia com ig_ficha antes de escrever por ela)"),
             token: z.string().describe('De qual token vem: "token 1", "token 2"... (a posição na lista de tokens: primeiro os do campo da extensão, depois os da página de contas)'),
             erro: z.string().optional().describe("Só quando a leitura desta conta falhou"),
           }),
@@ -124,7 +126,7 @@ export function registrarConta(server: McpServer, base: Contexto): void {
         return t ? registro.nomeDoCliente(t) : `token ${c.indiceDoToken + 1}`;
       };
       const escolhidas = registro.contas.filter((c) => busca === "" || normalizar(`@${c.conta.arroba ?? ""} ${c.id} ${nomeDe(c)}`).includes(busca));
-      const lidas = [] as Array<{ arroba: string | null; id: string; seguidores?: number; midias?: number; cliente: string; token: string; erro?: string }>;
+      const lidas = [] as Array<{ arroba: string | null; id: string; seguidores?: number; midias?: number; cliente: string; token: string; tem_ficha: boolean; erro?: string }>;
       for (const c of escolhidas) {
         const token = `token ${c.indiceDoToken + 1}`;
         const cliente = nomeDe(c);
@@ -139,9 +141,10 @@ export function registrarConta(server: McpServer, base: Contexto): void {
             ...(typeof d.media_count === "number" ? { midias: d.media_count } : {}),
             cliente,
             token,
+            tem_ficha: temFicha(base, c.id),
           });
         } catch (erro) {
-          lidas.push({ arroba: c.conta.arroba, id: c.id, cliente, token, erro: limpar(erro instanceof Error ? erro.message : String(erro)) });
+          lidas.push({ arroba: c.conta.arroba, id: c.id, cliente, token, tem_ficha: temFicha(base, c.id), erro: limpar(erro instanceof Error ? erro.message : String(erro)) });
         }
       }
       const tokensFora = registro.tokens.filter((t) => !t.ok).map((t) => ({ token: `token ${t.posicao}`, usuario: t.usuario, motivo: t.motivo ?? "falhou" }));

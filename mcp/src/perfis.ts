@@ -23,6 +23,9 @@ export const GRUPO_DA_FERRAMENTA: Readonly<Record<string, Grupo>> = {
   ig_conta: "conta",
   // 0.10.0: a lista das contas conectadas (leitura).
   ig_contas: "conta",
+  // 0.10.0: o painel dos clientes (leitura) e a ficha de cada cliente (nota local).
+  ig_painel: "conta",
+  ig_ficha: "conta",
   // 0.10.0: abre a página local de contas (guarda token no cofre: some no perfil `leitura`).
   ig_gerenciar_contas: "sistema",
   ig_listar_midias: "midias",
