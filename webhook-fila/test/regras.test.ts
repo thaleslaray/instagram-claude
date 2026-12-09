@@ -471,7 +471,7 @@ describe("erros da Meta e histórico", () => {
     for (const mid of ["a", "b", "c"]) await postar(m.env, webhook(itemDeAgora("texto", `meu segredo ${mid} cpf 123.456.789-00`, mid)));
     const tudo = await ler(await admin(m.env, "GET", "/disparos"));
     assert.equal(tudo.disparos.length, 3);
-    assert.deepEqual(Object.keys(tudo.disparos[0]).sort(), ["codigo", "id", "pessoa", "quando", "regra_id", "regra_nome", "resultado"]);
+    assert.deepEqual(Object.keys(tudo.disparos[0]).sort(), ["codigo", "conta", "id", "pessoa", "quando", "regra_id", "regra_nome", "resultado"]);
     assert.equal(tudo.disparos[0].regra_id, regra.id);
     assert.equal(tudo.disparos[0].pessoa, PESSOA);
     assert.equal(tudo.disparos[0].resultado, "ok");

@@ -35,7 +35,28 @@ export interface DadosDaRegra {
   gatilho: Gatilho;
   acao: Acao;
   travas: Travas;
+  /**
+   * Várias contas: os IDs das contas do Instagram para as quais a regra dispara (só eventos de `recipient_id` nesta lista). Regra de
+   * antes das várias contas não tem o campo: vale para qualquer conta até a primeira vez que o Worker recebe os tokens (aí passa à
+   * primeira conta, ver `RepositorioDeRegras.gravarTokens`).
+   */
+  contas?: string[];
 }
+
+/** O que o Worker sabe das contas na hora de validar uma regra. */
+export interface ContasDoWorker {
+  /** IDs das contas dos tokens que o conector mandou (vazio: o Worker ainda é o de token único). */
+  conhecidas: readonly string[];
+  /** A conta configurada primeiro (para onde vão as regras sem dono). */
+  primeira: string | null;
+  /** @ por ID, só para as frases. */
+  arrobas?: ReadonlyMap<string, string | null>;
+}
+
+const nomeDaConta = (c: ContasDoWorker, id: string): string => {
+  const a = c.arrobas?.get(id);
+  return a ? `@${a}` : id;
+};
 
 export interface Regra extends DadosDaRegra {
   id: string;
@@ -154,31 +175,56 @@ function normalizarLigada(bruto: unknown, padrao: boolean): boolean {
   return bruto;
 }
 
+export const MAXIMO_DE_CONTAS_POR_REGRA = 50;
+const FRASE_SEM_CONTAS_NO_WORKER = "O Worker ainda não conhece nenhuma conta: envie os tokens ao Worker (ig_enviar_token_ao_webhook) antes de criar regras por conta.";
+
+/** `contas` de uma regra: lista de IDs, todas conhecidas do Worker, sem repetir. Lança `ErroDeRegra`. */
+function normalizarContas(bruto: unknown, contexto: ContasDoWorker): string[] {
+  if (!Array.isArray(bruto)) throw new ErroDeRegra("`contas` é uma lista de IDs de conta do Instagram (só dígitos).");
+  if (bruto.length === 0) throw new ErroDeRegra("`contas`: mande ao menos uma conta.");
+  if (bruto.length > MAXIMO_DE_CONTAS_POR_REGRA) throw new ErroDeRegra(`\`contas\` tem ${bruto.length} contas; o máximo é ${MAXIMO_DE_CONTAS_POR_REGRA}.`);
+  if (contexto.conhecidas.length === 0) throw new ErroDeRegra(FRASE_SEM_CONTAS_NO_WORKER);
+  const lista: string[] = [];
+  for (const id of bruto) {
+    if (typeof id !== "string" || !/^\d{5,30}$/.test(id)) throw new ErroDeRegra("`contas`: cada conta é o ID numérico do Instagram (só dígitos).");
+    if (!contexto.conhecidas.includes(id)) throw new ErroDeRegra(`A conta ${nomeDaConta(contexto, id)} não está no Worker: envie os tokens ao Worker (ig_enviar_token_ao_webhook) para ela entrar. Nada foi alterado.`);
+    if (!lista.includes(id)) lista.push(id);
+  }
+  return lista;
+}
+
+/** Sem `contas` na regra nova: a primeira conta (Worker com contas) ou nada (Worker de token único, a regra vale para qualquer conta). */
+const contasPadrao = (c: ContasDoWorker): string[] | undefined => (c.primeira !== null && c.conhecidas.length > 0 ? [c.primeira] : undefined);
+
 /** Os campos de uma regra nova. Lança `ErroDeRegra` com a frase em português. */
-export function validarNovaRegra(entrada: unknown, agora: number): DadosDaRegra {
+export function validarNovaRegra(entrada: unknown, agora: number, contas: ContasDoWorker = { conhecidas: [], primeira: null }): DadosDaRegra {
   if (!ehObjeto(entrada)) throw new ErroDeRegra("Mande um objeto JSON com `nome`, `gatilho`, `acao` e, se quiser, `ligada` e `travas`.");
-  const extra = Object.keys(entrada).filter((k) => !["nome", "ligada", "gatilho", "acao", "travas"].includes(k));
-  if (extra.length > 0) throw new ErroDeRegra(`Campo desconhecido (${crases(extra)}). A regra tem \`nome\`, \`ligada\`, \`gatilho\`, \`acao\` e \`travas\`.`);
+  const extra = Object.keys(entrada).filter((k) => !["nome", "ligada", "gatilho", "acao", "travas", "contas"].includes(k));
+  if (extra.length > 0) throw new ErroDeRegra(`Campo desconhecido (${crases(extra)}). A regra tem \`nome\`, \`ligada\`, \`gatilho\`, \`acao\`, \`travas\` e \`contas\`.`);
   if (entrada.gatilho === undefined) throw new ErroDeRegra("Falta o `gatilho`.");
   if (entrada.acao === undefined) throw new ErroDeRegra("Falta a `acao`.");
+  const dadas = entrada.contas === undefined || entrada.contas === null ? contasPadrao(contas) : normalizarContas(entrada.contas, contas);
   return {
     nome: normalizarNome(entrada.nome),
     ligada: normalizarLigada(entrada.ligada, true),
     gatilho: normalizarGatilho(entrada.gatilho),
     acao: normalizarAcao(entrada.acao),
     travas: normalizarTravas(entrada.travas, agora),
+    ...(dadas ? { contas: dadas } : {}),
   };
 }
 
 /** A regra com a edição aplicada: `gatilho` e `acao` trocam inteiros; `travas` troca só o que veio. Lança `ErroDeRegra`. */
-export function aplicarEdicao(atual: Regra, entrada: unknown, agora: number): Regra {
-  if (!ehObjeto(entrada)) throw new ErroDeRegra("Mande um objeto JSON com o que mudar: `nome`, `ligada`, `gatilho`, `acao` e/ou `travas`.");
-  const extra = Object.keys(entrada).filter((k) => !["nome", "ligada", "gatilho", "acao", "travas"].includes(k));
-  if (extra.length > 0) throw new ErroDeRegra(`Campo desconhecido (${crases(extra)}). Dá para mudar \`nome\`, \`ligada\`, \`gatilho\`, \`acao\` e \`travas\`.`);
+export function aplicarEdicao(atual: Regra, entrada: unknown, agora: number, contas: ContasDoWorker = { conhecidas: [], primeira: null }): Regra {
+  if (!ehObjeto(entrada)) throw new ErroDeRegra("Mande um objeto JSON com o que mudar: `nome`, `ligada`, `gatilho`, `acao`, `travas` e/ou `contas`.");
+  const extra = Object.keys(entrada).filter((k) => !["nome", "ligada", "gatilho", "acao", "travas", "contas"].includes(k));
+  if (extra.length > 0) throw new ErroDeRegra(`Campo desconhecido (${crases(extra)}). Dá para mudar \`nome\`, \`ligada\`, \`gatilho\`, \`acao\`, \`travas\` e \`contas\`.`);
   if (Object.keys(entrada).length === 0) throw new ErroDeRegra("Nada para mudar: mande ao menos um campo.");
+  const novasContas = "contas" in entrada ? normalizarContas(entrada.contas, contas) : atual.contas;
   return {
     id: atual.id,
     criada_em: atual.criada_em,
+    ...(novasContas ? { contas: novasContas } : {}),
     nome: "nome" in entrada ? normalizarNome(entrada.nome) : atual.nome,
     ligada: "ligada" in entrada ? normalizarLigada(entrada.ligada, atual.ligada) : atual.ligada,
     gatilho: "gatilho" in entrada ? normalizarGatilho(entrada.gatilho) : atual.gatilho,

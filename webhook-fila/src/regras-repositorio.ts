@@ -2,7 +2,7 @@
 // DECISÃO (quem dispara o quê, com as travas), que roda inteira dentro do Durable Object para ser atômica: dois eventos ao mesmo
 // tempo nunca passam do limite nem repetem a resposta "uma vez por pessoa". O envio à Meta é do Worker (motor.ts).
 
-import { JANELA_DE_24H_MS, LIMITE_GLOBAL_PADRAO, MAXIMO_DE_REGRAS, type DadosDaRegra, gatilhoCasa, type Regra } from "./regra.ts";
+import { type ContasDoWorker, JANELA_DE_24H_MS, LIMITE_GLOBAL_PADRAO, MAXIMO_DE_REGRAS, type DadosDaRegra, gatilhoCasa, type Regra } from "./regra.ts";
 import type { NovoEvento, Sql } from "./tipos.ts";
 
 const UMA_HORA_MS = 60 * 60 * 1000;
@@ -15,6 +15,8 @@ export type ResultadoDeDisparo = "pendente" | "ok" | "erro" | "marcado";
 
 export interface Disparo {
   id: number;
+  /** A conta (ID do Instagram) que recebeu o evento; null nos disparos de antes das várias contas. */
+  conta: string | null;
   regra_id: string;
   regra_nome: string;
   pessoa: string;
@@ -42,6 +44,20 @@ export interface TokenGuardado {
   gravado_em: number;
 }
 
+/** Uma conta que o conector mandou junto de um token. */
+export interface ContaDoWorker {
+  id: string;
+  arroba: string | null;
+  /** Posição do token na lista que o conector mandou (de 1). */
+  token: number;
+}
+
+/** O que o conector manda em `PUT /tokens`, já com cada token cifrado pelo Worker. */
+export interface TokenParaGravar {
+  blob: string;
+  contas: Array<{ id: string; arroba: string | null }>;
+}
+
 const texto = (v: unknown): string | null => (typeof v === "string" ? v : null);
 
 export class RepositorioDeRegras {
@@ -65,6 +81,15 @@ export class RepositorioDeRegras {
     sql.exec("CREATE INDEX IF NOT EXISTS disparos_quando ON disparos(quando)");
     sql.exec("CREATE TABLE IF NOT EXISTS evento_marcas(evento_id INTEGER PRIMARY KEY, regra_id TEXT, para_o_claude INTEGER NOT NULL DEFAULT 0)");
     sql.exec("CREATE TABLE IF NOT EXISTS assinaturas_admin(assinatura TEXT PRIMARY KEY, ate INTEGER NOT NULL)");
+    // Várias contas: um token cifrado por linha (AES-GCM, uma chave só derivada do ADMIN_SECRET) e, por conta, qual token a alcança.
+    sql.exec("CREATE TABLE IF NOT EXISTS tokens(posicao INTEGER PRIMARY KEY, blob TEXT NOT NULL, gravado_em INTEGER NOT NULL)");
+    sql.exec("CREATE TABLE IF NOT EXISTS contas_do_token(conta_id TEXT PRIMARY KEY, arroba TEXT, token INTEGER NOT NULL, ordem INTEGER NOT NULL)");
+    // A tabela de disparos já existe no ar: a coluna da conta entra por ALTER (a segunda vez dá "coluna duplicada", que é o esperado).
+    try {
+      sql.exec("ALTER TABLE disparos ADD COLUMN conta_id TEXT");
+    } catch {
+      // já tem a coluna
+    }
   }
 
   // ---- regras ----
@@ -103,9 +128,27 @@ export class RepositorioDeRegras {
     return Number(this.#sql.exec("SELECT COUNT(*) AS n FROM regras").toArray()[0]?.n ?? 0);
   }
 
-  /** Cria a regra. Devolve null quando já há o máximo de regras. */
-  criar(dados: DadosDaRegra, id: string, agora: number): (Regra & { disparos: number }) | null {
-    if (this.total() >= MAXIMO_DE_REGRAS) return null;
+  /**
+   * O limite de 50 regras é POR CONTA: uma regra de várias contas conta em cada uma. Devolve a frase da primeira conta cheia (ou do
+   * Worker de token único, 50 no total), ou null se cabe. `ignorarId` é a regra que está sendo editada (não conta contra si mesma).
+   */
+  fraseDoLimite(contas: readonly string[] | undefined, ignorarId?: string): string | null {
+    const regras = this.listar().filter((r) => r.id !== ignorarId);
+    if (contas === undefined) {
+      return regras.length >= MAXIMO_DE_REGRAS ? `Já existem ${MAXIMO_DE_REGRAS} regras: apague alguma antes de criar outra.` : null;
+    }
+    const arrobas = new Map(this.contas().map((c) => [c.id, c.arroba] as const));
+    for (const id of contas) {
+      if (regras.filter((r) => r.contas?.includes(id)).length >= MAXIMO_DE_REGRAS) {
+        const a = arrobas.get(id);
+        return `A conta ${a ? `@${a}` : id} já tem ${MAXIMO_DE_REGRAS} regras: apague alguma dela antes de criar outra.`;
+      }
+    }
+    return null;
+  }
+
+  /** Cria a regra (o limite já foi conferido por `fraseDoLimite`). */
+  criar(dados: DadosDaRegra, id: string, agora: number): Regra & { disparos: number } {
     const regra: Regra = { id, criada_em: new Date(agora).toISOString(), ...dados };
     const ordem = Number(this.#sql.exec("SELECT COALESCE(MAX(ordem), 0) + 1 AS n FROM regras").toArray()[0]?.n ?? 1);
     this.#sql.exec("INSERT INTO regras(id, ordem, json) VALUES(?,?,?)", id, ordem, JSON.stringify(regra));
@@ -131,12 +174,105 @@ export class RepositorioDeRegras {
     this.#sql.exec("INSERT INTO config(chave, valor) VALUES(?,?) ON CONFLICT(chave) DO UPDATE SET valor = excluded.valor", chave, valor);
   }
 
+  /** A pausa geral (todas as contas). */
   pausado(): boolean {
     return this.#config("pausado") === "1";
   }
 
-  definirPausado(pausado: boolean): void {
-    this.#definir("pausado", pausado ? "1" : "0");
+  /** As contas pausadas uma a uma (só vale quando a pausa geral está desligada). */
+  pausadas(): string[] {
+    try {
+      const lista: unknown = JSON.parse(this.#config("pausadas") ?? "[]");
+      return Array.isArray(lista) ? lista.filter((x): x is string => typeof x === "string") : [];
+    } catch {
+      return [];
+    }
+  }
+
+  /** Esta conta está sem responder (pausa geral ou pausa dela)? */
+  pausadaDaConta(conta: string): boolean {
+    return this.pausado() || this.pausadas().includes(conta);
+  }
+
+  /**
+   * Sem `conta`: pausa ou religa TODAS (religar também zera as pausas por conta). Com `conta`: só ela. Religar uma conta com a pausa
+   * geral ligada desliga a geral e deixa as outras contas pausadas uma a uma.
+   */
+  definirPausa(pausado: boolean, conta?: string): void {
+    if (conta === undefined) {
+      this.#definir("pausado", pausado ? "1" : "0");
+      if (!pausado) this.#definir("pausadas", "[]");
+      return;
+    }
+    let lista = this.pausadas();
+    if (pausado) {
+      if (!lista.includes(conta)) lista.push(conta);
+    } else {
+      if (this.pausado()) {
+        lista = this.contas().map((c) => c.id);
+        this.#definir("pausado", "0");
+      }
+      lista = lista.filter((id) => id !== conta);
+    }
+    this.#definir("pausadas", JSON.stringify(lista));
+  }
+
+  // ---- tokens e contas (várias contas) ----
+
+  /** As contas que o conector mandou, na ordem (a configurada primeiro). */
+  contas(): ContaDoWorker[] {
+    return this.#sql
+      .exec("SELECT conta_id, arroba, token FROM contas_do_token ORDER BY ordem")
+      .toArray()
+      .map((l) => ({ id: String(l.conta_id), arroba: texto(l.arroba), token: Number(l.token) }));
+  }
+
+  /** A conta configurada primeiro (para onde vão as regras sem dono). */
+  primeiraConta(): string | null {
+    return this.contas()[0]?.id ?? null;
+  }
+
+  /** O que a validação de regra precisa saber das contas. */
+  contasParaRegras(): ContasDoWorker {
+    const contas = this.contas();
+    return { conhecidas: contas.map((c) => c.id), primeira: contas[0]?.id ?? null, arrobas: new Map(contas.map((c) => [c.id, c.arroba] as const)) };
+  }
+
+  /** O token (cifrado) que alcança a conta, ou null. Por ID: o envio de agora e o agendamento de depois usam este mesmo caminho. */
+  tokenDaConta(conta: string): TokenGuardado | null {
+    const l = this.#sql.exec("SELECT t.blob, t.gravado_em FROM contas_do_token c JOIN tokens t ON t.posicao = c.token WHERE c.conta_id = ?", conta).toArray()[0];
+    return l ? { blob: String(l.blob), gravado_em: Number(l.gravado_em) } : null;
+  }
+
+  /** Todos os tokens cifrados (só o Worker os abre), na ordem. */
+  tokensCifrados(): TokenGuardado[] {
+    return this.#sql.exec("SELECT blob, gravado_em FROM tokens ORDER BY posicao").toArray().map((l) => ({ blob: String(l.blob), gravado_em: Number(l.gravado_em) }));
+  }
+
+  /**
+   * Troca TODOS os tokens e contas pelos que vieram (lista vazia apaga). `primeira` é a conta configurada primeiro (padrão: a primeira da
+   * lista). Migração: as regras sem dono passam à primeira conta, na mesma gravação. Devolve quantas regras migraram.
+   */
+  gravarTokens(tokens: readonly TokenParaGravar[], primeira: string | null, agora: number): number {
+    this.#sql.exec("DELETE FROM contas_do_token");
+    this.#sql.exec("DELETE FROM tokens");
+    const todas: Array<{ id: string; arroba: string | null; token: number }> = [];
+    tokens.forEach((t, i) => {
+      this.#sql.exec("INSERT INTO tokens(posicao, blob, gravado_em) VALUES(?,?,?)", i + 1, t.blob, agora);
+      for (const c of t.contas) todas.push({ id: c.id, arroba: c.arroba, token: i + 1 });
+    });
+    const ordenadas = primeira !== null && todas.some((c) => c.id === primeira) ? [...todas.filter((c) => c.id === primeira), ...todas.filter((c) => c.id !== primeira)] : todas;
+    ordenadas.forEach((c, ordem) => this.#sql.exec("INSERT INTO contas_do_token(conta_id, arroba, token, ordem) VALUES(?,?,?,?)", c.id, c.arroba, c.token, ordem));
+    const dona = ordenadas[0]?.id;
+    if (dona === undefined) return 0;
+    let migradas = 0;
+    for (const r of this.listar()) {
+      if (r.contas !== undefined) continue;
+      const { disparos: _d, ...regra } = r;
+      this.salvar({ ...regra, contas: [dona] });
+      migradas++;
+    }
+    return migradas;
   }
 
   lerToken(): TokenGuardado | null {
@@ -176,16 +312,27 @@ export class RepositorioDeRegras {
 
   // ---- decisão ----
 
-  #contaDaHora(agora: number, regraId?: string): number {
+  /** Quantos envios entram no teto da hora: da regra, da conta (cada conta tem o teto dela) ou de tudo. */
+  #contaDaHora(agora: number, regraId?: string, contaId?: string): number {
     const conta = "(resultado IN ('pendente','ok') OR (resultado = 'erro' AND codigo IS NOT 'sem_token'))";
-    const l = regraId
-      ? this.#sql.exec(`SELECT COUNT(*) AS n FROM disparos WHERE regra_id = ? AND quando > ? AND (${conta} OR resultado = 'marcado')`, regraId, agora - UMA_HORA_MS)
-      : this.#sql.exec(`SELECT COUNT(*) AS n FROM disparos WHERE quando > ? AND ${conta}`, agora - UMA_HORA_MS);
+    const filtros: string[] = ["quando > ?"];
+    const valores: unknown[] = [agora - UMA_HORA_MS];
+    if (regraId) {
+      filtros.push("regra_id = ?");
+      valores.push(regraId);
+    }
+    if (contaId !== undefined) {
+      filtros.push("conta_id = ?");
+      valores.push(contaId);
+    }
+    const marcado = regraId ? ` OR resultado = 'marcado'` : "";
+    const l = this.#sql.exec(`SELECT COUNT(*) AS n FROM disparos WHERE ${filtros.join(" AND ")} AND (${conta}${marcado})`, ...valores);
     return Number(l.toArray()[0]?.n ?? 0);
   }
 
-  usadosNaHora(agora: number): number {
-    return this.#contaDaHora(agora);
+  /** Envios na última hora: de todas as contas, ou só de uma. */
+  usadosNaHora(agora: number, conta?: string): number {
+    return this.#contaDaHora(agora, undefined, conta);
   }
 
   #jaRespondeu(regraId: string, pessoa: string, agora: number): boolean {
@@ -200,8 +347,8 @@ export class RepositorioDeRegras {
     return Number(l[0]?.n ?? 0) > 0;
   }
 
-  #reservar(regra: Regra, evento: number, pessoa: string, resultado: ResultadoDeDisparo, codigo: string | null, agora: number): number {
-    this.#sql.exec("INSERT INTO disparos(regra_id, regra_nome, pessoa, evento_id, quando, resultado, codigo) VALUES(?,?,?,?,?,?,?)", regra.id, regra.nome, pessoa, evento, agora, resultado, codigo);
+  #reservar(regra: Regra, evento: number, pessoa: string, resultado: ResultadoDeDisparo, codigo: string | null, agora: number, conta: string): number {
+    this.#sql.exec("INSERT INTO disparos(regra_id, regra_nome, pessoa, evento_id, quando, resultado, codigo, conta_id) VALUES(?,?,?,?,?,?,?,?)", regra.id, regra.nome, pessoa, evento, agora, resultado, codigo, conta);
     return Number(this.#sql.exec("SELECT last_insert_rowid() AS id").toArray()[0]?.id);
   }
 
@@ -217,12 +364,15 @@ export class RepositorioDeRegras {
     const pessoa = evento.sender_id;
     if (pessoa === "" || pessoa === evento.recipient_id) return vazia;
     if (!Number.isFinite(evento.timestamp) || agora - evento.timestamp > JANELA_DE_24H_MS) return vazia;
-    if (this.pausado()) return vazia;
+    const conta = evento.recipient_id;
+    if (this.pausadaDaConta(conta)) return vazia;
 
     const decisao: Decisao = { envios: [], marcados: 0, seguradas: 0 };
     let jaMandou = false;
     for (const regra of this.listar()) {
       if (!regra.ligada || !gatilhoCasa(regra.gatilho, evento)) continue;
+      // Regra de uma ou mais contas só dispara para evento delas; a sem dono (Worker de token único) vale para qualquer conta.
+      if (regra.contas !== undefined && !regra.contas.includes(conta)) continue;
       const t = regra.travas;
       if (t.ate !== null && agora > Date.parse(t.ate)) continue;
       if (t.so_para !== null && !t.so_para.includes(pessoa)) continue;
@@ -239,20 +389,20 @@ export class RepositorioDeRegras {
         segurar();
         continue;
       }
-      if (!marcar && this.#contaDaHora(agora) >= limiteGlobal) {
+      if (!marcar && this.#contaDaHora(agora, undefined, conta) >= limiteGlobal) {
         segurar();
         continue;
       }
       if (marcar) {
-        this.#reservar(regra, evento.id, pessoa, "marcado", null, agora);
+        this.#reservar(regra, evento.id, pessoa, "marcado", null, agora, conta);
         this.#sql.exec("INSERT INTO evento_marcas(evento_id, regra_id, para_o_claude) VALUES(?,NULL,1) ON CONFLICT(evento_id) DO UPDATE SET para_o_claude = 1", evento.id);
         decisao.marcados++;
       } else if (!podeEnviar) {
-        this.#reservar(regra, evento.id, pessoa, "erro", "sem_token", agora);
+        this.#reservar(regra, evento.id, pessoa, "erro", "sem_token", agora, conta);
         this.registrarProblema("sem_token", agora);
         jaMandou = true;
       } else {
-        decisao.envios.push({ disparo_id: this.#reservar(regra, evento.id, pessoa, "pendente", null, agora), regra, pessoa });
+        decisao.envios.push({ disparo_id: this.#reservar(regra, evento.id, pessoa, "pendente", null, agora, conta), regra, pessoa });
         jaMandou = true;
       }
     }
@@ -272,11 +422,15 @@ export class RepositorioDeRegras {
   }
 
   /** Histórico de disparos com id maior que `depois`, do mais antigo ao mais novo. Sem texto de DM. */
-  disparos(depois: number, limite: number): { disparos: Disparo[]; temMais: boolean } {
-    const linhas = this.#sql.exec("SELECT id, regra_id, regra_nome, pessoa, quando, resultado, codigo FROM disparos WHERE id > ? ORDER BY id LIMIT ?", depois, limite + 1).toArray();
+  disparos(depois: number, limite: number, conta?: string): { disparos: Disparo[]; temMais: boolean } {
+    const linhas =
+      conta === undefined
+        ? this.#sql.exec("SELECT id, regra_id, regra_nome, pessoa, quando, resultado, codigo, conta_id FROM disparos WHERE id > ? ORDER BY id LIMIT ?", depois, limite + 1).toArray()
+        : this.#sql.exec("SELECT id, regra_id, regra_nome, pessoa, quando, resultado, codigo, conta_id FROM disparos WHERE id > ? AND conta_id = ? ORDER BY id LIMIT ?", depois, conta, limite + 1).toArray();
     return {
       disparos: linhas.slice(0, limite).map((r) => ({
         id: Number(r.id),
+        conta: texto(r.conta_id),
         regra_id: String(r.regra_id),
         regra_nome: String(r.regra_nome),
         pessoa: String(r.pessoa),

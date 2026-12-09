@@ -1,6 +1,6 @@
 // O motor de regras, do lado do Worker: depois de guardar os eventos e responder 200 à Meta, olha cada evento novo, pergunta ao
 // Durable Object o que ele dispara (as travas e as reservas são atômicas lá dentro) e manda as mensagens pela Messaging API do
-// Instagram (POST /me/messages com Bearer). Uma tentativa por disparo: se a Meta recusar, registra o código e não tenta de novo.
+// Instagram (POST /<conta>/messages com Bearer, com o token da conta que recebeu o evento). Uma tentativa por disparo: se a Meta recusar, registra o código e não tenta de novo.
 // Nada aqui vai para o log além de contagens e códigos: nunca texto, id de pessoa, regra ou token.
 
 import { decifrar } from "./cripto.ts";
@@ -24,30 +24,53 @@ export const agoraDe = (env: Env): number => env.RELOGIO?.() ?? Date.now();
 
 export interface TokenResolvido {
   token: string;
-  origem: "renovado" | "segredo";
+  /** `conta`: o token que alcança a conta (várias contas); `renovado` e `segredo`: o token único de antes (só em Worker sem contas). */
+  origem: "conta" | "renovado" | "segredo";
 }
 
-/** O token que vale: o que o conector mandou por `PUT /token` (cifrado no Durable Object) vence o segredo `IG_TOKEN`. */
-export async function resolverToken(env: Env, fila: PecaDaFila): Promise<TokenResolvido | null> {
+/**
+ * O token que responde por UMA conta (o ID dela). Com contas no Worker, só o token que a alcança vale: conta sem token fica sem token,
+ * nunca com o de outra (nem com o segredo `IG_TOKEN`). Worker sem nenhuma conta (token único, de antes das várias contas): o token
+ * enviado por `PUT /token` vence o segredo `IG_TOKEN`, como sempre. É este o caminho que o agendamento usa para publicar por conta.
+ */
+export async function resolverTokenDaConta(env: Env, fila: PecaDaFila, conta: string): Promise<TokenResolvido | null> {
+  let temContas = false;
   if (env.ADMIN_SECRET) {
-    const r = await fila.fetch("https://fila/motor/token");
-    const { token } = (await r.json()) as { token: { blob: string } | null };
+    const r = await fila.fetch(`https://fila/motor/token?conta=${encodeURIComponent(conta)}`);
+    const { token, legado, tem_contas } = (await r.json()) as { token: { blob: string } | null; legado: { blob: string } | null; tem_contas: boolean };
+    temContas = tem_contas;
     if (token) {
       const aberto = await decifrar(env.ADMIN_SECRET, token.blob);
+      if (aberto) return { token: aberto, origem: "conta" };
+      console.log("regras: o token de uma conta não abre com o ADMIN_SECRET atual");
+      return null;
+    }
+    if (legado) {
+      const aberto = await decifrar(env.ADMIN_SECRET, legado.blob);
       if (aberto) return { token: aberto, origem: "renovado" };
       console.log("regras: o token guardado não abre com o ADMIN_SECRET atual (usando o segredo IG_TOKEN, se houver)");
     }
   }
-  return env.IG_TOKEN ? { token: env.IG_TOKEN, origem: "segredo" } : null;
+  return !temContas && env.IG_TOKEN ? { token: env.IG_TOKEN, origem: "segredo" } : null;
 }
 
 type ResultadoDoEnvio = { ok: true } | { ok: false; codigo: string };
 
-/** Uma tentativa de POST /me/messages. O código de erro é o `code` (e `error_subcode`) da Meta; rede e tempo viram `rede` e `tempo`. */
-export async function enviarMensagem(env: Env, token: string, pessoa: string, message: Record<string, unknown>): Promise<ResultadoDoEnvio> {
+/**
+ * Para onde vai a mensagem. Token do login unificado (o da Meta, `EAA...`): `graph.facebook.com/<versão>/<id da conta>/messages`.
+ * O token único de antes das várias contas pode ser do login do Instagram (`IGAA...`), que só fala com `graph.instagram.com/.../me`:
+ * esse segue pelo caminho de sempre.
+ */
+export function urlDoEnvio(env: Env, token: string, conta: string): string {
+  const v = versaoDaGraph(env);
+  return token.startsWith("IGAA") ? `https://graph.instagram.com/${v}/me/messages` : `https://graph.facebook.com/${v}/${encodeURIComponent(conta)}/messages`;
+}
+
+/** Uma tentativa de POST /<conta>/messages. O código de erro é o `code` (e `error_subcode`) da Meta; rede e tempo viram `rede` e `tempo`. */
+export async function enviarMensagem(env: Env, token: string, conta: string, pessoa: string, message: Record<string, unknown>): Promise<ResultadoDoEnvio> {
   const pedir = env.FETCH_GRAPH ?? fetch;
   try {
-    const r = await pedir(`https://graph.instagram.com/${versaoDaGraph(env)}/me/messages`, {
+    const r = await pedir(urlDoEnvio(env, token, conta), {
       method: "POST",
       headers: { authorization: `Bearer ${token}`, "content-type": "application/json" },
       body: JSON.stringify({ recipient: { id: pessoa }, message }),
@@ -81,9 +104,12 @@ export async function processarEventos(env: Env, fila: PecaDaFila, itens: readon
   if (relevantes.length === 0) return;
   const total = { enviadas: 0, erros: 0, marcadas: 0, seguradas: 0 };
   try {
-    const token = await resolverToken(env, fila);
+    // Cada conta responde com o token dela; o token de uma conta é procurado uma vez por lote.
+    const tokens = new Map<string, TokenResolvido | null>();
     for (const { id, evento } of relevantes) {
       try {
+        if (!tokens.has(evento.recipient_id)) tokens.set(evento.recipient_id, await resolverTokenDaConta(env, fila, evento.recipient_id));
+        const token = tokens.get(evento.recipient_id) ?? null;
         const agora = agoraDe(env);
         const r = await fila.fetch("https://fila/motor/decidir", {
           method: "POST",
@@ -94,7 +120,7 @@ export async function processarEventos(env: Env, fila: PecaDaFila, itens: readon
         total.marcadas += decisao.marcados;
         total.seguradas += decisao.seguradas;
         for (const envio of decisao.envios) {
-          const resultado = token ? await enviarMensagem(env, token.token, envio.pessoa, montarMensagem(envio.regra.acao)) : ({ ok: false, codigo: "sem_token" } as const);
+          const resultado = token ? await enviarMensagem(env, token.token, evento.recipient_id, envio.pessoa, montarMensagem(envio.regra.acao)) : ({ ok: false, codigo: "sem_token" } as const);
           await fila.fetch("https://fila/motor/concluir", {
             method: "POST",
             headers: { "x-agora": String(agoraDe(env)) },

@@ -63,15 +63,14 @@ export class Repositorio {
     return novos;
   }
 
-  /** Os eventos com id maior que `depois`, do mais antigo ao mais novo; `temMais` diz se sobrou algum. */
-  ler(depois: number, limite: number): { eventos: EventoDaFila[]; temMais: boolean } {
-    const linhas = this.#sql
-      .exec(
-        "SELECT e.id, e.tipo, e.sender_id, e.recipient_id, e.ts, e.titulo, e.payload, e.texto, e.ref, e.ref_origem, e.ref_tipo, e.ad_id, m.regra_id AS regra_id, m.para_o_claude AS para_o_claude FROM eventos e LEFT JOIN evento_marcas m ON m.evento_id = e.id WHERE e.id > ? ORDER BY e.id LIMIT ?",
-        depois,
-        limite + 1,
-      )
-      .toArray();
+  /** Os eventos com id maior que `depois`, do mais antigo ao mais novo; `temMais` diz se sobrou algum. Com `conta`, só os dessa conta (o `recipient_id`). */
+  ler(depois: number, limite: number, conta?: string): { eventos: EventoDaFila[]; temMais: boolean } {
+    const colunas =
+      "SELECT e.id, e.tipo, e.sender_id, e.recipient_id, e.ts, e.titulo, e.payload, e.texto, e.ref, e.ref_origem, e.ref_tipo, e.ad_id, m.regra_id AS regra_id, m.para_o_claude AS para_o_claude FROM eventos e LEFT JOIN evento_marcas m ON m.evento_id = e.id";
+    const linhas =
+      conta === undefined
+        ? this.#sql.exec(`${colunas} WHERE e.id > ? ORDER BY e.id LIMIT ?`, depois, limite + 1).toArray()
+        : this.#sql.exec(`${colunas} WHERE e.id > ? AND e.recipient_id = ? ORDER BY e.id LIMIT ?`, depois, conta, limite + 1).toArray();
     const eventos = linhas.slice(0, limite).map((r): EventoDaFila => {
       const referral = r.ref ?? r.ref_origem ?? r.ref_tipo ?? r.ad_id;
       return {
