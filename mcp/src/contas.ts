@@ -376,3 +376,12 @@ export function moverArquivosParaConta(pasta: string, contaId: string): string[]
   }
   return movidos;
 }
+
+/**
+ * Depois de achar as contas: move os arquivos de antes para a pasta da conta certa. Sem nenhuma conta achada (a descoberta falhou), não move
+ * nada e a próxima partida tenta de novo. Devolve a conta de destino e os nomes movidos.
+ */
+export function migrarArquivosDeAntes(contas: readonly { id: string }[], configurada: string | null, pasta: string): { conta: string | null; movidos: string[] } {
+  const conta = contaDosArquivosAntigos(configurada, contas);
+  return { conta, movidos: conta === null ? [] : moverArquivosParaConta(pasta, conta) };
+}

@@ -104,6 +104,7 @@ Quer que o Claude responda DMs de qualquer pessoa? A etapa 11 cria um webhook gr
 | "Como foi esse Reels? Fugiu do normal?" | Insights de um post, Reels ou story, comparando com a mediana dos seus últimos posts do mesmo tipo | — |
 | "Quantos seguidores eu tenho?" / "Qual conta está conectada?" | Dados e números do perfil | — |
 | "O token está valendo?" | Confere o token sem mostrar o valor dele, a conta e as permissões | — |
+| "Quais contas eu tenho conectadas?" | Lista as contas (@, ID, seguidores) e os tokens que falharam, sem mostrar nenhum token | — |
 
 ### Roteiros prontos
 
@@ -129,7 +130,7 @@ Por que assim: na aba Code o Claude enxerga duas cópias da extensão, a que o C
 claude mcp add-json --scope user instagram '{"type":"stdio","command":"node","args":["<pasta da extensão>/server/index.mjs"]}'
 ```
 
-O comando não leva token nem IG ID. A cópia da aba Code não lê o campo da extensão, mas **a extensão guarda para ela**: quando o Claude Desktop abre, a extensão grava o token do campo "Token do Instagram" no cofre do computador (no **Mac**, o Keychain, serviço `instagram-mcp`; no **Windows**, o arquivo `%APPDATA%\instagram-mcp\token.dpapi`, cifrado com a proteção de dados do Windows) e o IG ID num arquivo de configuração na pasta de dados (`~/Library/Application Support/instagram-mcp/` no Mac, `%APPDATA%\instagram-mcp\` no Windows). Então basta **colar o token no campo da extensão e reiniciar o Claude Desktop**; depois, abra uma sessão nova na aba Code. Se o IG_ACCOUNT_ID estiver no comando, ele vale no lugar do guardado. `ig_estado_do_token` na conversa do Desktop mostra `keychain_sincronizado` (e, se falhou, um aviso de que a aba Code pode não achar o token). O `npm run guardar-token` continua existindo como alternativa **só no Mac**, para quem instala sem a extensão (no Windows não há alternativa por terminal: use o campo da extensão). Se o Claude tentar uma ação de escrita na conversa comum, a resposta "Bloqueado" já traz esse comando.
+O comando não leva token nem IG ID. A cópia da aba Code não lê o campo da extensão, mas **a extensão guarda para ela**: quando o Claude Desktop abre, a extensão grava o token do campo "Token do Instagram" no cofre do computador (no **Mac**, o Keychain, serviço `instagram-mcp`; no **Windows**, o arquivo `%APPDATA%\instagram-mcp\token.dpapi`, cifrado com a proteção de dados do Windows) e, se você o preencheu, o IG ID num arquivo de configuração na pasta de dados (`~/Library/Application Support/instagram-mcp/` no Mac, `%APPDATA%\instagram-mcp\` no Windows). Então basta **colar o token no campo da extensão e reiniciar o Claude Desktop**; depois, abra uma sessão nova na aba Code. Se o IG_ACCOUNT_ID estiver no comando, ele vale no lugar do guardado. `ig_estado_do_token` na conversa do Desktop mostra `keychain_sincronizado` (e, se falhou, um aviso de que a aba Code pode não achar o token). O `npm run guardar-token` continua existindo como alternativa **só no Mac**, para quem instala sem a extensão (no Windows não há alternativa por terminal: use o campo da extensão). Se o Claude tentar uma ação de escrita na conversa comum, a resposta "Bloqueado" já traz esse comando.
 
 O formulário (aba Code):
 - mostra em texto o que vai sair: para quem vai, o texto, os avisos, quanto da cota de posts ainda sobra e, nos arquivos, o nome, o tipo, o tamanho e onde estão (ele não mostra a foto nem o vídeo);
@@ -193,6 +194,12 @@ Achou uma falha de segurança? Veja [SECURITY.md](SECURITY.md).
 | Conta do Instagram | Profissional (comercial ou de criador de conteúdo) e pública. |
 | Meta | Conta de desenvolvedor e um portfólio empresarial em que você seja administrador. A skill confere tudo isso na etapa 0. |
 | Node | Não precisa: a extensão usa o Node que já vem no Claude Desktop. |
+
+## Mais de uma conta
+
+Se você tem mais de uma conta profissional, ponha todas no **mesmo portfólio** da Meta: **um token só cobre todas elas**. Se alguma está em outro portfólio, ela precisa de um token próprio: cole os tokens no mesmo campo **"Token do Instagram"**, separados por vírgula (ou um por linha). O "IG ID da conta" é opcional: preenchido, é a conta que aparece primeiro.
+
+Com mais de uma conta, você diz de qual é cada pedido ("no @loja, quem me chamou no direct?") e todo formulário começa com a conta ("No @loja: ..."). A autorização em massa é uma só, com uma caixa por conta e o limite valendo para cada uma. Se um token vencer, só as contas dele ficam de fora. As respostas automáticas e os eventos do webhook ainda funcionam só com a primeira conta da lista.
 
 ## Instalação manual
 

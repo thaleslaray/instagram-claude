@@ -3,7 +3,7 @@
 
 import { serveStdio, StdioServerTransport } from "@modelcontextprotocol/server/stdio";
 import { escolherCofre, lerTokensDoCofre } from "./cofre.ts";
-import { contaDosArquivosAntigos, descobrirContas, moverArquivosParaConta } from "./contas.ts";
+import { descobrirContas, migrarArquivosDeAntes } from "./contas.ts";
 import { gravarContasSalvas, lerContasSalvas, lerContaSalva, sincronizarComACodeTab } from "./sincronia.ts";
 import { executarReal } from "./sistema.ts";
 import { CAMINHO_AUTORIZACAO_PADRAO } from "./autorizacao.ts";
@@ -72,11 +72,8 @@ function iniciar(): void {
 function depoisDaDescoberta(contas: ReadonlyArray<{ id: string; conta: { arroba: string | null } }>, configurada: string, pasta: string, local: boolean): void {
   if (local || contas.length === 0) return;
   try {
-    const destino = contaDosArquivosAntigos(configurada === "" ? null : configurada, contas);
-    if (destino !== null) {
-      const movidos = moverArquivosParaConta(pasta, destino);
-      if (movidos.length > 0) log(`[${NOME_SERVIDOR}] ${movidos.join(" e ")} agora ${movidos.length === 1 ? "mora" : "moram"} na pasta da conta ${destino}.`);
-    }
+    const { conta, movidos } = migrarArquivosDeAntes(contas, configurada === "" ? null : configurada, pasta);
+    if (movidos.length > 0) log(`[${NOME_SERVIDOR}] ${movidos.join(" e ")} agora ${movidos.length === 1 ? "mora" : "moram"} na pasta da conta ${conta}.`);
   } catch (erro) {
     log(`[${NOME_SERVIDOR}] não consegui mover os arquivos de antes para a pasta da conta: ${erro instanceof Error ? erro.message : String(erro)}. Tento de novo na próxima partida.`);
   }

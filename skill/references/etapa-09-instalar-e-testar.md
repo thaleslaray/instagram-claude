@@ -13,8 +13,8 @@ Se não estiver lá, ele baixa o `instagram-mcp.mcpb` da última versão em http
 1. Dois cliques no arquivo `instagram-mcp.mcpb`. Ou: arrastar o arquivo para **Claude Desktop > Configurações > Extensões**.
 2. O Claude Desktop avisa que o pacote não tem assinatura. **Isso é esperado.** O aluno confirma a instalação.
 3. Na tela **"Configurar Instagram"**, preencher:
-   - **Token do Instagram**: Cmd+V (o token que ele copiou na etapa 8 ainda está na área de transferência). No Windows, Ctrl+V.
-   - **IG ID da conta**: o número que ele anotou na etapa 8.
+   - **Token do Instagram (um ou mais)**: Cmd+V (o token que ele copiou na etapa 8 ainda está na área de transferência). No Windows, Ctrl+V. Se as contas estão em portfólios diferentes, um token para cada, separados por vírgula (ou um por linha). Um token só cobre todas as contas do mesmo portfólio.
+   - **IG ID da conta**: opcional. Preenchido, é a conta que aparece primeiro; as outras contas do token aparecem do mesmo jeito.
    - **"Opcional (etapa 10): chave pública do Uploadcare"**: é **um** campo só. Deixar **em branco**. Ele só serve para publicar foto que está no computador (etapa 10, opcional).
 4. Salvar.
 5. **Feche o Claude Desktop por completo** (Cmd+Q) e abra de novo. Só fechar a janela não basta. Depois, use sempre uma **conversa nova**: conversa antiga continua com a versão velha da extensão (ou nem enxerga a extensão).
@@ -25,7 +25,7 @@ Se não estiver lá, ele baixa o `instagram-mcp.mcpb` da última versão em http
 
 ## 9c. Conferir a conta
 
-Peça ao aluno para abrir uma **conversa nova** (chat ou aba Code), depois do Cmd+Q do passo 9b, e dizer: "use ig_conta". Tem que voltar o @ da conta certa.
+Peça ao aluno para abrir uma **conversa nova** (chat ou aba Code), depois do Cmd+Q do passo 9b, e dizer: "use ig_conta". Tem que voltar o @ da conta certa. Com mais de uma conta, o Claude pergunta de qual (o parâmetro `conta`: o @ ou o ID); peça "use ig_contas" para ver todas, com o token de cada uma.
 
 ## 9d. Teste de DM recebida
 

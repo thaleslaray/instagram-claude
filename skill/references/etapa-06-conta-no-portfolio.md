@@ -22,6 +22,10 @@ No login unificado, a conta do Instagram precisa pertencer ao portfólio. Se pul
 
 Depois de adicionada, a conta pode aparecer com a etiqueta **"Login necessário"** e o aviso "Entre no Instagram para acessar configurações adicionais", com um botão **Entrar**. **Esse passo é opcional. Não precisa fazer.** Ele só libera configurações extras (atribuir pessoas, parceiros, dar acesso a outros apps), que este curso não usa. Às vezes o aluno clica em Entrar, faz o login e a tela não muda: tudo bem, siga para a etapa 7. Avise isso ao aluno antes que ele tente. O selo some quando o login é concluído (já aconteceu), e mesmo sem concluir o token sai normalmente na etapa 8.
 
+## Mais de uma conta
+
+Se o aluno tem mais de uma conta profissional, repita os passos 1 a 5 para cada uma, **no mesmo portfólio**. Um token só cobre todas as contas do portfólio. Se alguma conta já está em outro portfólio, não mova: ela vai pedir um token só dela, na etapa 8 (e na etapa 9 os tokens vão no mesmo campo, separados por vírgula).
+
 ## Como saber que deu certo
 
 Recarregando o link do passo 1, a conta aparece na lista de Contas do Instagram do portfólio com **"Propriedade de: <nome do portfólio>"** e o ID dela. Pode estar com a etiqueta "Login necessário": não importa.

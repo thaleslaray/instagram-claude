@@ -71,7 +71,8 @@ export async function verificarEstado(ctx: ContextoDoEstado, politica: Politica,
         problemas.push(`${nome}${t.usuario ? ` (${t.usuario})` : ""}: ${t.motivo ?? "falhou"}`);
         continue;
       }
-      for (const c of ctx.contas.contas.filter((x) => x.indiceDoToken === t.posicao - 1)) {
+      // As contas que o token alcança (inclusive a que valeu no token anterior, quando aparece em dois).
+      for (const c of t.contas.flatMap((id) => ctx.contas.contas.find((x) => x.id === id) ?? [])) {
         if (ctx.contas.sintetico) {
           // Sem descoberta (uma conta só, vinda da configuração): confere o ID com a Meta, como sempre.
           try {

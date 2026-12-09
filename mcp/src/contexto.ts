@@ -110,7 +110,9 @@ export function criarContexto(
   const conta = { arroba: null as string | null };
   // Por padrão, uma conta só: a do config e o cliente que veio. A partida de verdade troca por `contas.descobrir` (stdio.ts).
   const contas = RegistroDeContas.unica(config.contaId, graph, conta);
-  return {
+  // A conta padrão da autorização (a de quem chama sem dizer qual) é sempre a primeira do registro de agora.
+  let ctx!: Contexto;
+  ctx = {
     config,
     graph,
     cofre,
@@ -124,7 +126,7 @@ export function criarContexto(
     privadosPorHora: opcoes.privadosPorHora ?? criarContadorPorHora(),
     pedidos: new Pedidos(registro, opcoes.agora),
     registro,
-    autorizacoes: new Autorizacoes(registro, opcoes.caminhoAutorizacao ?? CAMINHO_AUTORIZACAO_PADRAO, opcoes.agora, () => contas.primeira()?.id ?? null),
+    autorizacoes: new Autorizacoes(registro, opcoes.caminhoAutorizacao ?? CAMINHO_AUTORIZACAO_PADRAO, opcoes.agora, () => ctx.contas.primeira()?.id ?? null),
     conversasVistas: new ConversasVistas(opcoes.agora),
     comentariosVistos: new ComentariosVistos(opcoes.agora),
     caminhoPrivados: opcoes.caminhoPrivados ?? CAMINHO_PRIVADOS_PADRAO,
@@ -133,6 +135,7 @@ export function criarContexto(
     ...(opcoes.webhook ? { webhook: opcoes.webhook } : {}),
     executar: opcoes.executar ?? executarReal,
   };
+  return ctx;
 }
 
 export type ResultadoPartida =
