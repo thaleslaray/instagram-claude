@@ -92,7 +92,7 @@ async function estado(env: Env, fila: PecaDaFila, agora: number): Promise<Respon
     regiao_do_objeto: e.regiao_do_objeto ?? null,
     regiao_do_ultimo_pedido_a_meta: e.regiao_do_ultimo_pedido_a_meta ?? null,
     ultimo_pedido_a_meta_em: e.ultimo_pedido_a_meta_em ?? null,
-    regiao_pedida: env.REGIAO?.trim() || null,
+    regiao_pedida: env.REGIAO?.trim() || "sam",
     ultimo_problema: e.ultimo_problema,
   });
 }

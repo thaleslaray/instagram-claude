@@ -20,13 +20,18 @@ export { Fila } from "./fila.ts";
 export { assinaturaValida, iguaisConstante };
 export type { Env } from "./tipos.ts";
 
+/** Sem `REGIAO`, o objeto nasce na América do Sul: a maioria das contas é do Brasil. */
+export const REGIAO_PADRAO = "sam";
+
 /**
- * O Durable Object `principal`. `REGIAO` (opcional, em `vars`) vira `locationHint`: só vale quando o objeto é criado; depois dele existir
- * a dica não o move. Sem ela, o objeto nasce perto da primeira requisição.
+ * O Durable Object, um por região: `principal-<regiao>`. `REGIAO` (em `vars`, padrão "sam") vira `locationHint`. A dica é obrigatória
+ * na prática: o Cron acorda o objeto a cada minuto, de um data center qualquer, e sem dica o objeto nasceria perto do Cron (em
+ * 09/12/2026 nasceu em Washington, IAD), e um objeto não muda de lugar depois de criado. A região faz parte do nome para que trocar
+ * `REGIAO` crie um objeto novo no lugar certo (o antigo fica para trás: mande os tokens de novo).
  */
 export const objetoFila = (env: Env): ReturnType<Env["FILA"]["get"]> => {
-  const dica = env.REGIAO?.trim();
-  return env.FILA.get(env.FILA.idFromName("principal"), dica ? { locationHint: dica } : undefined);
+  const dica = env.REGIAO?.trim() || REGIAO_PADRAO;
+  return env.FILA.get(env.FILA.idFromName(`principal-${dica}`), { locationHint: dica });
 };
 
 const ehRaizOuWebhook = (caminho: string): boolean => caminho === "/" || caminho === "/webhook";

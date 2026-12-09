@@ -179,9 +179,10 @@ agendado → cria o container → espera ficar pronto (FINISHED) → publica →
 
 ## Região do Durable Object (`REGIAO`)
 
-Opcional. Em `vars` do `wrangler.jsonc` (não é segredo): `"vars": {"REGIAO": "sam"}`. Vira o `locationHint` do `get()` do objeto. Códigos: `wnam`, `enam`, `sam` (América do Sul), `weur`, `eeur`, `apac`, `oc`, `afr`, `me` (lista em https://developers.cloudflare.com/durable-objects/reference/data-location/). É só uma dica, não garantia.
+Em `vars` do `wrangler.jsonc` (não é segredo). Padrão: `sam` (América do Sul); quem está em Portugal põe `"vars": {"REGIAO": "weur"}`. Vira o `locationHint` do `get()` do objeto. Códigos: `wnam`, `enam`, `sam` (América do Sul), `weur`, `eeur`, `apac`, `oc`, `afr`, `me` (lista em https://developers.cloudflare.com/durable-objects/reference/data-location/). É só uma dica, não garantia.
 
-- **Só vale na criação do objeto.** Se o objeto `principal` já existe, mudar `REGIAO` não o move. Sem a variável, ele nasce perto da primeira requisição.
+- **Por que sempre há dica:** o Cron acorda o objeto a cada minuto, de um data center qualquer; sem dica, o objeto nasceria perto do Cron (em 09/12/2026 nasceu em Washington) e nunca mais sairia de lá.
+- **A região faz parte do nome do objeto** (`principal-sam`). Trocar `REGIAO` cria um objeto novo no lugar certo; o antigo fica para trás, então mande os tokens de novo (`ig_enviar_token_ao_webhook`).
 - Para conferir onde ele está: `GET /estado` traz `regiao_do_objeto` (código do data center, lido de dentro do objeto em `cdn-cgi/trace`; `null` se não respondeu, e o `/estado` nunca falha por isso), `regiao_do_ultimo_pedido_a_meta` (a mesma região, depois que o objeto fez algum pedido à Meta desde que acordou; `null` antes), `ultimo_pedido_a_meta_em` e `regiao_pedida` (o valor de `REGIAO`).
 
 ## Publicar

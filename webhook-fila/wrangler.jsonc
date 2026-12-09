@@ -14,7 +14,7 @@
   // Cron Trigger em vez de alarme do Durable Object: é uma linha só, não tem estado para perder e uma rodada que falha é refeita na
   // seguinte. O Cron só acorda o Durable Object: os pedidos à Graph saem de dentro dele. O custo é a precisão: o post sai até 1 minuto depois da hora marcada.
   "triggers": { "crons": ["* * * * *"] }
-  // Região do Durable Object (opcional, não é segredo): "vars": {"REGIAO": "sam"} (lista: developers.cloudflare.com/durable-objects/reference/data-location/).
+  // Região do Durable Object (não é segredo; padrão "sam", América do Sul; Portugal: "weur"): "vars": {"REGIAO": "weur"} (lista: developers.cloudflare.com/durable-objects/reference/data-location/).
   // Só vale quando o objeto é CRIADO; depois não o move. Sem ela, o objeto nasce perto da primeira requisição. Veja o README.
   // Segredos (VERIFY_TOKEN, APP_SECRET, RELAY_TOKEN e, para as respostas automáticas, ADMIN_SECRET e, opcional, IG_TOKEN) ficam em
   // `wrangler secret put`. Nunca em "vars". Em "vars" só valem GRAPH_VERSION (padrão v27.0), LIMITE_GLOBAL_POR_HORA (padrão 100) e REGIAO.

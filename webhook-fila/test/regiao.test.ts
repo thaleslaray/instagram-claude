@@ -94,10 +94,12 @@ describe("pedidos à Meta saem de dentro do objeto", () => {
 describe("REGIAO (locationHint)", () => {
   const nomes = (env: Env): Array<string | undefined> => env.DICAS_DE_REGIAO!;
 
-  it("sem REGIAO o `get()` do objeto não leva dica", async () => {
+  it("sem REGIAO o `get()` do objeto leva a dica padrão \"sam\" (o Cron não pode decidir onde o objeto nasce)", async () => {
     const m = montarEnvDeRegras({ DICAS_DE_REGIAO: [] });
     await admin(m.env, "GET", "/estado");
-    assert.deepEqual(nomes(m.env), [undefined]);
+    await worker.scheduled(null, m.env);
+    assert.ok(nomes(m.env).length >= 2);
+    assert.ok(nomes(m.env).every((d) => d === "sam"));
   });
 
   it("com REGIAO a dica vai no `get()` (admin, webhook e Cron)", async () => {
