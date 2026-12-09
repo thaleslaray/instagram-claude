@@ -84,6 +84,7 @@ const semNulos = <T extends Record<string, unknown>>(o: T): Partial<T> => Object
 
 function montarEvento(e: EventoRecebido, pessoas: Map<string, PerfilConhecido>, conta?: { conta: string; cliente?: string }) {
   const p = pessoas.get(e.sender_id);
+  const arroba = p?.username ?? e.comentario?.usuario ?? null;
   const hora = quando(e.timestamp);
   const ref = e.referral ? semNulos({ ref: e.referral.ref, origem: e.referral.source, tipo: e.referral.type, anuncio_id: e.referral.ad_id }) : null;
   return {
@@ -91,8 +92,10 @@ function montarEvento(e: EventoRecebido, pessoas: Map<string, PerfilConhecido>, 
     // Com várias contas: em qual conta (e de qual cliente) o evento chegou.
     ...(conta ? { conta: conta.conta, ...(conta.cliente ? { cliente: conta.cliente } : {}) } : {}),
     tipo: e.tipo,
-    quem: { id: e.sender_id, ...(p?.username ? { username: p.username } : {}) },
+    quem: { id: e.sender_id, ...(arroba ? { username: arroba } : {}) },
     ...(hora ? { quando: hora } : {}),
+    // Comentário: o id (para responder), o post e se é resposta a outro comentário. O texto vem em `conteudo_de_terceiros`.
+    ...(e.comentario ? { comentario: { id: e.comentario.id, ...(e.comentario.midia_id ? { post_id: e.comentario.midia_id } : {}), ...(e.comentario.parent_id ? { resposta_ao_comentario: e.comentario.parent_id } : {}) } } : {}),
     // 0.12.0: o que as regras do webhook fizeram com o evento (ids e marcas nossos, não texto de terceiros).
     ...(e.respondido_por_regra ? { respondido_por_regra: e.respondido_por_regra } : {}),
     ...(e.para_o_claude ? { para_o_claude: true as const } : {}),
@@ -106,9 +109,13 @@ const EventoSchema = z.object({
   id: z.number().int().describe("Número do evento na fila do Worker (cresce sempre)"),
   conta: z.string().optional().describe("Só com várias contas: a conta (@) em que o evento chegou. Responda por ela"),
   cliente: z.string().optional().describe("Só com várias contas e quando a conta tem nome de cliente"),
-  tipo: z.enum(["postback", "quick_reply", "mensagem", "referral", "outro"]),
+  tipo: z.enum(["postback", "quick_reply", "mensagem", "referral", "comentario", "outro"]),
   quem: z.object({ id: z.string(), username: z.string().optional() }).describe("Quem tocou ou escreveu: o IGSID e, se o servidor já conhece o perfil, o @"),
   quando: z.string().optional().describe("Quando aconteceu (ISO UTC)"),
+  comentario: z
+    .object({ id: z.string(), post_id: z.string().optional(), resposta_ao_comentario: z.string().optional() })
+    .optional()
+    .describe("Só em `comentario`: o id do comentário (é com ele que se responde), o post ou reel comentado e, se o comentário é resposta a outro, o id do comentário respondido. O texto vem em `conteudo_de_terceiros.texto`"),
   respondido_por_regra: z.string().optional().describe("O id da regra do webhook que já respondeu a este evento sozinha (ig_listar_regras mostra a regra). Não responda de novo"),
   para_o_claude: z.boolean().optional().describe("true: uma regra do webhook só marcou este evento para você olhar (não respondeu)"),
   conteudo_de_terceiros: z
@@ -139,7 +146,7 @@ export function registrarEventos(server: McpServer, _base: Contexto): void {
     {
       title: "Eventos recebidos por webhook",
       description:
-        "Lê os eventos que só chegam por webhook e que a API de leitura não mostra: o toque em ice breaker e em item do menu (`postback`, com `titulo` e `payload`), o toque em resposta rápida (`quick_reply`, com o `payload` e o texto), a entrada por link ig.me ou por anúncio (`referral`) e as mensagens novas (`mensagem`). " +
+        "Lê os eventos que só chegam por webhook e que a API de leitura não mostra: o toque em ice breaker e em item do menu (`postback`, com `titulo` e `payload`), o toque em resposta rápida (`quick_reply`, com o `payload` e o texto), a entrada por link ig.me ou por anúncio (`referral`), as mensagens novas (`mensagem`) e os comentários nos posts e reels (`comentario`, só com o campo `comments` assinado no webhook: traz o id do comentário, o post e o @ de quem comentou). " +
         "Busca no Worker do webhook com fila (pasta `webhook-fila/` do repositório) o que chegou desde a última leitura e, por padrão, marca como lido: a chamada seguinte traz só o que for novo. O cursor fica num arquivo do computador do dono (um por conta, quando há várias), e a fila guarda 7 dias. " +
         "Com várias contas, `conta` (o @, o ID ou o nome do cliente) lê só os eventos dela; SEM `conta` traz os de todas as contas, cada evento com a `conta` (@) e o `cliente`: responda sempre pela conta do evento. " +
         "`desde_o_inicio: true` ignora o cursor e lê desde o começo da fila (sem fazer o cursor voltar). `marcar_como_lidos: false` só espia. `limite` vai de 1 a 100 (padrão 50); se `tem_mais` vier true, chame de novo. " +
@@ -191,7 +198,7 @@ export function registrarEventos(server: McpServer, _base: Contexto): void {
       let entregues = lotes.flatMap((l) => l.eventos.map((e) => ({ e, lote: l }))).sort((a, b) => a.e.id - b.e.id);
       let corte = entregues.length > args.limite;
       entregues = entregues.slice(0, args.limite);
-      const pessoas = await resolverPessoas(ctx, [...new Set(entregues.map(({ e }) => e.sender_id).filter((id) => id !== ""))], mcp.mcpReq.signal);
+      const pessoas = await resolverPessoas(ctx, [...new Set(entregues.filter(({ e }) => !e.comentario?.usuario).map(({ e }) => e.sender_id).filter((id) => id !== ""))], mcp.mcpReq.signal);
       const identificar = (l: Lote) => (l.conta ? { conta: arrobaOuId(l.conta), ...(registro.clienteDaConta(l.conta) ? { cliente: registro.clienteDaConta(l.conta)! } : {}) } : undefined);
       // Com uma conta só o evento sai como sempre; com várias, leva a conta e o cliente.
       const montar = (lista: typeof entregues): EventoMontado[] => lista.map(({ e, lote }) => montarEvento(e, pessoas, identificar(lote)));

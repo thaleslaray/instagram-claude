@@ -40,15 +40,38 @@ export const LIMITE_GLOBAL_PADRAO = 100;
 export const MAXIMO_DO_TEXTO_EM_BYTES = 1_000;
 const MAXIMO_DO_TEXTO_COM_BOTOES = 640;
 
-export type Gatilho = { tipo: "postback"; payload: string } | { tipo: "quick_reply"; payload: string } | { tipo: "palavra_chave_dm"; palavras: string[]; modo: "contem" | "igual" };
+export const MAXIMO_DE_POSTS_DO_GATILHO = 50;
+export const MAXIMO_DE_RESPOSTAS_PUBLICAS = 5;
+/** O comentário do Instagram aceita até 2.200 caracteres. */
+export const MAXIMO_DA_RESPOSTA_PUBLICA = 2_200;
 
-export interface AcaoDaRegra {
+export type Gatilho =
+  | { tipo: "postback"; payload: string }
+  | { tipo: "quick_reply"; payload: string }
+  | { tipo: "palavra_chave_dm"; palavras: string[]; modo: "contem" | "igual" }
+  /** Comentário num post ou reel: `qualquer` (sem palavras) ou as `palavras`; `posts` é `"todos"` ou a lista de ids de mídia. */
+  | { tipo: "palavra_comentario"; palavras: string[]; modo: "contem" | "igual"; qualquer: boolean; posts: "todos" | string[] };
+
+/** A ação de uma regra de DM: a mensagem (ou só marcar). */
+export interface AcaoDeDM {
   texto?: string;
   botoes?: Botao[];
   cartao?: ElementoDeCartao[];
   respostas_rapidas?: RespostaRapida[];
   so_marcar?: true;
 }
+
+/** A ação de uma regra de comentário: a mensagem no privado e/ou de 1 a 5 respostas públicas (uma é sorteada a cada vez). */
+export interface AcaoDeComentario {
+  privado?: AcaoDeDM;
+  publico?: string[];
+}
+
+export type AcaoDaRegra = AcaoDeDM | AcaoDeComentario;
+
+export const ehAcaoDeComentario = (a: AcaoDaRegra): a is AcaoDeComentario => "privado" in a || "publico" in a;
+/** A regra só marca o evento (não responde nada)? Só regra de DM faz isso. */
+export const soMarca = (a: AcaoDaRegra): boolean => !ehAcaoDeComentario(a) && a.so_marcar === true;
 
 export interface TravasDaRegra {
   uma_vez_por_pessoa: boolean;
@@ -77,10 +100,19 @@ export interface RegraDoWorker extends DadosDaRegra {
 // Os esquemas das ferramentas (só a forma; as regras e as frases estão nas funções abaixo)
 
 export const GatilhoSchema = z.looseObject({
-  tipo: z.string().describe('"postback" (toque em ice breaker ou item de menu), "quick_reply" (toque em resposta rápida) ou "palavra_chave_dm" (palavras na DM)'),
+  tipo: z.string().describe('"postback" (toque em ice breaker ou item de menu), "quick_reply" (toque em resposta rápida), "palavra_chave_dm" (palavras na DM) ou "palavra_comentario" (palavras num comentário de post ou reel)'),
   payload: z.string().optional().describe("Só em postback e quick_reply: o payload exato que o toque manda (o mesmo que você pôs no ice breaker, no menu ou na resposta rápida)"),
-  palavras: z.array(z.string()).optional().describe(`Só em palavra_chave_dm: de 1 a ${MAXIMO_DE_PALAVRAS} palavras ou frases. Casa sem acento e sem maiúsculas, palavra inteira`),
-  modo: z.string().optional().describe('Só em palavra_chave_dm: "contem" (padrão: a palavra aparece na mensagem) ou "igual" (a mensagem é só a palavra)'),
+  palavras: z.array(z.string()).optional().describe(`Só em palavra_chave_dm e palavra_comentario: de 1 a ${MAXIMO_DE_PALAVRAS} palavras ou frases. Casa sem acento e sem maiúsculas, palavra inteira`),
+  modo: z.string().optional().describe('Só em palavra_chave_dm e palavra_comentario: "contem" (padrão: a palavra aparece no texto) ou "igual" (o texto é só a palavra)'),
+  qualquer: z.boolean().optional().describe("Só em palavra_comentario: true dispara com QUALQUER comentário (sem `palavras`)"),
+  posts: z.union([z.literal("todos"), z.array(z.string())]).optional().describe(`Só em palavra_comentario: "todos" (padrão) ou a lista de ids dos posts e reels (até ${MAXIMO_DE_POSTS_DO_GATILHO}; ig_listar_midias mostra os ids)`),
+});
+
+const AcaoDoPrivadoSchema = z.looseObject({
+  texto: z.string().optional().describe(`O texto exato da DM (até ${MAXIMO_DO_TEXTO_EM_BYTES} bytes; com botões, até ${MAXIMO_DO_TEXTO_COM_BOTOES} caracteres). Sem {nome} nem {usuario}. Não vale com cartao`),
+  botoes: BotoesSchema.optional().describe("Opcional: de 1 a 3 botões com link, [{titulo, url}] (URL https)"),
+  cartao: CartaoSchema.optional().describe("Opcional: um cartão (ou até 10) no lugar do texto"),
+  respostas_rapidas: RespostasRapidasSchema.optional().describe("Opcional: de 1 a 13 respostas rápidas junto do texto"),
 });
 
 export const AcaoSchema = z.looseObject({
@@ -89,6 +121,8 @@ export const AcaoSchema = z.looseObject({
   cartao: CartaoSchema.optional().describe("Opcional: um cartão (ou até 10, num carrossel) no lugar do texto"),
   respostas_rapidas: RespostasRapidasSchema.optional().describe("Opcional: de 1 a 13 respostas rápidas junto do texto, [{titulo, payload?}]"),
   so_marcar: z.boolean().optional().describe("true: a regra NÃO responde; só marca o evento para o Claude olhar (aparece com para_o_claude em ig_eventos_recebidos). Sem texto, botões, cartão nem respostas rápidas"),
+  privado: AcaoDoPrivadoSchema.optional().describe("Só em gatilho de comentário: a DM que vai no privado a quem comentou (`texto` e, se quiser, `botoes`, `cartao` ou `respostas_rapidas`, como na DM)"),
+  publico: z.array(z.string()).optional().describe(`Só em gatilho de comentário: de 1 a ${MAXIMO_DE_RESPOSTAS_PUBLICAS} textos de resposta pública (até ${MAXIMO_DA_RESPOSTA_PUBLICA} caracteres). O Worker sorteia um a cada vez; {usuario} vira o @ de quem comentou (uma vez por texto)`),
 });
 
 export const TravasSchema = z.looseObject({
@@ -119,7 +153,7 @@ export function normalizarTexto(texto: string): string {
 }
 
 function conferirGatilho(bruto: unknown): Gatilho {
-  if (!ehObjeto(bruto)) throw new Error("Gatilho: mande um objeto com `tipo` (`postback`, `quick_reply` ou `palavra_chave_dm`).");
+  if (!ehObjeto(bruto)) throw new Error("Gatilho: mande um objeto com `tipo` (`postback`, `quick_reply`, `palavra_chave_dm` ou `palavra_comentario`).");
   const tipo = bruto.tipo;
   if (tipo === "postback" || tipo === "quick_reply") {
     const extra = Object.keys(bruto).filter((k) => k !== "tipo" && k !== "payload");
@@ -131,27 +165,61 @@ function conferirGatilho(bruto: unknown): Gatilho {
   if (tipo === "palavra_chave_dm") {
     const extra = Object.keys(bruto).filter((k) => !["tipo", "palavras", "modo"].includes(k));
     if (extra.length > 0) throw new Error(`Gatilho palavra_chave_dm: só tem \`tipo\`, \`palavras\` e \`modo\` (veio ${crases(extra)}).`);
-    if (!Array.isArray(bruto.palavras) || bruto.palavras.length === 0) throw new Error(`Gatilho palavra_chave_dm: mande uma lista de 1 a ${MAXIMO_DE_PALAVRAS} palavras.`);
-    if (bruto.palavras.length > MAXIMO_DE_PALAVRAS) throw new Error(`Gatilho palavra_chave_dm: ${bruto.palavras.length} palavras; o máximo é ${MAXIMO_DE_PALAVRAS}.`);
-    const vistas = new Set<string>();
-    const palavras: string[] = [];
-    for (const [i, p] of bruto.palavras.entries()) {
-      if (typeof p !== "string" || normalizarTexto(p) === "") throw new Error(`Gatilho palavra_chave_dm: a palavra ${i + 1} está vazia (precisa ter letra ou número).`);
-      const limpa = p.trim();
-      if (letras(limpa) > MAXIMO_DA_PALAVRA) throw new Error(`Gatilho palavra_chave_dm: a palavra ${i + 1} tem ${letras(limpa)} caracteres; o máximo é ${MAXIMO_DA_PALAVRA}.`);
-      const chave = normalizarTexto(limpa);
-      if (vistas.has(chave)) throw new Error(`Gatilho palavra_chave_dm: "${limpa}" aparece duas vezes (sem acento e sem maiúsculas é a mesma palavra).`);
-      vistas.add(chave);
-      palavras.push(limpa);
-    }
-    const modo = bruto.modo ?? "contem";
-    if (modo !== "contem" && modo !== "igual") throw new Error("Gatilho palavra_chave_dm: `modo` é `contem` (a palavra aparece na mensagem) ou `igual` (a mensagem é só a palavra).");
-    return { tipo, palavras, modo };
+    return { tipo, palavras: conferirPalavras(bruto.palavras, tipo), modo: conferirModo(bruto.modo, tipo) };
   }
-  throw new Error("Gatilho: `tipo` precisa ser `postback`, `quick_reply` ou `palavra_chave_dm`.");
+  if (tipo === "palavra_comentario") {
+    const extra = Object.keys(bruto).filter((k) => !["tipo", "palavras", "modo", "qualquer", "posts"].includes(k));
+    if (extra.length > 0) throw new Error(`Gatilho palavra_comentario: só tem \`tipo\`, \`palavras\`, \`modo\`, \`qualquer\` e \`posts\` (veio ${crases(extra)}).`);
+    if (bruto.qualquer !== undefined && bruto.qualquer !== null && typeof bruto.qualquer !== "boolean") throw new Error("Gatilho palavra_comentario: `qualquer` é verdadeiro ou falso.");
+    const posts = conferirPosts(bruto.posts);
+    if (bruto.qualquer === true) {
+      if (bruto.palavras !== undefined && bruto.palavras !== null) throw new Error("Gatilho palavra_comentario: com `qualquer: true` não há palavras (qualquer comentário dispara). Tire as `palavras` ou tire o `qualquer`.");
+      if (bruto.modo !== undefined && bruto.modo !== null) throw new Error("Gatilho palavra_comentario: `modo` só vale com `palavras`.");
+      return { tipo, palavras: [], modo: "contem", qualquer: true, posts };
+    }
+    if (bruto.palavras === undefined || bruto.palavras === null) throw new Error("Gatilho palavra_comentario: mande as `palavras` (de 1 a 20) ou `qualquer: true`.");
+    return { tipo, palavras: conferirPalavras(bruto.palavras, tipo), modo: conferirModo(bruto.modo, tipo), qualquer: false, posts };
+  }
+  throw new Error("Gatilho: `tipo` precisa ser `postback`, `quick_reply`, `palavra_chave_dm` ou `palavra_comentario`.");
 }
 
-function conferirAcao(bruta: unknown): AcaoDaRegra {
+function conferirPalavras(bruto: unknown, tipo: string): string[] {
+  if (!Array.isArray(bruto) || bruto.length === 0) throw new Error(`Gatilho ${tipo}: mande uma lista de 1 a ${MAXIMO_DE_PALAVRAS} palavras.`);
+  if (bruto.length > MAXIMO_DE_PALAVRAS) throw new Error(`Gatilho ${tipo}: ${bruto.length} palavras; o máximo é ${MAXIMO_DE_PALAVRAS}.`);
+  const vistas = new Set<string>();
+  const palavras: string[] = [];
+  for (const [i, p] of bruto.entries()) {
+    if (typeof p !== "string" || normalizarTexto(p) === "") throw new Error(`Gatilho ${tipo}: a palavra ${i + 1} está vazia (precisa ter letra ou número).`);
+    const limpa = p.trim();
+    if (letras(limpa) > MAXIMO_DA_PALAVRA) throw new Error(`Gatilho ${tipo}: a palavra ${i + 1} tem ${letras(limpa)} caracteres; o máximo é ${MAXIMO_DA_PALAVRA}.`);
+    const chave = normalizarTexto(limpa);
+    if (vistas.has(chave)) throw new Error(`Gatilho ${tipo}: "${limpa}" aparece duas vezes (sem acento e sem maiúsculas é a mesma palavra).`);
+    vistas.add(chave);
+    palavras.push(limpa);
+  }
+  return palavras;
+}
+
+function conferirModo(bruto: unknown, tipo: string): "contem" | "igual" {
+  const modo = bruto ?? "contem";
+  if (modo !== "contem" && modo !== "igual") throw new Error(`Gatilho ${tipo}: \`modo\` é \`contem\` (a palavra aparece no texto) ou \`igual\` (o texto é só a palavra).`);
+  return modo;
+}
+
+/** `posts`: `"todos"` (padrão) ou a lista de ids dos posts e reels. */
+function conferirPosts(bruto: unknown): "todos" | string[] {
+  if (bruto === undefined || bruto === null || bruto === "todos") return "todos";
+  if (!Array.isArray(bruto) || bruto.length === 0) throw new Error('Gatilho palavra_comentario: `posts` é "todos" ou uma lista com os ids dos posts (ig_listar_midias mostra).');
+  if (bruto.length > MAXIMO_DE_POSTS_DO_GATILHO) throw new Error(`Gatilho palavra_comentario: ${bruto.length} posts; o máximo é ${MAXIMO_DE_POSTS_DO_GATILHO}.`);
+  const lista: string[] = [];
+  for (const id of bruto) {
+    if (typeof id !== "string" || !/^\d{5,30}$/.test(id)) throw new Error("Gatilho palavra_comentario: cada post de `posts` é o id numérico da mídia (só dígitos).");
+    if (!lista.includes(id)) lista.push(id);
+  }
+  return lista;
+}
+
+function conferirAcaoDeDM(bruta: unknown): AcaoDeDM {
   if (!ehObjeto(bruta)) throw new Error("Ação: mande um objeto com `texto` (e, se quiser, `botoes`, `cartao` ou `respostas_rapidas`) ou `so_marcar: true`.");
   const extra = Object.keys(bruta).filter((k) => !["texto", "botoes", "cartao", "respostas_rapidas", "so_marcar"].includes(k));
   if (extra.length > 0) throw new Error(`Ação: campo desconhecido (${crases(extra)}). A ação tem \`texto\`, \`botoes\`, \`cartao\`, \`respostas_rapidas\` ou \`so_marcar\`.`);
@@ -176,6 +244,56 @@ function conferirAcao(bruta: unknown): AcaoDaRegra {
     throw new Error(`Ação: o texto tem ${bytes(texto)} bytes; o limite do Instagram é ${MAXIMO_DO_TEXTO_EM_BYTES}.`);
   }
   return { texto, ...(enfeites.botoes ? { botoes: enfeites.botoes } : {}), ...(enfeites.respostas_rapidas ? { respostas_rapidas: enfeites.respostas_rapidas } : {}) };
+}
+
+/** A ação de uma regra de comentário: `privado` (como a DM, sem marcar) e/ou `publico` (de 1 a 5 respostas). */
+function conferirAcaoDeComentario(bruta: unknown): AcaoDeComentario {
+  const exemplo = "mande `publico` (de 1 a 5 textos de resposta pública) e/ou `privado` (a mensagem no privado, com `texto` e, se quiser, `botoes`, `cartao` ou `respostas_rapidas`).";
+  if (!ehObjeto(bruta)) throw new Error(`Ação: ${exemplo}`);
+  const extra = Object.keys(bruta).filter((k) => !["privado", "publico"].includes(k));
+  if (extra.length > 0) {
+    if (extra.every((k) => ["texto", "botoes", "cartao", "respostas_rapidas", "so_marcar"].includes(k))) throw new Error("Gatilho palavra_comentario: a ação tem `privado` (a mensagem no privado) e/ou `publico` (as respostas públicas), não `texto`.");
+    throw new Error(`Ação do comentário: campo desconhecido (${crases(extra)}). A ação tem \`privado\` e/ou \`publico\`.`);
+  }
+  const temPrivado = bruta.privado !== undefined && bruta.privado !== null;
+  const temPublico = bruta.publico !== undefined && bruta.publico !== null;
+  if (!temPrivado && !temPublico) throw new Error(`Ação: ${exemplo}`);
+  const saida: AcaoDeComentario = {};
+  if (temPrivado) {
+    if (ehObjeto(bruta.privado) && bruta.privado.so_marcar !== undefined) throw new Error("Ação, `privado`: `so_marcar` não existe para comentário. Mande o `texto` da mensagem.");
+    try {
+      saida.privado = conferirAcaoDeDM(bruta.privado);
+    } catch (erro) {
+      throw new Error((erro instanceof Error ? erro.message : String(erro)).replace(/^Ação:/, "Ação, `privado`:"));
+    }
+  }
+  if (temPublico) {
+    const lista = bruta.publico;
+    if (!Array.isArray(lista) || lista.length === 0) throw new Error(`Ação, \`publico\`: mande uma lista de 1 a ${MAXIMO_DE_RESPOSTAS_PUBLICAS} textos de resposta pública.`);
+    if (lista.length > MAXIMO_DE_RESPOSTAS_PUBLICAS) throw new Error(`Ação, \`publico\`: ${lista.length} textos; o máximo é ${MAXIMO_DE_RESPOSTAS_PUBLICAS}.`);
+    saida.publico = lista.map((t, i) => {
+      const onde = `Ação, resposta pública ${i + 1}`;
+      if (typeof t !== "string" || t.trim() === "") throw new Error(`${onde}: o texto está vazio.`);
+      if (letras(t) > MAXIMO_DA_RESPOSTA_PUBLICA) throw new Error(`${onde}: o texto tem ${letras(t)} caracteres; o comentário aceita no máximo ${MAXIMO_DA_RESPOSTA_PUBLICA}.`);
+      if (/\{nome\}/i.test(t)) throw new Error(`${onde}: {nome} não funciona aqui. Use {usuario}, que vira o @ de quem comentou.`);
+      if ((t.match(/\{usuario\}/gi) ?? []).length > 1) throw new Error(`${onde}: {usuario} só pode aparecer uma vez.`);
+      return t;
+    });
+  }
+  return saida;
+}
+
+/** A ação certa para o gatilho: comentário tem `privado`/`publico`; os outros, a mensagem de DM (ou `so_marcar`). */
+function conferirAcao(gatilho: Gatilho, bruta: unknown): AcaoDaRegra {
+  if (gatilho.tipo === "palavra_comentario") return conferirAcaoDeComentario(bruta);
+  if (ehObjeto(bruta) && ("privado" in bruta || "publico" in bruta)) throw new Error("`privado` e `publico` são da regra de comentário (gatilho palavra_comentario). Na regra de DM a ação é o `texto`.");
+  return conferirAcaoDeDM(bruta);
+}
+
+/** Depois da edição, gatilho e ação precisam combinar (a ação de comentário só com o gatilho de comentário). */
+function conferirPar(gatilho: Gatilho, acao: AcaoDaRegra): void {
+  const deComentario = gatilho.tipo === "palavra_comentario";
+  if (deComentario !== ehAcaoDeComentario(acao)) throw new Error(deComentario ? "O gatilho agora é de comentário: mande também a `acao` com `privado` e/ou `publico`." : "O gatilho agora é de DM: mande também a `acao` com o `texto` da mensagem.");
 }
 
 const ISO_COM_FUSO = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(:\d{2}(\.\d+)?)?(Z|[+-]\d{2}:\d{2})$/;
@@ -232,11 +350,12 @@ function conferirNome(bruto: unknown): string {
 /** A regra nova, limpa e com os padrões. Lança a frase em português. */
 export function conferirRegra(entrada: { nome: unknown; ligada?: unknown; gatilho: unknown; acao: unknown; travas?: unknown }, agora: number = Date.now()): DadosDaRegra {
   if (entrada.ligada !== undefined && entrada.ligada !== null && typeof entrada.ligada !== "boolean") throw new Error("`ligada` é verdadeiro ou falso.");
+  const gatilho = conferirGatilho(entrada.gatilho);
   return {
     nome: conferirNome(entrada.nome),
     ligada: entrada.ligada === false ? false : true,
-    gatilho: conferirGatilho(entrada.gatilho),
-    acao: conferirAcao(entrada.acao),
+    gatilho,
+    acao: conferirAcao(gatilho, entrada.acao),
     travas: conferirTravas(entrada.travas, agora),
   };
 }
@@ -257,7 +376,7 @@ export function conferirEdicao(atual: DadosDaRegra, entrada: { nome?: unknown; l
     mudancas.ligada = entrada.ligada;
   }
   if (entrada.gatilho !== undefined) mudancas.gatilho = conferirGatilho(entrada.gatilho);
-  if (entrada.acao !== undefined) mudancas.acao = conferirAcao(entrada.acao);
+  if (entrada.acao !== undefined) mudancas.acao = conferirAcao(mudancas.gatilho ?? atual.gatilho, entrada.acao);
   let travas = atual.travas;
   if (entrada.travas !== undefined) {
     travas = conferirTravas(entrada.travas, agora, atual.travas);
@@ -267,7 +386,9 @@ export function conferirEdicao(atual: DadosDaRegra, entrada: { nome?: unknown; l
   }
   if (Object.keys(mudancas).length === 0) throw new Error("Nada para mudar: mande ao menos um campo (`nome`, `ligada`, `gatilho`, `acao` ou `travas`).");
   const { travas: _t, ...resto } = mudancas;
-  return { mudancas, depois: { nome: atual.nome, ligada: atual.ligada, gatilho: atual.gatilho, acao: atual.acao, ...resto, travas } };
+  const depois: DadosDaRegra = { nome: atual.nome, ligada: atual.ligada, gatilho: atual.gatilho, acao: atual.acao, ...resto, travas };
+  conferirPar(depois.gatilho, depois.acao);
+  return { mudancas, depois };
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -280,15 +401,32 @@ export function fraseDoGatilho(g: Gatilho): string {
   if (g.tipo === "postback") return `alguém toca num ice breaker ou item de menu com o payload ${entreAspas(g.payload)}`;
   if (g.tipo === "quick_reply") return `alguém toca numa resposta rápida com o payload ${entreAspas(g.payload)}`;
   const lista = g.palavras.map(entreAspas).join(", ");
+  if (g.tipo === "palavra_comentario") {
+    const onde = g.posts === "todos" ? "em todos os posts e reels" : `em ${g.posts.length === 1 ? "1 post" : `${g.posts.length} posts`} escolhido${g.posts.length === 1 ? "" : "s"}`;
+    if (g.qualquer) return `alguém comenta qualquer coisa ${onde}`;
+    return g.modo === "igual" ? `alguém comenta só ${lista} ${onde} (sem acento e sem maiúsculas)` : `alguém comenta ${g.palavras.length === 1 ? "a palavra" : "uma destas palavras"} ${lista} ${onde} (palavra inteira, sem acento e sem maiúsculas)`;
+  }
   return g.modo === "igual" ? `alguém manda uma DM que é só ${lista} (sem acento e sem maiúsculas)` : `alguém manda uma DM com ${g.palavras.length === 1 ? "a palavra" : "uma destas palavras"} ${lista} (palavra inteira, sem acento e sem maiúsculas)`;
 }
 
-/** A ação: a mensagem exata e os botões com a URL inteira, ou a marca. */
-export function linhasDaAcao(a: AcaoDaRegra): string[] {
-  if (a.so_marcar) return ["Não responde: só marca a conversa para o Claude olhar."];
+const REGUA = "─────";
+
+function linhasDaMensagem(a: AcaoDeDM, abertura: { texto: string; cartao: string }): string[] {
   const enfeites = linhasDosEnfeites({ ...(a.botoes ? { botoes: a.botoes } : {}), ...(a.cartao ? { cartao: a.cartao } : {}), ...(a.respostas_rapidas ? { respostas_rapidas: a.respostas_rapidas } : {}) });
-  if (a.cartao) return ["Responde com um cartão:", ...enfeites.slice(1)];
-  return ["Responde com esta mensagem, exatamente:", "─────", a.texto ?? "", "─────", ...enfeites];
+  if (a.cartao) return [abertura.cartao, ...enfeites.slice(1)];
+  return [abertura.texto, REGUA, a.texto ?? "", REGUA, ...enfeites];
+}
+
+/** A ação: a mensagem exata e os botões com a URL inteira, ou a marca. Regra de comentário: a resposta pública (todas as variações) e a DM no privado. */
+export function linhasDaAcao(a: AcaoDaRegra): string[] {
+  if (ehAcaoDeComentario(a)) {
+    return [
+      ...(a.publico ? ["Responde em público (a cada vez, uma destas, sorteada; {usuario} vira o @ de quem comentou):", ...a.publico.map((t) => `- ${entreAspas(t)}`)] : []),
+      ...(a.privado ? [...(a.publico ? [""] : []), ...linhasDaMensagem(a.privado, { texto: "Manda no privado, exatamente:", cartao: "Manda no privado um cartão:" })] : []),
+    ];
+  }
+  if (a.so_marcar) return ["Não responde: só marca a conversa para o Claude olhar."];
+  return linhasDaMensagem(a, { texto: "Responde com esta mensagem, exatamente:", cartao: "Responde com um cartão:" });
 }
 
 export function linhasDasTravas(t: TravasDaRegra): string[] {
@@ -300,16 +438,100 @@ export function linhasDasTravas(t: TravasDaRegra): string[] {
   ];
 }
 
+/** As travas da Meta para o privado, em uma linha. */
+export const LINHA_DAS_TRAVAS_DA_META = "Regras da Meta: no privado, uma resposta por comentário, até 7 dias depois dele e até 750 por hora na conta.";
+
+/** Os ids dos posts de um gatilho de comentário, para o dono conferir. */
+const linhaDosPosts = (g: Gatilho): string[] => (g.tipo === "palavra_comentario" && g.posts !== "todos" ? [`Posts: ${g.posts.join(", ")}.`] : []);
+
 /** O corpo do formulário de uma regra: quando, o que responde, as travas. Regra que só marca não responde: sem as travas de resposta (uma por pessoa, por hora). */
 export function blocosDaRegra(r: DadosDaRegra): string[][] {
-  const quando = [`Quando ${fraseDoGatilho(r.gatilho)}:`];
+  const quando = [`Quando ${fraseDoGatilho(r.gatilho)}:`, ...linhaDosPosts(r.gatilho)];
+  if (ehAcaoDeComentario(r.acao)) {
+    return [quando, linhasDaAcao(r.acao), ["Travas:", ...[...(r.acao.privado ? [LINHA_DAS_TRAVAS_DA_META] : []), ...linhasDasTravas(r.travas)].map((l) => `- ${l}`)]];
+  }
   if (!r.acao.so_marcar) return [quando, linhasDaAcao(r.acao), ["Travas:", ...linhasDasTravas(r.travas).map((l) => `- ${l}`)]];
   const limites = [...(r.travas.ate ? [`Vale até ${formatarLocal(r.travas.ate)}.`] : []), ...(r.travas.so_para ? [`Modo teste: só ${r.travas.so_para.length === 1 ? "1 pessoa conta" : `${r.travas.so_para.length} pessoas contam`}.`] : [])];
   return [quando, linhasDaAcao(r.acao), ...(limites.length > 0 ? [["Limites:", ...limites.map((l) => `- ${l}`)]] : [])];
 }
 
 /** O que a regra faz quando dispara, em uma palavra para frases: "responde" ou "marca o evento". */
-export const verboDaRegra = (a: AcaoDaRegra): string => (a.so_marcar ? "marca o evento" : "responde");
+export const verboDaRegra = (a: AcaoDaRegra): string => (soMarca(a) ? "marca o evento" : "responde");
+
+/** A regra em uma frase só, para as listas: quando dispara e o que faz. */
+export function resumoDaRegra(r: { gatilho: Gatilho; acao: AcaoDaRegra }): string {
+  const faz = ehAcaoDeComentario(r.acao)
+    ? [r.acao.publico ? `responde em público (${r.acao.publico.length === 1 ? "1 texto" : `${r.acao.publico.length} variações`})` : null, r.acao.privado ? `manda no privado ${r.acao.privado.cartao ? "um cartão" : entreAspas(corte(r.acao.privado.texto ?? "", 60))}${r.acao.privado.botoes ? ` com ${r.acao.privado.botoes.length === 1 ? "1 botão" : `${r.acao.privado.botoes.length} botões`}` : ""}` : null].filter((x) => x !== null).join(" e ")
+    : soMarca(r.acao)
+      ? "só marca o evento para o Claude olhar"
+      : `responde ${r.acao.cartao ? "com um cartão" : entreAspas(corte(r.acao.texto ?? "", 60))}`;
+  return `Quando ${fraseDoGatilho(r.gatilho)}: ${faz}.`;
+}
+
+const corte = (t: string, max: number): string => (letras(t) > max ? `${[...t].slice(0, max - 1).join("")}…` : t);
+
+// ---------------------------------------------------------------------------------------------
+// O histórico de disparos, em português
+
+/** Por que uma regra que casou não respondeu (o `codigo` de um disparo `pulado`). */
+const MOTIVOS_DO_PULO: Readonly<Record<string, string>> = {
+  ja_respondido: "já respondido",
+  limite_da_regra: "limite por hora da regra",
+  limite_da_conta: "limite por hora da conta",
+  limite_privadas: "limite de 750/h",
+  comentario_de_resposta: "comentário de resposta",
+  comentario_velho: "comentário com mais de 7 dias",
+  comentario_ja_respondido: "comentário já respondido",
+};
+
+export const motivoDoPulo = (codigo: string | null): string => (codigo !== null && MOTIVOS_DO_PULO[codigo] ? MOTIVOS_DO_PULO[codigo]! : (codigo ?? "sem motivo"));
+
+/** O código de um erro (da Meta, de rede ou do Worker) em uma frase. */
+export function fraseDoCodigo(codigo: string): string {
+  if (codigo === "sem_token") return "o Worker está sem o token desta conta";
+  if (codigo === "rede") return "falha de rede";
+  if (codigo === "tempo") return "a Meta demorou demais";
+  if (codigo === "190") return "o token da conta venceu";
+  if (codigo.startsWith("http_")) return `a Meta respondeu ${codigo.slice(5)}`;
+  return `a Meta recusou (código ${codigo})`;
+}
+
+export interface DisparoDoWorker {
+  id: number;
+  regra_id: string;
+  regra_nome: string;
+  conta?: string | null;
+  pessoa: string;
+  quando: string;
+  resultado: "pendente" | "ok" | "erro" | "marcado" | "pulado";
+  codigo: string | null;
+  usuario?: string;
+  comentario_id?: string;
+  privado?: "pendente" | "ok" | "erro";
+  publico?: "pendente" | "ok" | "erro";
+}
+
+/** O disparo em uma frase: "respondeu @maria no privado e em público", "pulou: já respondido", "erro: ...". */
+export function fraseDoDisparo(d: DisparoDoWorker): string {
+  const quem = d.usuario ? `@${d.usuario}` : null;
+  if (d.resultado === "pulado") return `pulado: ${motivoDoPulo(d.codigo)}`;
+  if (d.resultado === "marcado") return "marcou para o Claude olhar";
+  if (d.resultado === "pendente") return "enviando";
+  if (d.privado !== undefined || d.publico !== undefined) {
+    const canais = [d.privado !== undefined ? ["no privado", d.privado] : null, d.publico !== undefined ? ["em público", d.publico] : null].filter((x): x is [string, "pendente" | "ok" | "erro"] => x !== null);
+    const certos = canais.filter(([, r]) => r === "ok").map(([nome]) => nome);
+    const errados = (d.codigo ?? "")
+      .split(",")
+      .filter((x) => x !== "")
+      .map((x) => {
+        const [canal, ...resto] = x.split(":");
+        return `erro ${canal === "privado" ? "no privado" : "em público"}: ${fraseDoCodigo(resto.join(":"))}`;
+      });
+    return [certos.length > 0 ? `respondeu${quem ? ` ${quem}` : ""} ${certos.join(" e ")}` : null, ...errados].filter((x) => x !== null).join("; ");
+  }
+  if (d.resultado === "ok") return "respondeu";
+  return `erro: ${d.codigo ? fraseDoCodigo(d.codigo) : "sem código"}`;
+}
 
 // ---------------------------------------------------------------------------------------------
 // O cliente das rotas de administração do Worker

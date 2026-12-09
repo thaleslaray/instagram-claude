@@ -33,16 +33,21 @@ import {
   type EstadoDoWorker,
   FRASE_WORKER_ANTIGO,
   fraseDoGatilho,
+  fraseDoDisparo,
   GatilhoSchema,
   lerEstadoDoWorker,
+  motivoDoPulo,
   RegraIdSchema,
   resolverContasDaRegra,
   rotulosDeContas,
+  resumoDaRegra,
   rotulosEmTexto,
+  soMarca,
   TravasSchema,
   verboDaRegra,
   webhookParaRegras,
   type DadosDaRegra,
+  type DisparoDoWorker,
   type MudancasDaRegra,
   type RegraDoWorker,
   type WebhookPronto,
@@ -55,6 +60,7 @@ const RegraSchema = z.object({
   gatilho: z.looseObject({ tipo: z.string() }),
   acao: z.looseObject({}),
   travas: z.looseObject({}),
+  resumo: z.string().describe("A regra em uma frase: quando dispara e o que faz"),
   criada_em: z.string(),
   disparos: z.number().int().describe("Quantas vezes a regra já disparou com sucesso (respostas enviadas e marcações)"),
   contas: z.array(z.string()).optional().describe("As contas (@) para as quais a regra vale: só dispara para eventos delas. Ausente: regra de antes das várias contas, vale para qualquer conta"),
@@ -82,7 +88,7 @@ export function registrarRegras(server: McpServer, _base: Contexto): void {
     {
       title: "Listar as regras de resposta automática",
       description:
-        "Lista as regras de resposta automática que o Worker do webhook com fila executa (elas respondem DMs 24 h, com o Mac desligado): cada regra com `id`, `nome`, se está `ligada`, as `contas` para as quais vale, o `gatilho` (toque com payload exato, ou palavras na DM), a `acao` (o texto exato, botões, cartão, respostas rápidas, ou só marcar), as `travas` (uma vez por pessoa, por hora, validade, só para quem) e quantas vezes já disparou. " +
+        "Lista as regras de resposta automática que o Worker do webhook com fila executa (elas respondem DMs 24 h, com o Mac desligado): cada regra com `id`, `nome`, se está `ligada`, as `contas` para as quais vale, o `gatilho` (toque com payload exato, palavras na DM ou palavras num comentário), a `acao` (o texto exato, botões, cartão, respostas rápidas, ou só marcar; na regra de comentário, a mensagem no `privado` e as respostas `publico`), um `resumo` em uma frase, as `travas` (uma vez por pessoa, por hora, validade, só para quem) e quantas vezes já disparou. " +
         "Com `conta` (o @, o ID ou o nome do cliente), só as regras dessa conta; sem ela, as de todas. " +
         "Traz também se as regras estão `pausado` (todas) ou `contas_pausadas`, e o estado do Worker: o que ele tem de cada conta (se tem o token dela, quantas regras, quantas respostas na última hora) e o último problema. Leitura livre, sem formulário. " +
         "Só funciona com o webhook com fila ligado (endereço e token na configuração da extensão); sem ele a resposta diz como ligar. " +
@@ -141,7 +147,7 @@ export function registrarRegras(server: McpServer, _base: Contexto): void {
         configurado: true,
         pausado: lista.pausado,
         ...(pausadas.length > 0 ? { contas_pausadas: pausadas } : {}),
-        regras: regras.map((r) => ({ ...r, ...(r.contas ? { contas: r.contas.map((id) => contasEmTexto(ctx, [id])) } : {}) })),
+        regras: regras.map((r) => ({ ...r, resumo: resumoDaRegra(r), ...(r.contas ? { contas: r.contas.map((id) => contasEmTexto(ctx, [id])) } : {}) })),
         total: regras.length,
         administracao_configurada: web.admin !== undefined,
         worker: {
@@ -170,7 +176,7 @@ export function registrarRegras(server: McpServer, _base: Contexto): void {
     {
       title: "Histórico dos disparos das regras",
       description:
-        "Lê o histórico do que as regras de resposta automática fizeram: para cada disparo, a regra, a `conta` (@) que recebeu, `quem` (o IGSID), `quando` (ISO UTC) e o `resultado` (`ok` enviou, `erro` com o `codigo` da Meta ou `sem_token`, `marcado` quando a regra só marcou). Nunca traz o texto da DM de quem escreveu. " +
+        "Lê o histórico do que as regras de resposta automática fizeram: para cada disparo, a regra, a `conta` (@) que recebeu, `quem` (o IGSID), `quando` (ISO UTC) e o `resultado` (`ok` enviou, `erro` com o `codigo` da Meta ou `sem_token`, `marcado` quando a regra só marcou, `pulado` quando a regra casou mas uma trava segurou, com o `motivo`). Cada disparo traz uma `frase` pronta em português (\"respondeu @maria no privado e em público\", \"pulado: já respondido\"). Nos disparos de comentário vêm também o `usuario` (@ de quem comentou), o `comentario_id` e como saiu cada resposta (`privado` e `publico`). Nunca traz o texto da DM nem do comentário. " +
         "Com `conta` (o @, o ID ou o nome do cliente), só os disparos dessa conta; sem ela, os de todas. " +
         "`depois_de` é o id do último disparo já visto (padrão 0, do começo); `limite` vai de 1 a 100 (padrão 50); se `tem_mais` vier true, chame de novo com `proximo`. O histórico fica 30 dias. Leitura livre, sem formulário. " +
         'Exemplos: "a regra do preço respondeu hoje?", "deu algum erro nas respostas automáticas do @loja?".',
@@ -189,8 +195,14 @@ export function registrarRegras(server: McpServer, _base: Contexto): void {
             conta: z.string().optional().describe("A conta (@) que recebeu o evento. Ausente nos disparos de antes das várias contas"),
             quem: z.string().describe("O IGSID de quem recebeu"),
             quando: z.string(),
-            resultado: z.enum(["pendente", "ok", "erro", "marcado"]),
-            codigo: z.string().optional().describe("Em `erro`: o código da Meta (551, 100/2534014...), `rede`, `tempo` ou `sem_token`"),
+            resultado: z.enum(["pendente", "ok", "erro", "marcado", "pulado"]),
+            frase: z.string().describe("O que aconteceu, em português: \"respondeu @maria no privado e em público\", \"pulado: já respondido\", \"erro no privado: ...\""),
+            codigo: z.string().optional().describe("Em `erro`: o código da Meta (551, 100/2534014...), `rede`, `tempo` ou `sem_token`; nas regras de comentário, com o canal na frente (`privado:10/2534022`)"),
+            motivo: z.string().optional().describe("Em `pulado`: por que a regra não respondeu (já respondido, comentário de resposta, limite de 750/h...)"),
+            usuario: z.string().optional().describe("Regras de comentário: o @ de quem comentou"),
+            comentario_id: z.string().optional().describe("Regras de comentário: o id do comentário"),
+            privado: z.enum(["pendente", "ok", "erro"]).optional().describe("Regras de comentário: como saiu a resposta no privado"),
+            publico: z.enum(["pendente", "ok", "erro"]).optional().describe("Regras de comentário: como saiu a resposta pública"),
           }),
         ),
         total: z.number().int(),
@@ -209,7 +221,7 @@ export function registrarRegras(server: McpServer, _base: Contexto): void {
       // Com várias contas, o filtro precisa de um Worker que o entenda: um de antes devolveria tudo sem avisar.
       if (filtro && ctx.contas.contas.length > 1 && (await lerEstadoDoWorker(web, opcoes(ctx, mcp.mcpReq.signal))).multicontas !== true) throw new Error(FRASE_WORKER_ANTIGO);
       const consulta = new URLSearchParams({ after: String(args.depois_de), limite: String(args.limite), ...(filtro && ctx.contas.contas.length > 1 ? { conta: filtro.id } : {}) });
-      const r = await chamarAdmin<{ disparos: Array<{ id: number; regra_id: string; regra_nome: string; conta?: string | null; pessoa: string; quando: string; resultado: "pendente" | "ok" | "erro" | "marcado"; codigo: string | null }>; cursor: number; tem_mais: boolean }>(
+      const r = await chamarAdmin<{ disparos: DisparoDoWorker[]; cursor: number; tem_mais: boolean }>(
         web,
         { metodo: "GET", caminho: `/disparos?${consulta}` },
         opcoes(ctx, mcp.mcpReq.signal),
@@ -223,7 +235,13 @@ export function registrarRegras(server: McpServer, _base: Contexto): void {
         quem: d.pessoa,
         quando: d.quando,
         resultado: d.resultado,
-        ...(d.codigo ? { codigo: d.codigo } : {}),
+        frase: fraseDoDisparo(d),
+        ...(d.codigo && d.resultado !== "pulado" ? { codigo: d.codigo } : {}),
+        ...(d.resultado === "pulado" ? { motivo: motivoDoPulo(d.codigo) } : {}),
+        ...(d.usuario ? { usuario: d.usuario } : {}),
+        ...(d.comentario_id ? { comentario_id: d.comentario_id } : {}),
+        ...(d.privado ? { privado: d.privado } : {}),
+        ...(d.publico ? { publico: d.publico } : {}),
       }));
       return respostaJson({
         configurado: true,
@@ -245,11 +263,11 @@ export function registrarRegras(server: McpServer, _base: Contexto): void {
       title: "Criar uma regra de resposta automática",
       description:
         "Cria uma regra que o Worker do webhook com fila executa sozinho, 24 h por dia, mesmo com o Mac desligado. `contas`: para quais contas a regra vale (o @, o ID ou o nome do cliente; um cliente com várias contas vale por todas elas); a regra só dispara para eventos dessas contas. Com mais de uma conta conectada, `contas` é obrigatório; com uma só, é ela. Cada conta aceita até 50 regras. " +
-        "`gatilho`: `{tipo: \"postback\", payload}` (toque em ice breaker ou item de menu), `{tipo: \"quick_reply\", payload}` (toque em resposta rápida) ou `{tipo: \"palavra_chave_dm\", palavras: [...], modo?: \"contem\" | \"igual\"}` (a palavra inteira na DM, sem acento e sem maiúsculas; `contem` é o padrão). " +
-        "`acao`: `{texto, botoes?}` (botões com link, até 3), `{cartao}`, `{texto, respostas_rapidas}` ou `{so_marcar: true}` (não responde; só marca o evento para você olhar). O texto vai exatamente como escrito, sem {nome}. Os mesmos limites de ig_responder_dm. " +
+        "`gatilho`: `{tipo: \"postback\", payload}` (toque em ice breaker ou item de menu), `{tipo: \"quick_reply\", payload}` (toque em resposta rápida) `{tipo: \"palavra_chave_dm\", palavras: [...], modo?: \"contem\" | \"igual\"}` (a palavra inteira na DM, sem acento e sem maiúsculas; `contem` é o padrão) ou `{tipo: \"palavra_comentario\", palavras: [...], modo?, qualquer?, posts?}` (comentário num post ou reel: as palavras, ou `qualquer: true` para qualquer comentário; `posts` é \"todos\" (padrão) ou a lista de ids dos posts e reels). " +
+        "`acao`: `{texto, botoes?}` (botões com link, até 3), `{cartao}`, `{texto, respostas_rapidas}` ou `{so_marcar: true}` (não responde; só marca o evento para você olhar). O texto vai exatamente como escrito, sem {nome}. Os mesmos limites de ig_responder_dm. Com o gatilho de comentário a ação é outra: `{privado?, publico?}`, com ao menos uma. `privado` é a DM que vai no privado a quem comentou (`{texto, botoes?}`, `{cartao}` ou `{texto, respostas_rapidas}`, como acima) e `publico` é uma lista de 1 a 5 textos de resposta pública, dos quais o Worker sorteia um a cada vez (`{usuario}` vira o @ de quem comentou, uma vez por texto). " +
         "`travas` (opcional): `uma_vez_por_pessoa` (padrão desligada: responde toda vez; ligada, responde uma vez só a cada pessoa), `por_hora` (padrão 30, até 200), `ate` (validade com fuso) e `so_para` (lista de IGSIDs: modo teste, só eles recebem). O Worker ainda limita 100 respostas por hora POR CONTA, só responde a quem escreveu nas últimas 24 h e nunca à própria conta. `ligada` (padrão true). " +
-        "Comentário não é gatilho nesta versão. Pede o sim do dono da conta no formulário do app, onde ele vê as contas, o gatilho, a mensagem exata, os botões com o endereço inteiro e as travas, e SÓ cria depois dele. Só existe na aba Code: na conversa comum não aparece e responde \"Bloqueado\". Precisa do segredo de administração do webhook e, com várias contas, dos tokens já enviados ao Worker (ig_enviar_token_ao_webhook). " +
-        'Exemplo: "quando alguém mandar \'preço\' na DM do @loja, responde com o link da loja".',
+        "No comentário valem as regras da Meta, sempre: uma resposta no privado por comentário, até 7 dias depois dele, 750 por hora por conta; comentário que é resposta a outro comentário e comentário da própria conta nunca disparam, e um comentário dispara no máximo uma regra (a primeira). O app da Meta precisa assinar o campo `comments` do webhook (além de `messages`). Pede o sim do dono da conta no formulário do app, onde ele vê as contas, o gatilho, a mensagem exata, os botões com o endereço inteiro e as travas, e SÓ cria depois dele. Só existe na aba Code: na conversa comum não aparece e responde \"Bloqueado\". Precisa do segredo de administração do webhook e, com várias contas, dos tokens já enviados ao Worker (ig_enviar_token_ao_webhook). " +
+        'Exemplos: "quando alguém mandar \'preço\' na DM do @loja, responde com o link da loja"; "quem comentar EU QUERO no reel recebe o link no privado e uma resposta pública" (gatilho palavra_comentario com palavras [\"eu quero\"], posts [id do reel], acao {privado: {texto, botoes: [{titulo, url}]}, publico: [\"Te mandei no privado, {usuario}!\"]}).',
       inputSchema: z.strictObject({
         nome: z.string().describe("Nome da regra, para você reconhecer (até 80 caracteres)"),
         contas: z.array(z.string().max(100)).max(50).optional().describe(DESCRICAO_DAS_CONTAS),
@@ -275,7 +293,7 @@ export function registrarRegras(server: McpServer, _base: Contexto): void {
         botao: "Criar",
         formulario: {
           blocos: [[`Criar a regra "${dados.nome}" para ${quais}${dados.ligada ? "" : " (nasce DESLIGADA)"}.`], ...blocosDaRegra(dados)],
-          avisos: dados.ligada ? [dados.acao.so_marcar ? "A regra marca o evento sozinha, a qualquer hora, mesmo com o seu computador desligado." : "A regra responde sozinha, a qualquer hora, mesmo com o seu computador desligado."] : [],
+          avisos: dados.ligada ? [soMarca(dados.acao) ? "A regra marca o evento sozinha, a qualquer hora, mesmo com o seu computador desligado." : "A regra responde sozinha, a qualquer hora, mesmo com o seu computador desligado."] : [],
           campo: "Criar regra",
         },
       });

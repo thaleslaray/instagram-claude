@@ -356,8 +356,8 @@ export function gravarCursorDaConta(caminho: string, url: string, conta: string,
 // ---------------------------------------------------------------------------------------------
 // Cliente: puxa os eventos do Worker
 
-export type TipoDeEventoRecebido = "postback" | "quick_reply" | "mensagem" | "referral" | "outro";
-const TIPOS = new Set<string>(["postback", "quick_reply", "mensagem", "referral", "outro"]);
+export type TipoDeEventoRecebido = "postback" | "quick_reply" | "mensagem" | "referral" | "comentario" | "outro";
+const TIPOS = new Set<string>(["postback", "quick_reply", "mensagem", "referral", "comentario", "outro"]);
 
 export interface EventoRecebido {
   id: number;
@@ -373,6 +373,8 @@ export interface EventoRecebido {
   respondido_por_regra: string | null;
   /** 0.12.0: uma regra `so_marcar` marcou este evento para o Claude olhar. */
   para_o_claude: boolean;
+  /** Só nos eventos `comentario` (campo `comments` do webhook): o comentário, o post, de quem, e se é resposta a outro comentário. */
+  comentario: { id: string; midia_id: string | null; midia_tipo: string | null; parent_id: string | null; usuario: string | null } | null;
 }
 
 export interface RespostaDoPull {
@@ -398,6 +400,8 @@ function lerEvento(bruto: unknown): EventoRecebido | null {
   const e = bruto as Record<string, unknown>;
   if (typeof e.id !== "number" || !Number.isInteger(e.id) || e.id < 1 || typeof e.tipo !== "string") return null;
   const r = typeof e.referral === "object" && e.referral !== null ? (e.referral as Record<string, unknown>) : null;
+  const c = typeof e.comentario === "object" && e.comentario !== null ? (e.comentario as Record<string, unknown>) : null;
+  const idDoComentario = c ? textoOuNulo(c.id) : null;
   return {
     id: e.id,
     tipo: (TIPOS.has(e.tipo) ? e.tipo : "outro") as TipoDeEventoRecebido,
@@ -410,6 +414,7 @@ function lerEvento(bruto: unknown): EventoRecebido | null {
     referral: r ? { ref: textoOuNulo(r.ref), source: textoOuNulo(r.source), type: textoOuNulo(r.type), ad_id: textoOuNulo(r.ad_id) } : null,
     respondido_por_regra: textoOuNulo(e.respondido_por_regra),
     para_o_claude: e.para_o_claude === true,
+    comentario: c && idDoComentario ? { id: idDoComentario, midia_id: textoOuNulo(c.midia_id), midia_tipo: textoOuNulo(c.midia_tipo), parent_id: textoOuNulo(c.parent_id), usuario: textoOuNulo(c.usuario) } : null,
   };
 }
 

@@ -887,7 +887,7 @@ describe("0.12.0: as ferramentas das regras (Worker de verdade em memória)", ()
       for (const n of [1, 2, 3]) await mandarEvento(evento("texto", `meu cpf 123.456.789-00 qual o preço ${n}`, `mid.${n}`));
       const h = resultadoDe(await chamar(c, "ig_disparos_das_regras"));
       assert.equal(h.total, 3);
-      assert.deepEqual(Object.keys(h.disparos[0]).sort(), ["id", "quando", "quando_local", "quem", "regra", "regra_id", "resultado"]);
+      assert.deepEqual(Object.keys(h.disparos[0]).sort(), ["frase", "id", "quando", "quando_local", "quem", "regra", "regra_id", "resultado"]);
       assert.equal(h.disparos[0].regra_id, id);
       assert.equal(h.disparos[0].regra, "Preço");
       assert.equal(h.disparos[0].quem, PESSOA);
