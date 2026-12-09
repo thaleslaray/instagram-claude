@@ -47,6 +47,16 @@ export interface Acao {
   so_marcar?: true;
 }
 
+/** A ação de uma regra de comentário: a mensagem no privado e/ou de 1 a 5 respostas públicas (uma é sorteada a cada vez). */
+export interface AcaoDeComentario {
+  privado?: Acao;
+  publico?: string[];
+}
+
+export const MAXIMO_DE_RESPOSTAS_PUBLICAS = 5;
+/** O comentário do Instagram aceita até 2.200 caracteres. */
+export const MAXIMO_DA_RESPOSTA_PUBLICA = 2_200;
+
 const letras = (t: string): number => [...t].length;
 const bytes = (t: string): number => new TextEncoder().encode(t).length;
 const ehObjeto = (v: unknown): v is Record<string, unknown> => typeof v === "object" && v !== null && !Array.isArray(v);
@@ -199,6 +209,42 @@ export function normalizarAcao(bruta: unknown, onde = "Ação"): Acao {
   }
   return { texto, ...(botoes ? { botoes } : {}), ...(rapidas ? { respostas_rapidas: rapidas } : {}) };
 }
+
+/** Dá para ver se a ação é a de comentário (`privado` e/ou `publico`) ou a de DM. */
+export const ehAcaoDeComentario = (acao: Acao | AcaoDeComentario): acao is AcaoDeComentario => "privado" in acao || "publico" in acao;
+
+/** A ação de uma regra de comentário. Lança `ErroDeRegra`. */
+export function normalizarAcaoDeComentario(bruta: unknown): AcaoDeComentario {
+  const exemplo = "mande `publico` (de 1 a 5 textos de resposta pública) e/ou `privado` (a mensagem no privado, com `texto` e, se quiser, `botoes`, `cartao` ou `respostas_rapidas`).";
+  if (!ehObjeto(bruta)) throw new ErroDeRegra(`Ação: ${exemplo}`);
+  const extra = chaves(bruta, ["privado", "publico"]);
+  if (extra.length > 0) throw new ErroDeRegra(`Ação do comentário: campo desconhecido (${crases(extra)}). A ação tem \`privado\` e/ou \`publico\`.`);
+  const temPrivado = bruta.privado !== undefined && bruta.privado !== null;
+  const temPublico = bruta.publico !== undefined && bruta.publico !== null;
+  if (!temPrivado && !temPublico) throw new ErroDeRegra(`Ação: ${exemplo}`);
+  const saida: AcaoDeComentario = {};
+  if (temPrivado) {
+    if (ehObjeto(bruta.privado) && bruta.privado.so_marcar !== undefined) throw new ErroDeRegra("Ação, `privado`: `so_marcar` não existe para comentário. Mande o `texto` da mensagem.");
+    saida.privado = normalizarAcao(bruta.privado, "Ação, `privado`");
+  }
+  if (temPublico) {
+    const lista = bruta.publico;
+    if (!Array.isArray(lista) || lista.length === 0) throw new ErroDeRegra(`Ação, \`publico\`: mande uma lista de 1 a ${MAXIMO_DE_RESPOSTAS_PUBLICAS} textos de resposta pública.`);
+    if (lista.length > MAXIMO_DE_RESPOSTAS_PUBLICAS) throw new ErroDeRegra(`Ação, \`publico\`: ${lista.length} textos; o máximo é ${MAXIMO_DE_RESPOSTAS_PUBLICAS}.`);
+    saida.publico = lista.map((t, i) => {
+      const onde = `Ação, resposta pública ${i + 1}`;
+      if (typeof t !== "string" || t.trim() === "") throw new ErroDeRegra(`${onde}: o texto está vazio.`);
+      if (letras(t) > MAXIMO_DA_RESPOSTA_PUBLICA) throw new ErroDeRegra(`${onde}: o texto tem ${letras(t)} caracteres; o comentário aceita no máximo ${MAXIMO_DA_RESPOSTA_PUBLICA}.`);
+      if (/\{nome\}/i.test(t)) throw new ErroDeRegra(`${onde}: {nome} não funciona aqui. Use {usuario}, que vira o @ de quem comentou.`);
+      if ((t.match(/\{usuario\}/gi) ?? []).length > 1) throw new ErroDeRegra(`${onde}: {usuario} só pode aparecer uma vez.`);
+      return t;
+    });
+  }
+  return saida;
+}
+
+/** O texto da resposta pública: `{usuario}` vira o @ de quem comentou (sem o @ dele, "você"). */
+export const montarRespostaPublica = (texto: string, usuario: string | null): string => texto.replace(/\{usuario\}/i, usuario ? `@${usuario}` : "você");
 
 // ---- o que a Meta recebe ----
 

@@ -2,7 +2,8 @@
 // DECISÃO (quem dispara o quê, com as travas), que roda inteira dentro do Durable Object para ser atômica: dois eventos ao mesmo
 // tempo nunca passam do limite nem repetem a resposta "uma vez por pessoa". O envio à Meta é do Worker (motor.ts).
 
-import { type ContasDoWorker, JANELA_DE_24H_MS, LIMITE_GLOBAL_PADRAO, MAXIMO_DE_REGRAS, type DadosDaRegra, gatilhoCasa, type Regra } from "./regra.ts";
+import { ehAcaoDeComentario } from "./mensagem.ts";
+import { type ContasDoWorker, JANELA_DE_24H_MS, JANELA_DO_COMENTARIO_MS, LIMITE_GLOBAL_PADRAO, MAXIMO_DE_REGRAS, PRIVADAS_POR_HORA_DA_META, type DadosDaRegra, gatilhoCasa, type Regra } from "./regra.ts";
 import type { NovoEvento, Sql } from "./tipos.ts";
 
 const UMA_HORA_MS = 60 * 60 * 1000;
@@ -11,7 +12,13 @@ const PENDENTE_VELHA_MS = 15 * 60 * 1000;
 const CINCO_MINUTOS_MS = 5 * 60 * 1000;
 const TRINTA_DIAS_MS = 30 * 24 * 60 * 60 * 1000;
 
-export type ResultadoDeDisparo = "pendente" | "ok" | "erro" | "marcado";
+export type ResultadoDeDisparo = "pendente" | "ok" | "erro" | "marcado" | "pulado";
+
+/** Por que uma regra que casou não respondeu (vai em `codigo` quando o resultado é `pulado`). */
+export type MotivoDoPulo = "ja_respondido" | "limite_da_regra" | "limite_da_conta" | "limite_privadas" | "comentario_de_resposta" | "comentario_velho" | "comentario_ja_respondido";
+
+/** Como saiu cada resposta de um comentário (null: a regra não tem essa resposta). */
+export type SaidaDoCanal = "pendente" | "ok" | "erro" | null;
 
 export interface Disparo {
   id: number;
@@ -23,6 +30,11 @@ export interface Disparo {
   quando: string;
   resultado: ResultadoDeDisparo;
   codigo: string | null;
+  /** Só nas regras de comentário: o @ de quem comentou, o comentário e como saiu cada resposta. */
+  usuario?: string;
+  comentario_id?: string;
+  privado?: Exclude<SaidaDoCanal, null>;
+  publico?: Exclude<SaidaDoCanal, null>;
 }
 
 /** O que a decisão manda o Worker fazer: mandar a mensagem da regra à pessoa (a reserva já está gravada). */
@@ -30,6 +42,8 @@ export interface EnvioDecidido {
   disparo_id: number;
   regra: Regra;
   pessoa: string;
+  /** Só nas regras de comentário: o comentário a responder e o @ de quem comentou. */
+  comentario?: { id: string; usuario: string | null };
 }
 
 export interface Decisao {
@@ -56,6 +70,19 @@ export interface ContaDoWorker {
 export interface TokenParaGravar {
   blob: string;
   contas: Array<{ id: string; arroba: string | null }>;
+}
+
+/** O resultado de uma resposta de comentário (privada ou pública). */
+export interface ResultadoDoCanal {
+  ok: boolean;
+  codigo: string | null;
+}
+
+interface ExtraDoDisparo {
+  usuario?: string | null;
+  comentario_id?: string;
+  privado?: SaidaDoCanal;
+  publico?: SaidaDoCanal;
 }
 
 const texto = (v: unknown): string | null => (typeof v === "string" ? v : null);
@@ -85,11 +112,15 @@ export class RepositorioDeRegras {
     sql.exec("CREATE TABLE IF NOT EXISTS tokens(posicao INTEGER PRIMARY KEY, blob TEXT NOT NULL, gravado_em INTEGER NOT NULL)");
     sql.exec("CREATE TABLE IF NOT EXISTS contas_do_token(conta_id TEXT PRIMARY KEY, arroba TEXT, token INTEGER NOT NULL, ordem INTEGER NOT NULL)");
     // A tabela de disparos já existe no ar: a coluna da conta entra por ALTER (a segunda vez dá "coluna duplicada", que é o esperado).
-    try {
-      sql.exec("ALTER TABLE disparos ADD COLUMN conta_id TEXT");
-    } catch {
-      // já tem a coluna
+    // Comentário vira DM: o @ de quem comentou, o id do comentário e como saiu cada resposta (privado e público). Mesma regra: ALTER.
+    for (const coluna of ["conta_id", "usuario", "comentario_id", "privado", "publico"]) {
+      try {
+        sql.exec(`ALTER TABLE disparos ADD COLUMN ${coluna} TEXT`);
+      } catch {
+        // já tem a coluna
+      }
     }
+    sql.exec("CREATE INDEX IF NOT EXISTS disparos_comentario ON disparos(comentario_id)");
   }
 
   // ---- regras ----
@@ -347,27 +378,50 @@ export class RepositorioDeRegras {
     return Number(l[0]?.n ?? 0) > 0;
   }
 
-  #reservar(regra: Regra, evento: number, pessoa: string, resultado: ResultadoDeDisparo, codigo: string | null, agora: number, conta: string): number {
-    this.#sql.exec("INSERT INTO disparos(regra_id, regra_nome, pessoa, evento_id, quando, resultado, codigo, conta_id) VALUES(?,?,?,?,?,?,?,?)", regra.id, regra.nome, pessoa, evento, agora, resultado, codigo, conta);
+  /** O comentário já recebeu resposta (ou tem uma saindo agora)? A Meta só aceita UMA resposta no privado por comentário. */
+  #comentarioRespondido(comentarioId: string, agora: number): boolean {
+    const l = this.#sql
+      .exec("SELECT COUNT(*) AS n FROM disparos WHERE comentario_id = ? AND (privado = 'ok' OR publico = 'ok' OR (resultado = 'pendente' AND quando > ?))", comentarioId, agora - PENDENTE_VELHA_MS)
+      .toArray();
+    return Number(l[0]?.n ?? 0) > 0;
+  }
+
+  /** Respostas no privado desta conta na última hora (a Meta aceita 750). Conta o que saiu ou está saindo, não o que foi pulado. */
+  #privadasNaHora(conta: string, agora: number): number {
+    const l = this.#sql.exec("SELECT COUNT(*) AS n FROM disparos WHERE conta_id = ? AND quando > ? AND privado IS NOT NULL", conta, agora - UMA_HORA_MS).toArray();
+    return Number(l[0]?.n ?? 0);
+  }
+
+  #reservar(regra: Regra, evento: number, pessoa: string, resultado: ResultadoDeDisparo, codigo: string | null, agora: number, conta: string, extra: ExtraDoDisparo = {}): number {
+    this.#sql.exec(
+      "INSERT INTO disparos(regra_id, regra_nome, pessoa, evento_id, quando, resultado, codigo, conta_id, usuario, comentario_id, privado, publico) VALUES(?,?,?,?,?,?,?,?,?,?,?,?)",
+      regra.id, regra.nome, pessoa, evento, agora, resultado, codigo, conta, extra.usuario ?? null, extra.comentario_id ?? null, extra.privado ?? null, extra.publico ?? null,
+    );
     return Number(this.#sql.exec("SELECT last_insert_rowid() AS id").toArray()[0]?.id);
   }
 
   /**
    * Decide o que o evento dispara. Regras (todas precisam passar): não é a própria conta nem vazio; o evento é de agora (no
-   * máximo 24 h, a janela de resposta da Meta); não está pausado; a regra está ligada, casa o gatilho, não venceu (`ate`), a
+   * máximo 24 h, a janela de resposta da Meta; comentário: 7 dias); não está pausado; a regra está ligada, casa o gatilho, não venceu (`ate`), a
    * pessoa está em `so_para` (se houver), ainda não foi respondida (se `uma_vez_por_pessoa`) e há limite por hora na regra e no
    * total. No máximo UMA mensagem sai por evento (a primeira regra, na ordem de criação, que passar); as regras `so_marcar`
    * valem todas. `podeEnviar` false (sem token): a regra que responderia fica registrada como erro `sem_token`, sem tentar.
+   * Regra que casou e foi segurada por uma trava fica registrada como `pulado`, com o motivo.
+   * Comentário: não responde a comentário de resposta, nem a mais de 7 dias, nem a comentário já respondido, nem passa de 750
+   * respostas no privado por hora na conta (as travas da Meta, sempre).
    */
   decidir(evento: NovoEvento & { id: number }, agora: number, podeEnviar: boolean, limiteGlobal: number = LIMITE_GLOBAL_PADRAO): Decisao {
     const vazia: Decisao = { envios: [], marcados: 0, seguradas: 0 };
     const pessoa = evento.sender_id;
+    const comentario = evento.tipo === "comentario" ? evento.comentario : undefined;
     if (pessoa === "" || pessoa === evento.recipient_id) return vazia;
-    if (!Number.isFinite(evento.timestamp) || agora - evento.timestamp > JANELA_DE_24H_MS) return vazia;
+    if (!Number.isFinite(evento.timestamp)) return vazia;
+    if (evento.tipo !== "comentario" && agora - evento.timestamp > JANELA_DE_24H_MS) return vazia;
     const conta = evento.recipient_id;
     if (this.pausadaDaConta(conta)) return vazia;
 
     const decisao: Decisao = { envios: [], marcados: 0, seguradas: 0 };
+    const extraDoComentario: ExtraDoDisparo = comentario ? { comentario_id: comentario.id, usuario: comentario.usuario } : {};
     let jaMandou = false;
     for (const regra of this.listar()) {
       if (!regra.ligada || !gatilhoCasa(regra.gatilho, evento)) continue;
@@ -376,21 +430,41 @@ export class RepositorioDeRegras {
       const t = regra.travas;
       if (t.ate !== null && agora > Date.parse(t.ate)) continue;
       if (t.so_para !== null && !t.so_para.includes(pessoa)) continue;
-      const marcar = regra.acao.so_marcar === true;
+      const marcar = !ehAcaoDeComentario(regra.acao) && regra.acao.so_marcar === true;
       if (!marcar && jaMandou) continue;
-      const segurar = (): void => {
+      const pular = (motivo: MotivoDoPulo): void => {
+        this.#reservar(regra, evento.id, pessoa, "pulado", motivo, agora, conta, extraDoComentario);
         decisao.seguradas++;
       };
+      if (comentario !== undefined) {
+        if (comentario.parent_id !== null) {
+          pular("comentario_de_resposta");
+          continue;
+        }
+        if (agora - evento.timestamp > JANELA_DO_COMENTARIO_MS) {
+          pular("comentario_velho");
+          continue;
+        }
+        if (this.#comentarioRespondido(comentario.id, agora)) {
+          pular("comentario_ja_respondido");
+          continue;
+        }
+      }
       if (t.uma_vez_por_pessoa && this.#jaRespondeu(regra.id, pessoa, agora)) {
-        segurar();
+        pular("ja_respondido");
         continue;
       }
       if (this.#contaDaHora(agora, regra.id) >= t.por_hora) {
-        segurar();
+        pular("limite_da_regra");
+        continue;
+      }
+      const acaoDeComentario = ehAcaoDeComentario(regra.acao) ? regra.acao : null;
+      if (acaoDeComentario?.privado !== undefined && this.#privadasNaHora(conta, agora) >= PRIVADAS_POR_HORA_DA_META) {
+        pular("limite_privadas");
         continue;
       }
       if (!marcar && this.#contaDaHora(agora, undefined, conta) >= limiteGlobal) {
-        segurar();
+        pular("limite_da_conta");
         continue;
       }
       if (marcar) {
@@ -398,11 +472,17 @@ export class RepositorioDeRegras {
         this.#sql.exec("INSERT INTO evento_marcas(evento_id, regra_id, para_o_claude) VALUES(?,NULL,1) ON CONFLICT(evento_id) DO UPDATE SET para_o_claude = 1", evento.id);
         decisao.marcados++;
       } else if (!podeEnviar) {
-        this.#reservar(regra, evento.id, pessoa, "erro", "sem_token", agora, conta);
+        this.#reservar(regra, evento.id, pessoa, "erro", "sem_token", agora, conta, extraDoComentario);
         this.registrarProblema("sem_token", agora);
         jaMandou = true;
       } else {
-        decisao.envios.push({ disparo_id: this.#reservar(regra, evento.id, pessoa, "pendente", null, agora, conta), regra, pessoa });
+        const extra: ExtraDoDisparo = acaoDeComentario ? { ...extraDoComentario, privado: acaoDeComentario.privado ? "pendente" : null, publico: acaoDeComentario.publico ? "pendente" : null } : extraDoComentario;
+        decisao.envios.push({
+          disparo_id: this.#reservar(regra, evento.id, pessoa, "pendente", null, agora, conta, extra),
+          regra,
+          pessoa,
+          ...(comentario ? { comentario: { id: comentario.id, usuario: comentario.usuario } } : {}),
+        });
         jaMandou = true;
       }
     }
@@ -421,12 +501,33 @@ export class RepositorioDeRegras {
     }
   }
 
+  /**
+   * O envio de uma regra de comentário terminou: `privado` e `publico` dizem como saiu cada resposta (null: a regra não tem). O
+   * disparo só é `ok` se tudo o que a regra manda saiu; o evento conta como respondido se ao menos uma resposta saiu.
+   */
+  concluirComentario(disparoId: number, privado: ResultadoDoCanal | null, publico: ResultadoDoCanal | null, agora: number): void {
+    const l = this.#sql.exec("SELECT evento_id, regra_id FROM disparos WHERE id = ?", disparoId).toArray()[0];
+    if (!l) return;
+    const canais = [privado, publico].filter((c): c is ResultadoDoCanal => c !== null);
+    const tudoCerto = canais.every((c) => c.ok);
+    const falhas = [privado && !privado.ok ? `privado:${privado.codigo ?? "desconhecido"}` : null, publico && !publico.ok ? `publico:${publico.codigo ?? "desconhecido"}` : null].filter((x): x is string => x !== null);
+    this.#sql.exec(
+      "UPDATE disparos SET resultado = ?, codigo = ?, privado = ?, publico = ? WHERE id = ?",
+      tudoCerto ? "ok" : "erro", falhas.length > 0 ? falhas.join(",") : null, privado === null ? null : privado.ok ? "ok" : "erro", publico === null ? null : publico.ok ? "ok" : "erro", disparoId,
+    );
+    if (canais.some((c) => c.ok)) {
+      this.#sql.exec("INSERT INTO evento_marcas(evento_id, regra_id, para_o_claude) VALUES(?,?,0) ON CONFLICT(evento_id) DO UPDATE SET regra_id = excluded.regra_id", Number(l.evento_id), String(l.regra_id));
+    }
+    if (falhas.length > 0) this.registrarProblema(`erro_da_meta:${falhas.join(",")}`, agora);
+  }
+
   /** Histórico de disparos com id maior que `depois`, do mais antigo ao mais novo. Sem texto de DM. */
   disparos(depois: number, limite: number, conta?: string): { disparos: Disparo[]; temMais: boolean } {
+    const colunas = "SELECT id, regra_id, regra_nome, pessoa, quando, resultado, codigo, conta_id, usuario, comentario_id, privado, publico FROM disparos";
     const linhas =
       conta === undefined
-        ? this.#sql.exec("SELECT id, regra_id, regra_nome, pessoa, quando, resultado, codigo, conta_id FROM disparos WHERE id > ? ORDER BY id LIMIT ?", depois, limite + 1).toArray()
-        : this.#sql.exec("SELECT id, regra_id, regra_nome, pessoa, quando, resultado, codigo, conta_id FROM disparos WHERE id > ? AND conta_id = ? ORDER BY id LIMIT ?", depois, conta, limite + 1).toArray();
+        ? this.#sql.exec(`${colunas} WHERE id > ? ORDER BY id LIMIT ?`, depois, limite + 1).toArray()
+        : this.#sql.exec(`${colunas} WHERE id > ? AND conta_id = ? ORDER BY id LIMIT ?`, depois, conta, limite + 1).toArray();
     return {
       disparos: linhas.slice(0, limite).map((r) => ({
         id: Number(r.id),
@@ -437,6 +538,11 @@ export class RepositorioDeRegras {
         quando: new Date(Number(r.quando)).toISOString(),
         resultado: String(r.resultado) as ResultadoDeDisparo,
         codigo: texto(r.codigo),
+        // Só aparecem quando há (o formato de antes não muda).
+        ...(texto(r.usuario) !== null ? { usuario: texto(r.usuario)! } : {}),
+        ...(texto(r.comentario_id) !== null ? { comentario_id: texto(r.comentario_id)! } : {}),
+        ...(texto(r.privado) !== null ? { privado: texto(r.privado) as "pendente" | "ok" | "erro" } : {}),
+        ...(texto(r.publico) !== null ? { publico: texto(r.publico) as "pendente" | "ok" | "erro" } : {}),
       })),
       temMais: linhas.length > limite,
     };

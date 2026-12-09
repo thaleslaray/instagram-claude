@@ -5,7 +5,7 @@
 import { LIMITE_MAXIMO, LIMITE_PADRAO, Repositorio } from "./repositorio.ts";
 import { ErroDeRegra } from "./mensagem.ts";
 import { aplicarEdicao, LIMITE_GLOBAL_PADRAO, validarNovaRegra } from "./regra.ts";
-import { RepositorioDeRegras, type TokenParaGravar } from "./regras-repositorio.ts";
+import { RepositorioDeRegras, type ResultadoDoCanal, type TokenParaGravar } from "./regras-repositorio.ts";
 import { ErroDeAgendamento, validarPedido } from "./agendamento.ts";
 import { type EstadoDoAgendamento, MAXIMO_DE_AGENDADOS_ATIVOS, type Mudancas, RepositorioDeAgendamentos, visaoDe } from "./agendamentos-repositorio.ts";
 import { rodarAgendamentos } from "./publicador.ts";
@@ -123,8 +123,9 @@ export class Fila {
       return json(decisao);
     }
     if (url.pathname === "/motor/concluir" && req.method === "POST") {
-      const { disparo_id, ok, codigo } = (await req.json()) as { disparo_id: number; ok: boolean; codigo: string | null };
-      this.#regras.concluirEnvio(disparo_id, ok === true, codigo ?? null, agora);
+      const corpo = (await req.json()) as { disparo_id: number; ok?: boolean; codigo?: string | null; privado?: ResultadoDoCanal | null; publico?: ResultadoDoCanal | null };
+      if ("privado" in corpo || "publico" in corpo) this.#regras.concluirComentario(corpo.disparo_id, corpo.privado ?? null, corpo.publico ?? null, agora);
+      else this.#regras.concluirEnvio(corpo.disparo_id, corpo.ok === true, corpo.codigo ?? null, agora);
       return json({ ok: true });
     }
     if (url.pathname === "/motor/token" && req.method === "GET") {

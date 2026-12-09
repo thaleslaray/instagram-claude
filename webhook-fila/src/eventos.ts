@@ -3,6 +3,8 @@
 // - `entry[].messaging[]`: o formato real dos eventos de mensagem do Instagram;
 // - `entry[].changes[]` com `field` = messages, messaging_postbacks ou messaging_referral: o formato que o painel usa no
 //   botão "Testar"; o `value` tem a mesma forma de um item de `messaging`.
+// - `entry[].changes[]` com `field` = comments: o comentário num post ou reel (evento `comentario`). Comentário da própria conta
+//   (as respostas públicas que ela mesma dá) não vira evento.
 // Ignora: eco (is_echo), mensagem apagada, read/seen, delivery e reação. O que não é nada disso e tem outro campo vira `outro`.
 
 import type { NovoEvento, Referral } from "./tipos.ts";
@@ -84,6 +86,36 @@ function deUmItem(ev: unknown, entry: Solto): NovoEvento | null {
   return { ...base, tipo: "outro", chave: `o:${outro}:${sender}:${timestamp}`, titulo: outro };
 }
 
+/** Um comentário (`changes[].value` do campo `comments`). Comentário da própria conta, ou sem id, não vira evento. */
+function deUmComentario(v: unknown, entry: Solto): NovoEvento | null {
+  if (!ehObjeto(v)) return null;
+  const id = ident(v.id) || ident(v.comment_id);
+  if (id === "") return null;
+  const conta = ident(entry.id);
+  const de = ehObjeto(v.from) ? v.from : {};
+  const quem = ident(de.id);
+  if (quem !== "" && quem === conta) return null;
+  const media = ehObjeto(v.media) ? v.media : {};
+  return {
+    tipo: "comentario",
+    chave: `c:${id}`,
+    sender_id: quem,
+    recipient_id: conta,
+    timestamp: numero(entry.time) ?? Date.now(),
+    titulo: null,
+    payload: null,
+    texto: texto(v.text),
+    referral: null,
+    comentario: {
+      id,
+      midia_id: texto(ident(media.id)),
+      midia_tipo: texto(media.media_product_type),
+      parent_id: texto(ident(v.parent_id)),
+      usuario: texto(de.username),
+    },
+  };
+}
+
 /** Todos os eventos úteis de um corpo do webhook, na ordem em que vieram. Nunca lança. */
 export function extrairEventos(corpo: unknown): NovoEvento[] {
   const saida: NovoEvento[] = [];
@@ -98,7 +130,13 @@ export function extrairEventos(corpo: unknown): NovoEvento[] {
     }
     if (Array.isArray(entry.changes)) {
       for (const mudanca of entry.changes) {
-        if (!ehObjeto(mudanca) || typeof mudanca.field !== "string" || !CAMPOS_DE_MENSAGEM.has(mudanca.field)) continue;
+        if (!ehObjeto(mudanca) || typeof mudanca.field !== "string") continue;
+        if (mudanca.field === "comments") {
+          const c = deUmComentario(mudanca.value, entry);
+          if (c) saida.push(c);
+          continue;
+        }
+        if (!CAMPOS_DE_MENSAGEM.has(mudanca.field)) continue;
         const e = deUmItem(mudanca.value, entry);
         if (e) saida.push(e);
       }

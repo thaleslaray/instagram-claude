@@ -226,3 +226,47 @@ export function graphDoAgendamento() {
   return { g, ctl, escritas };
 }
 
+
+// ---------------------------------------------------------------------------------------------
+// Comentário vira DM: o campo `comments` do webhook
+
+export interface OpcoesDeComentario {
+  /** O id do comentário (padrão `c1`). */
+  id?: string;
+  texto?: string;
+  midia?: string;
+  /** Presente: o comentário é resposta a outro. */
+  parent?: string;
+  /** Quem comentou (IGSID) e o @ (padrão PESSOA e `maria`). */
+  de?: string;
+  usuario?: string;
+  conta?: string;
+  /** Quando o comentário foi feito (milissegundos; padrão 5 s antes de AGORA). O webhook leva em segundos. */
+  quando?: number;
+}
+
+/** Um webhook do campo `comments`, como a Meta manda (`changes[]`, hora em segundos). */
+export function webhookDeComentario(o: OpcoesDeComentario = {}) {
+  const conta = o.conta ?? MEU_ID;
+  return {
+    object: "instagram",
+    entry: [
+      {
+        id: conta,
+        time: Math.floor((o.quando ?? AGORA - 5_000) / 1000),
+        changes: [
+          {
+            field: "comments",
+            value: {
+              from: { id: o.de ?? PESSOA, username: o.usuario ?? "maria" },
+              id: o.id ?? "c1",
+              text: o.texto ?? "EU QUERO",
+              media: { id: o.midia ?? "17900000000000001", media_product_type: "REELS" },
+              ...(o.parent ? { parent_id: o.parent } : {}),
+            },
+          },
+        ],
+      },
+    ],
+  };
+}

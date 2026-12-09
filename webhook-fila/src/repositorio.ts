@@ -1,7 +1,7 @@
 // A fila em SQLite (o Durable Object tem SQLite embutido). Só conhece SQL: quem chama é o Durable Object, e os testes
 // usam o `node:sqlite` do Node com o mesmo SQL.
 
-import type { EventoDaFila, NovoEvento, Sql } from "./tipos.ts";
+import type { DadosDoComentario, EventoDaFila, NovoEvento, Sql } from "./tipos.ts";
 
 /** Um evento que entrou agora na fila (o reenvio da Meta, já guardado, não vem aqui): o que o motor de regras vai olhar. */
 export interface EventoInserido {
@@ -36,6 +36,12 @@ export class Repositorio {
     )`);
     // 0.12.0: o que o motor de regras fez com o evento (respondido por uma regra; marcado para o Claude). Tabela à parte: a da fila
     // já existe no ar e não ganha coluna.
+    // Comentários (campo `comments`): os dados deles vão num JSON numa coluna nova (a tabela já existe no ar; a segunda vez dá "coluna duplicada").
+    try {
+      sql.exec("ALTER TABLE eventos ADD COLUMN comentario TEXT");
+    } catch {
+      // já tem a coluna
+    }
     sql.exec("CREATE TABLE IF NOT EXISTS evento_marcas(evento_id INTEGER PRIMARY KEY, regra_id TEXT, para_o_claude INTEGER NOT NULL DEFAULT 0)");
   }
 
@@ -49,9 +55,9 @@ export class Repositorio {
     const novos: EventoInserido[] = [];
     for (const e of eventos) {
       const r = this.#sql.exec(
-        "INSERT OR IGNORE INTO eventos(chave, tipo, sender_id, recipient_id, ts, titulo, payload, texto, ref, ref_origem, ref_tipo, ad_id, recebido_em) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)",
+        "INSERT OR IGNORE INTO eventos(chave, tipo, sender_id, recipient_id, ts, titulo, payload, texto, ref, ref_origem, ref_tipo, ad_id, recebido_em, comentario) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
         e.chave, e.tipo, e.sender_id, e.recipient_id, e.timestamp, e.titulo, e.payload, e.texto,
-        e.referral?.ref ?? null, e.referral?.source ?? null, e.referral?.type ?? null, e.referral?.ad_id ?? null, agora,
+        e.referral?.ref ?? null, e.referral?.source ?? null, e.referral?.type ?? null, e.referral?.ad_id ?? null, agora, e.comentario ? JSON.stringify(e.comentario) : null,
       );
       if (r.rowsWritten > 0) {
         const id = Number(this.#sql.exec("SELECT id FROM eventos WHERE chave = ?", e.chave).toArray()[0]?.id);
@@ -66,7 +72,7 @@ export class Repositorio {
   /** Os eventos com id maior que `depois`, do mais antigo ao mais novo; `temMais` diz se sobrou algum. Com `conta`, só os dessa conta (o `recipient_id`). */
   ler(depois: number, limite: number, conta?: string): { eventos: EventoDaFila[]; temMais: boolean } {
     const colunas =
-      "SELECT e.id, e.tipo, e.sender_id, e.recipient_id, e.ts, e.titulo, e.payload, e.texto, e.ref, e.ref_origem, e.ref_tipo, e.ad_id, m.regra_id AS regra_id, m.para_o_claude AS para_o_claude FROM eventos e LEFT JOIN evento_marcas m ON m.evento_id = e.id";
+      "SELECT e.id, e.tipo, e.sender_id, e.recipient_id, e.ts, e.titulo, e.payload, e.texto, e.ref, e.ref_origem, e.ref_tipo, e.ad_id, e.comentario AS comentario, m.regra_id AS regra_id, m.para_o_claude AS para_o_claude FROM eventos e LEFT JOIN evento_marcas m ON m.evento_id = e.id";
     const linhas =
       conta === undefined
         ? this.#sql.exec(`${colunas} WHERE e.id > ? ORDER BY e.id LIMIT ?`, depois, limite + 1).toArray()
@@ -91,6 +97,7 @@ export class Repositorio {
                 type: (r.ref_tipo as string | null) ?? null,
                 ad_id: (r.ad_id as string | null) ?? null,
               },
+        ...(typeof r.comentario === "string" ? { comentario: JSON.parse(r.comentario) as DadosDoComentario } : {}),
         // Só aparecem quando há (o formato de antes não muda): qual regra respondeu e se é para o Claude olhar.
         ...(typeof r.regra_id === "string" ? { respondido_por_regra: r.regra_id } : {}),
         ...(Number(r.para_o_claude) === 1 ? { para_o_claude: true as const } : {}),

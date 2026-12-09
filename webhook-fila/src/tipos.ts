@@ -53,6 +53,8 @@ export interface Env {
   FETCH_GRAPH?: typeof fetch;
   /** SÓ TESTES: o relógio (milissegundos). Em produção nunca existe. */
   RELOGIO?: () => number;
+  /** SÓ TESTES: o sorteio (um número de 0 a 1) das variações de resposta pública. Em produção nunca existe (sorteio de verdade). */
+  ALEATORIO?: () => number;
   /** SÓ TESTES: a espera entre duas consultas ao container (milissegundos). Em produção nunca existe (espera de verdade). */
   ESPERAR?: (ms: number) => Promise<void>;
 }
@@ -62,13 +64,27 @@ export interface ContextoDeExecucao {
   waitUntil(trabalho: Promise<unknown>): void;
 }
 
-export type TipoDeEvento = "postback" | "quick_reply" | "mensagem" | "referral" | "outro";
+export type TipoDeEvento = "postback" | "quick_reply" | "mensagem" | "referral" | "comentario" | "outro";
 
 export interface Referral {
   ref: string | null;
   source: string | null;
   type: string | null;
   ad_id: string | null;
+}
+
+/** O que só o comentário tem (campo `comments` do webhook). */
+export interface DadosDoComentario {
+  /** O id do comentário (é com ele que se responde no privado e em público). */
+  id: string;
+  /** O post ou reel comentado. */
+  midia_id: string | null;
+  /** `FEED`, `REELS`, `STORY`... quando a Meta diz. */
+  midia_tipo: string | null;
+  /** Só tem quando o comentário é resposta a outro comentário. */
+  parent_id: string | null;
+  /** O @ de quem comentou. */
+  usuario: string | null;
 }
 
 /** Um evento já limpo, pronto para entrar na fila. */
@@ -86,6 +102,8 @@ export interface NovoEvento {
   /** Texto da mensagem (só em `mensagem` e `quick_reply`). */
   texto: string | null;
   referral: Referral | null;
+  /** Só nos eventos `comentario`. */
+  comentario?: DadosDoComentario;
 }
 
 /** Um evento como o conector o puxa. */
