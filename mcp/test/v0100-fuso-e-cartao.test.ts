@@ -486,7 +486,10 @@ describe("A2/A3: cartão de DM com a imagem do computador e a prévia visual", (
       assert.ok(html.includes('src="imagem/0"'), "a foto do computador sai da própria página");
       assert.ok(html.includes('src="https://exemplo.com.br/b.jpg"'), "a de endereço https carrega do endereço");
       assert.ok(!html.includes("ucarecd.net"), "a prévia desenha a foto de verdade, não o endereço do Uploadcare");
-      assert.ok(!/<script|<form|onclick=|<a /i.test(html), "sem script, sem formulário, sem botão de enviar");
+      assert.ok(!/<script|<form|onclick=/i.test(html), "sem script, sem formulário, sem botão de enviar");
+      // Os únicos links são as setas e bolinhas do carrossel, que só rolam a própria página (#c2, #s3): nenhum leva para fora.
+      assert.ok([...html.matchAll(/<a\s[^>]*href="([^"]*)"/gi)].every((m) => /^#[cs]\d+$/.test(m[1]!)), "só links internos de navegação do carrossel");
+      assert.match(html, /class="seta dir" href="#c2"/, "seta para o próximo cartão");
       assert.equal(pagina.cabecalhos["cache-control"], "no-store");
       assert.match(String(pagina.cabecalhos["content-security-policy"]), /default-src 'none'; style-src 'unsafe-inline'; img-src 'self' https:/);
       assert.ok(!String(pagina.cabecalhos["content-security-policy"]).includes("script-src"));

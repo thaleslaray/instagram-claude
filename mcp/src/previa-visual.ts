@@ -93,8 +93,6 @@ main{max-width:860px;margin:0 auto;padding:20px 16px 40px}
 .video b{font-size:34px;line-height:1}
 .video span{font-size:13px;opacity:.85;word-break:break-all}
 .pontos{display:flex;justify-content:center;gap:4px;padding:10px 0 2px}
-.pontos i{width:6px;height:6px;border-radius:50%;background:#c7c7c7;display:block}
-.pontos i:first-child{background:#0095f6}
 .post .legenda{padding:8px 12px 14px;font-size:14px;white-space:pre-wrap;word-break:break-word}
 .post .legenda strong{font-weight:600}
 .post details{margin-top:4px;color:#737373;font-size:13px}
@@ -109,6 +107,15 @@ main{max-width:860px;margin:0 auto;padding:20px 16px 40px}
 .vertical .barra{position:absolute;top:8px;left:10px;right:10px;height:3px;border-radius:2px;background:rgba(255,255,255,.35)}
 .vertical .barra i{display:block;height:100%;width:45%;border-radius:2px;background:#fff}
 .vertical .tag{position:absolute;top:22px;right:14px;font-size:12px;font-weight:600;background:rgba(0,0,0,.45);border-radius:10px;padding:2px 9px}
+html{scroll-behavior:smooth}
+.seta{position:absolute;top:50%;transform:translateY(-50%);width:32px;height:32px;border-radius:50%;background:rgba(255,255,255,.92);color:#262626;font-size:22px;line-height:30px;text-align:center;text-decoration:none;box-shadow:0 1px 4px rgba(0,0,0,.35);z-index:2}
+.seta:hover{background:#fff}
+.seta.esq{left:8px}
+.seta.dir{right:8px}
+.pontos a{width:7px;height:7px;border-radius:50%;background:#c7c7c7;display:block}
+.pontos a:hover{background:#0095f6}
+.cartao-dm{position:relative}
+.dm .faixa{scroll-padding:0 2px}
 `;
 
 const textoCurto = (texto: string, max: number): string => {
@@ -142,9 +149,10 @@ export function htmlDaPrevia(v: PreviaVisual, srcDaImagem: (i: number) => string
       const src = srcDaImagem(i);
       const foto = src ? `<img class="foto" src="${esc(src)}" alt="">` : `<div class="sem-foto">sem imagem</div>`;
       const botoes = (e.botoes ?? []).map((b) => `<div class="botao">${esc(b.titulo)}</div><span class="url">${esc(b.url)}</span>`).join("");
-      return `<article class="cartao-dm">${foto}<div class="texto"><div class="titulo">${esc(e.titulo ?? "")}</div>${e.subtitulo ? `<div class="sub">${esc(e.subtitulo)}</div>` : ""}</div>${e.link ? `<div class="ao-tocar">Ao tocar: ${esc(e.link)}</div>` : ""}${botoes}<div class="fim"></div></article>`;
+      const setas = v.itens.length > 1 ? `${i > 0 ? `<a class="seta esq" href="#c${i}" aria-label="Cartão anterior">&#8249;</a>` : ""}${i < v.itens.length - 1 ? `<a class="seta dir" href="#c${i + 2}" aria-label="Próximo cartão">&#8250;</a>` : ""}` : "";
+      return `<article class="cartao-dm" id="c${i + 1}">${setas}${foto}<div class="texto"><div class="titulo">${esc(e.titulo ?? "")}</div>${e.subtitulo ? `<div class="sub">${esc(e.subtitulo)}</div>` : ""}</div>${e.link ? `<div class="ao-tocar">Ao tocar: ${esc(e.link)}</div>` : ""}${botoes}<div class="fim"></div></article>`;
     });
-    corpo = `<section class="dm"><h2>Mensagem direta${v.itens.length > 1 ? ` · ${v.itens.length} cartões, deslize para o lado` : ""}</h2><div class="faixa">${cartoes.join("")}</div></section>`;
+    corpo = `<section class="dm"><h2>Mensagem direta${v.itens.length > 1 ? ` · ${v.itens.length} cartões: use as setas ou deslize` : ""}</h2><div class="faixa">${cartoes.join("")}</div></section>`;
   } else if (v.tipo === "reels" || v.tipo === "story") {
     const e = v.itens[0] ?? {};
     const src = srcDaImagem(0);
@@ -156,9 +164,10 @@ export function htmlDaPrevia(v: PreviaVisual, srcDaImagem: (i: number) => string
     const slides = v.itens.map((e, i) => {
       const src = srcDaImagem(i);
       const midia = src ? `<img src="${esc(src)}" alt="">` : e.video ? `<div class="video"><b>&#9654;</b><span>${esc(e.video.nome)}${esc(segundos(e.video.segundos))}</span></div>` : `<div class="video"><span>sem imagem</span></div>`;
-      return `<div class="slide">${midia}${total > 1 ? `<div class="contagem">${i + 1}/${total}</div>` : ""}</div>`;
+      const setas = total > 1 ? `${i > 0 ? `<a class="seta esq" href="#s${i}" aria-label="Anterior">&#8249;</a>` : ""}${i < total - 1 ? `<a class="seta dir" href="#s${i + 2}" aria-label="Próximo">&#8250;</a>` : ""}` : "";
+      return `<div class="slide" id="s${i + 1}">${midia}${setas}${total > 1 ? `<div class="contagem">${i + 1}/${total}</div>` : ""}</div>`;
     });
-    const pontos = total > 1 ? `<div class="pontos">${v.itens.map(() => "<i></i>").join("")}</div>` : "";
+    const pontos = total > 1 ? `<div class="pontos">${v.itens.map((_, i) => `<a href="#s${i + 1}" aria-label="Item ${i + 1}"></a>`).join("")}</div>` : "";
     corpo = `<section class="post"><div class="cab"><span class="avatar">${inicial}</span><span class="nome">${nome.replace(/^@/, "")}</span></div><div class="quadro"><div class="faixa">${slides.join("")}</div></div>${pontos}${legendaDoPost()}</section>`;
   }
   return `<!doctype html>
