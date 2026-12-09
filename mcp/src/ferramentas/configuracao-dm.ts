@@ -33,11 +33,35 @@ import {
   rotuloDoIdioma,
 } from "../configuracao-dm.ts";
 import type { Contexto } from "../contexto.ts";
+import { ErroGraph } from "../erros.ts";
+import type { Parametros } from "../graph.ts";
 import { registrarEscrita, registrarLeitura, respostaJson } from "../respostas.ts";
 import { entreAspas, IdSchema, nomeDaConta } from "./comum.ts";
 
-const PERFIL = "me/messenger_profile";
-const FLUXOS = "me/welcome_message_flows";
+// 0.10.1: com o login unificado (token de usuário do sistema do portfólio) `me` é o usuário do sistema, não a conta do Instagram: o caminho leva
+// o ID da conta, como manda o guia de migração da Meta ("replace /me with the Instagram account ID"; Messenger Profile:
+// `POST graph.facebook.com/{ig-user-id}/messenger_profile`; a página das boas-vindas aceita `/<ID da conta>` no lugar de `/me`).
+const perfilDe = (ctx: Contexto): string => `${ctx.config.contaId}/messenger_profile`;
+const fluxosDe = (ctx: Contexto): string => `${ctx.config.contaId}/welcome_message_flows`;
+
+/** A Meta não achou o campo da configuração da conversa nesta conta: diz o que o dono pode fazer, em vez de "A Meta recusou o pedido". */
+export const FRASE_SEM_ACESSO_A_CONVERSA =
+  "A Meta não deixou mexer na configuração da conversa (perguntas de abertura, menu e boas-vindas) desta conta. Confira no app do Instagram se a conta permite acesso às mensagens e se a conexão foi feita com a permissão de mensagens; se mudou, conecte de novo. Nada foi alterado.";
+
+function traduzirErroDaConversa(erro: unknown): never {
+  const meta = erro instanceof ErroGraph ? (erro.detalhe.mensagem_meta ?? "") : "";
+  if (erro instanceof ErroGraph && erro.code === 100 && /nonexisting field|messenger_profile|welcome_message_flows/i.test(meta)) throw new Error(FRASE_SEM_ACESSO_A_CONVERSA);
+  throw erro;
+}
+
+/** Uma leitura da configuração da conversa, com a frase clara quando a Meta diz que o campo não existe. */
+async function lerDaConversa<T>(ctx: Contexto, caminho: string, params: Parametros, signal?: AbortSignal): Promise<T> {
+  try {
+    return await ctx.graph.get<T>(caminho, params, signal ? { signal } : {});
+  } catch (erro) {
+    return traduzirErroDaConversa(erro);
+  }
+}
 
 const AVISO_DE_ANUNCIO = "Só dispara para quem chega por um anúncio de clique para o Direct (Click to Instagram Direct), ligado a esta mensagem no Gerenciador de Anúncios.";
 const AVISO_DO_WEBHOOK = "O toque de cada um só chega por webhook: com o webhook com fila ligado, leia com `ig_eventos_recebidos`.";
@@ -51,12 +75,17 @@ interface CorpoDeConfiguracao {
 }
 
 async function enviar(ctx: Contexto, c: CorpoDeConfiguracao): Promise<Record<string, unknown>> {
-  const r =
-    c.metodo === "DELETE"
-      ? Object.keys(c.mensagem).length > 0
-        ? await ctx.graph.deleteComCorpo<Record<string, unknown>>(c.caminho, c.mensagem, c.query)
-        : await ctx.graph.delete<Record<string, unknown>>(c.caminho, c.query)
-      : await ctx.graph.post<Record<string, unknown>>(c.caminho, c.mensagem, c.query);
+  let r: Record<string, unknown>;
+  try {
+    r =
+      c.metodo === "DELETE"
+        ? Object.keys(c.mensagem).length > 0
+          ? await ctx.graph.deleteComCorpo<Record<string, unknown>>(c.caminho, c.mensagem, c.query)
+          : await ctx.graph.delete<Record<string, unknown>>(c.caminho, c.query)
+        : await ctx.graph.post<Record<string, unknown>>(c.caminho, c.mensagem, c.query);
+  } catch (erro) {
+    return traduzirErroDaConversa(erro);
+  }
   return typeof r.flow_id === "string" ? { flow_id: r.flow_id } : { sucesso: r.success ?? true };
 }
 
@@ -89,7 +118,7 @@ export function registrarConfiguracaoDm(server: McpServer, _base: Contexto): voi
       inputSchema: z.strictObject({}),
     },
     async (_args, mcp, ctx) => {
-      const r = await ctx.graph.get<unknown>(PERFIL, { fields: "ice_breakers" }, { signal: mcp.mcpReq.signal });
+      const r = await lerDaConversa<unknown>(ctx, perfilDe(ctx), { fields: "ice_breakers" }, mcp.mcpReq.signal);
       const conjuntos = lerIceBreakers(r);
       return respostaJson({
         ice_breakers: conjuntos.map((c) => ({ ...(c.locale !== undefined ? { locale: c.locale } : {}), perguntas: c.perguntas })),
@@ -117,7 +146,7 @@ export function registrarConfiguracaoDm(server: McpServer, _base: Contexto): voi
     },
     async ({ perguntas, por_idioma }, _mcp, escrever, ctx) => {
       const conjuntos = conferirIceBreakers(perguntas, por_idioma);
-      const corpo: CorpoDeConfiguracao = { metodo: "POST", caminho: PERFIL, mensagem: corpoDeIceBreakers(conjuntos) };
+      const corpo: CorpoDeConfiguracao = { metodo: "POST", caminho: perfilDe(ctx), mensagem: corpoDeIceBreakers(conjuntos) };
       const total = conjuntos.reduce((s, c) => s + c.perguntas.length, 0);
       const previa = (): Previa => ({
         titulo: `Definir os ice breakers em nome de ${conta(ctx)}`,
@@ -148,7 +177,7 @@ export function registrarConfiguracaoDm(server: McpServer, _base: Contexto): voi
       inputSchema: z.strictObject({}),
     },
     async (_args, _mcp, escrever, ctx) => {
-      const corpo: CorpoDeConfiguracao = { metodo: "DELETE", caminho: PERFIL, mensagem: corpoDeApagar("ice_breakers") };
+      const corpo: CorpoDeConfiguracao = { metodo: "DELETE", caminho: perfilDe(ctx), mensagem: corpoDeApagar("ice_breakers") };
       const previa = (): Previa => ({
         titulo: `Apagar os ice breakers em nome de ${conta(ctx)}`,
         conta: conta(ctx),
@@ -173,7 +202,7 @@ export function registrarConfiguracaoDm(server: McpServer, _base: Contexto): voi
       inputSchema: z.strictObject({}),
     },
     async (_args, mcp, ctx) => {
-      const r = await ctx.graph.get<unknown>(PERFIL, { fields: "persistent_menu" }, { signal: mcp.mcpReq.signal });
+      const r = await lerDaConversa<unknown>(ctx, perfilDe(ctx), { fields: "persistent_menu" }, mcp.mcpReq.signal);
       const conjuntos = lerMenu(r);
       return respostaJson({ menus: conjuntos, total_de_conjuntos: conjuntos.length, ...(conjuntos.length === 0 ? { aviso: "Nenhum menu fixo configurado." } : {}) });
     },
@@ -197,7 +226,7 @@ export function registrarConfiguracaoDm(server: McpServer, _base: Contexto): voi
     },
     async ({ itens, por_idioma }, _mcp, escrever, ctx) => {
       const conjuntos = conferirMenu(itens, por_idioma);
-      const corpo: CorpoDeConfiguracao = { metodo: "POST", caminho: PERFIL, mensagem: corpoDoMenu(conjuntos) };
+      const corpo: CorpoDeConfiguracao = { metodo: "POST", caminho: perfilDe(ctx), mensagem: corpoDoMenu(conjuntos) };
       const total = conjuntos.reduce((s, c) => s + c.itens.length, 0);
       const longo = conjuntos.some((c) => c.itens.length > ITENS_RECOMENDADOS_NO_MENU);
       const previa = (): Previa => ({
@@ -229,7 +258,7 @@ export function registrarConfiguracaoDm(server: McpServer, _base: Contexto): voi
       inputSchema: z.strictObject({}),
     },
     async (_args, _mcp, escrever, ctx) => {
-      const corpo: CorpoDeConfiguracao = { metodo: "DELETE", caminho: PERFIL, mensagem: corpoDeApagar("persistent_menu") };
+      const corpo: CorpoDeConfiguracao = { metodo: "DELETE", caminho: perfilDe(ctx), mensagem: corpoDeApagar("persistent_menu") };
       const previa = (): Previa => ({
         titulo: `Apagar o menu fixo em nome de ${conta(ctx)}`,
         conta: conta(ctx),
@@ -259,7 +288,7 @@ export function registrarConfiguracaoDm(server: McpServer, _base: Contexto): voi
       }),
     },
     async ({ flow_id, limite }, mcp, ctx) => {
-      const r = await ctx.graph.get<unknown>(FLUXOS, { flow_id, limit: limite }, { signal: mcp.mcpReq.signal });
+      const r = await lerDaConversa<unknown>(ctx, fluxosDe(ctx), { flow_id, limit: limite }, mcp.mcpReq.signal);
       const fluxos = lerFluxos(r);
       return respostaJson({ fluxos, total: fluxos.length, ...(fluxos.length === 0 ? { aviso: "Nenhuma mensagem de boas-vindas." } : {}) });
     },
@@ -284,7 +313,7 @@ export function registrarConfiguracaoDm(server: McpServer, _base: Contexto): voi
     },
     async (args, _mcp, escrever, ctx) => {
       const b = conferirBoasVindas(args);
-      const corpo: CorpoDeConfiguracao = { metodo: "POST", caminho: FLUXOS, mensagem: corpoDeCriarBoasVindas(b) };
+      const corpo: CorpoDeConfiguracao = { metodo: "POST", caminho: fluxosDe(ctx), mensagem: corpoDeCriarBoasVindas(b) };
       const previa = (): Previa => ({
         titulo: `Criar a mensagem de boas-vindas ${entreAspas(b.nome, 60)} em nome de ${conta(ctx)}`,
         conta: conta(ctx),
@@ -305,7 +334,7 @@ export function registrarConfiguracaoDm(server: McpServer, _base: Contexto): voi
 
   /** Lê a mensagem pelo id: o nome e se está num anúncio. Sem achar, recusa antes do formulário. */
   async function acharFluxo(ctx: Contexto, flowId: string, signal: AbortSignal) {
-    const r = await ctx.graph.get<unknown>(FLUXOS, { flow_id: flowId }, { signal });
+    const r = await lerDaConversa<unknown>(ctx, fluxosDe(ctx), { flow_id: flowId }, signal);
     const achado = lerFluxos(r).find((f) => f.id === flowId) ?? lerFluxos(r)[0];
     if (!achado) throw new Error(`Não achei a mensagem de boas-vindas ${flowId}. Veja os ids em ig_listar_boas_vindas. Nada foi enviado.`);
     return achado;
@@ -331,7 +360,7 @@ export function registrarConfiguracaoDm(server: McpServer, _base: Contexto): voi
       const e = conferirEdicaoDeBoasVindas(args);
       const fluxo = await acharFluxo(ctx, flow_id, mcp.mcpReq.signal);
       if (fluxo.usado_em_anuncio === true) throw new Error(`A mensagem ${entreAspas(fluxo.nome ?? flow_id, 60)} está ligada a um anúncio e a Meta não deixa editar. Crie outra com ig_criar_boas_vindas ou tire-a do anúncio. Nada foi enviado.`);
-      const corpo: CorpoDeConfiguracao = { metodo: "POST", caminho: FLUXOS, query: { flow_id }, mensagem: corpoDeEditarBoasVindas(e) };
+      const corpo: CorpoDeConfiguracao = { metodo: "POST", caminho: fluxosDe(ctx), query: { flow_id }, mensagem: corpoDeEditarBoasVindas(e) };
       const nomeAtual = entreAspas(fluxo.nome ?? flow_id, 60);
       const previa = (): Previa => ({
         titulo: `Editar a mensagem de boas-vindas ${nomeAtual} em nome de ${conta(ctx)}`,
@@ -366,7 +395,7 @@ export function registrarConfiguracaoDm(server: McpServer, _base: Contexto): voi
       const fluxo = await acharFluxo(ctx, flow_id, mcp.mcpReq.signal);
       const nome = entreAspas(fluxo.nome ?? flow_id, 60);
       if (fluxo.usado_em_anuncio === true) throw new Error(`A mensagem ${nome} está ligada a um anúncio e a Meta não deixa apagar. Tire-a do anúncio primeiro. Nada foi enviado.`);
-      const corpo: CorpoDeConfiguracao = { metodo: "DELETE", caminho: FLUXOS, query: { flow_id }, mensagem: {} };
+      const corpo: CorpoDeConfiguracao = { metodo: "DELETE", caminho: fluxosDe(ctx), query: { flow_id }, mensagem: {} };
       const previa = (): Previa => ({
         titulo: `Apagar a mensagem de boas-vindas ${nome} em nome de ${conta(ctx)}`,
         conta: conta(ctx),

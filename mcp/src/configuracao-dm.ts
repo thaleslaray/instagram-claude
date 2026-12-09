@@ -2,12 +2,12 @@
 // de boas-vindas (welcome message flows). Aqui só há regras de campo, montagem do corpo e leitura da resposta da Meta (sem rede).
 //
 // Fonte: docs "Ice breakers", "The persistent menu" e "Welcome message flows" (Instagram API with Instagram Login).
-// - Ice breakers: `POST /me/messenger_profile` com `platform: "instagram"` e `ice_breakers: [{ call_to_actions: [{question, payload}], locale? }]`.
+// - Ice breakers: `POST /<ID da conta>/messenger_profile` com `platform: "instagram"` e `ice_breakers: [{ call_to_actions: [{question, payload}], locale? }]`.
 //   Até 4 perguntas por conjunto (a doc). O limite de 80 caracteres da pergunta é o da Messaging API da Meta (a página do Instagram não o diz).
 // - Menu fixo: `persistent_menu: [{ locale, call_to_actions: [{type: "postback", title, payload} | {type: "web_url", title, url}] }]`. A página
 //   manda pôr `composer_input_disabled` e `webview_height_ratio`, mas a própria seção "Limitations" diz que os dois NÃO estão disponíveis no
 //   Instagram, e o exemplo de pedido não os leva: seguimos o exemplo. A doc só recomenda até 5 itens; o teto duro (20) é o da Messaging API.
-// - Boas-vindas: `POST /me/welcome_message_flows` com `eligible_platforms: ["instagram"]`, `name` e `welcome_message_flow: [{ message: { text, quick_replies } }]`.
+// - Boas-vindas: `POST /<ID da conta>/welcome_message_flows` com `eligible_platforms: ["instagram"]`, `name` e `welcome_message_flow: [{ message: { text, quick_replies } }]`.
 //   `quick_replies` é obrigatório (a doc); só disparam para quem chega por anúncio de clique para o Direct.
 // Payload: a doc deixa o `payload` do toque como "o conteúdo que você quer receber"; o toque se lê com ig_eventos_recebidos (0.11.0, webhook com fila); sem `payload` vale o título.
 
@@ -107,7 +107,7 @@ export function conferirIceBreakers(padrao: unknown, porIdioma: unknown): Conjun
   return conjuntos;
 }
 
-/** O corpo de `POST /me/messenger_profile` dos ice breakers. */
+/** O corpo de `POST /<ID da conta>/messenger_profile` dos ice breakers. */
 export function corpoDeIceBreakers(conjuntos: readonly ConjuntoDePerguntas[]): Record<string, unknown> {
   return {
     platform: "instagram",
@@ -118,7 +118,7 @@ export function corpoDeIceBreakers(conjuntos: readonly ConjuntoDePerguntas[]): R
   };
 }
 
-/** O corpo de `DELETE /me/messenger_profile` (a doc apaga com `fields` no corpo). */
+/** O corpo de `DELETE /<ID da conta>/messenger_profile` (a doc apaga com `fields` no corpo). */
 export const corpoDeApagar = (campo: "ice_breakers" | "persistent_menu"): Record<string, unknown> => ({ fields: [campo] });
 
 // ---- menu fixo ----
@@ -167,7 +167,7 @@ export function conferirMenu(padrao: unknown, porIdioma: unknown): ConjuntoDoMen
   return conjuntos;
 }
 
-/** O corpo de `POST /me/messenger_profile` do menu fixo. */
+/** O corpo de `POST /<ID da conta>/messenger_profile` do menu fixo. */
 export function corpoDoMenu(conjuntos: readonly ConjuntoDoMenu[]): Record<string, unknown> {
   return {
     platform: "instagram",
@@ -211,7 +211,7 @@ const mensagemDaMeta = (texto: string, respostas: readonly RespostaRapida[]) => 
   quick_replies: respostas.map((r) => ({ content_type: "text" as const, title: r.titulo, payload: r.payload })),
 });
 
-/** O corpo de `POST /me/welcome_message_flows` (criar). */
+/** O corpo de `POST /<ID da conta>/welcome_message_flows` (criar). */
 export function corpoDeCriarBoasVindas(b: BoasVindas): Record<string, unknown> {
   return { eligible_platforms: ["instagram"], name: b.nome, welcome_message_flow: [{ message: mensagemDaMeta(b.texto, b.respostas_rapidas) }] };
 }
@@ -229,7 +229,7 @@ export function conferirEdicaoDeBoasVindas(args: { nome?: unknown; texto?: unkno
   };
 }
 
-/** O corpo de `POST /me/welcome_message_flows?flow_id=…` (editar): só o que muda. O `flow_id` vai na query, como na doc. */
+/** O corpo de `POST /<ID da conta>/welcome_message_flows?flow_id=…` (editar): só o que muda. O `flow_id` vai na query, como na doc. */
 export function corpoDeEditarBoasVindas(e: { nome?: string; texto?: string; respostas_rapidas?: RespostaRapida[] }): Record<string, unknown> {
   return {
     ...(e.nome !== undefined ? { name: e.nome } : {}),

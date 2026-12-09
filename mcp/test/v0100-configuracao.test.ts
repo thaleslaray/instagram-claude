@@ -224,19 +224,19 @@ describe("0.10.0: configuração da conversa com a Graph falsa", () => {
       { id: "F2", name: "Em anúncio", welcome_message: { text: "Olá" }, eligible_platforms: ["instagram"], last_update_time: "2026-08-01T05:20:38+0000", is_used_in_ad: true },
     ];
     const g = m.graphFalsa;
-    g.rota("GET", "/me/messenger_profile", (pedido) =>
+    g.rota("GET", `/${CONTA_TESTE.id}/messenger_profile`, (pedido) =>
       pedido.query.fields === "ice_breakers"
         ? { corpo: { data: [{ call_to_actions: [{ question: "Qual o horário?", payload: "HORARIO" }], locale: "pt_BR" }] } }
         : { corpo: { data: [{ persistent_menu: [{ locale: "default", call_to_actions: [{ type: "web_url", title: "Loja", url: URL_LOJA }] }] }] } },
     );
-    g.rota("POST", "/me/messenger_profile", { corpo: { result: "success", success: true } });
-    g.rota("DELETE", "/me/messenger_profile", { corpo: { success: true } });
-    g.rota("GET", "/me/welcome_message_flows", (pedido) => {
+    g.rota("POST", `/${CONTA_TESTE.id}/messenger_profile`, { corpo: { result: "success", success: true } });
+    g.rota("DELETE", `/${CONTA_TESTE.id}/messenger_profile`, { corpo: { success: true } });
+    g.rota("GET", `/${CONTA_TESTE.id}/welcome_message_flows`, (pedido) => {
       const id = pedido.query.flow_id;
       return { corpo: id ? { data: fluxos.filter((f) => f.id === id) } : { data: fluxos } };
     });
-    g.rota("POST", "/me/welcome_message_flows", (pedido) => (pedido.query.flow_id ? { corpo: { success: true } } : { corpo: { flow_id: "F9" } }));
-    g.rota("DELETE", "/me/welcome_message_flows", { corpo: { success: true } });
+    g.rota("POST", `/${CONTA_TESTE.id}/welcome_message_flows`, (pedido) => (pedido.query.flow_id ? { corpo: { success: true } } : { corpo: { flow_id: "F9" } }));
+    g.rota("DELETE", `/${CONTA_TESTE.id}/welcome_message_flows`, { corpo: { success: true } });
   });
   afterEach(async () => {
     for (const f of fechamentos.splice(0).reverse()) await f();
@@ -285,10 +285,10 @@ describe("0.10.0: configuração da conversa com a Graph falsa", () => {
       assert.deepEqual(
         m.graphFalsa.pedidos.map((p) => [p.metodo, p.caminho, p.query]),
         [
-          ["GET", "/me/messenger_profile", { fields: "ice_breakers" }],
-          ["GET", "/me/messenger_profile", { fields: "persistent_menu" }],
-          ["GET", "/me/welcome_message_flows", {}],
-          ["GET", "/me/welcome_message_flows", { flow_id: "F2", limit: "5" }],
+          ["GET", `/${CONTA_TESTE.id}/messenger_profile`, { fields: "ice_breakers" }],
+          ["GET", `/${CONTA_TESTE.id}/messenger_profile`, { fields: "persistent_menu" }],
+          ["GET", `/${CONTA_TESTE.id}/welcome_message_flows`, {}],
+          ["GET", `/${CONTA_TESTE.id}/welcome_message_flows`, { flow_id: "F2", limit: "5" }],
         ],
       );
       assert.ok(m.graphFalsa.pedidos.every((p) => p.versao === "v27.0"), "na versão do servidor");
@@ -296,11 +296,52 @@ describe("0.10.0: configuração da conversa com a Graph falsa", () => {
 
     it("lista vazia traz o aviso", async () => {
       fluxos = [];
-      m.graphFalsa.rota("GET", "/me/messenger_profile", { corpo: { data: [] } });
+      m.graphFalsa.rota("GET", `/${CONTA_TESTE.id}/messenger_profile`, { corpo: { data: [] } });
       const c = await cliente();
       assert.match(resultadoDe(await chamar(c, "ig_ler_ice_breakers")).aviso, /Nenhuma pergunta/);
       assert.match(resultadoDe(await chamar(c, "ig_ler_menu")).aviso, /Nenhum menu/);
       assert.match(resultadoDe(await chamar(c, "ig_listar_boas_vindas")).aviso, /Nenhuma mensagem/);
+    });
+  });
+
+  describe("0.10.1 (N3): o caminho leva o ID da conta, não `me`", () => {
+    const CAMPO_INEXISTENTE = { status: 400, corpo: { error: { message: "(#100) Tried accessing nonexisting field (messenger_profile) on node type (Page)", type: "OAuthException", code: 100, fbtrace_id: "Aabc" } } };
+
+    it("ler ice breakers, menu e boas-vindas pede ao ID da conta, nunca a `me`", async () => {
+      const c = await cliente();
+      await chamar(c, "ig_ler_ice_breakers");
+      await chamar(c, "ig_ler_menu");
+      await chamar(c, "ig_listar_boas_vindas");
+      assert.ok(m.graphFalsa.pedidos.length === 3 && m.graphFalsa.pedidos.every((p) => p.caminho.startsWith(`/${CONTA_TESTE.id}/`)), JSON.stringify(m.graphFalsa.pedidos.map((p) => p.caminho)));
+    });
+
+    it("quando a Meta diz que o campo não existe, a frase diz o que o dono pode fazer (não \"A Meta recusou o pedido\")", async () => {
+      m.graphFalsa.rota("GET", `/${CONTA_TESTE.id}/messenger_profile`, CAMPO_INEXISTENTE);
+      m.graphFalsa.rota("GET", `/${CONTA_TESTE.id}/welcome_message_flows`, { status: 400, corpo: { error: { message: "(#100) Tried accessing nonexisting field (welcome_message_flows)", type: "OAuthException", code: 100 } } });
+      const c = await cliente();
+      for (const n of ["ig_ler_ice_breakers", "ig_ler_menu", "ig_listar_boas_vindas"]) {
+        const r = await chamar(c, n);
+        assert.equal(r.isError, true, n);
+        assert.match(textoDe(r), /A Meta não deixou mexer na configuração da conversa .* desta conta\. Confira no app do Instagram se a conta permite acesso às mensagens/, n);
+        assert.doesNotMatch(textoDe(r), /A Meta recusou o pedido|nonexisting/, n);
+      }
+    });
+
+    it("na escrita, depois do sim, o mesmo erro da Meta vira a mesma frase clara (e o corpo foi para o caminho da conta)", async () => {
+      m.graphFalsa.rota("POST", `/${CONTA_TESTE.id}/messenger_profile`, CAMPO_INEXISTENTE);
+      const c = await cliente();
+      const r = await dizerSim(c, "ig_definir_ice_breakers", { perguntas: [{ pergunta: "Qual o horário?" }] });
+      assert.equal(r.isError, true, textoDe(r));
+      assert.match(textoDe(r), /A Meta não deixou mexer na configuração da conversa/);
+      assert.deepEqual(escritas().map((p) => [p.metodo, p.caminho]), [["POST", `/${CONTA_TESTE.id}/messenger_profile`]]);
+    });
+
+    it("outro erro 100 (valor inválido) continua com a frase de sempre da Meta", async () => {
+      m.graphFalsa.rota("GET", `/${CONTA_TESTE.id}/messenger_profile`, { status: 400, corpo: { error: { message: "Invalid parameter", type: "OAuthException", code: 100 } } });
+      const c = await cliente();
+      const r = await chamar(c, "ig_ler_ice_breakers");
+      assert.equal(r.isError, true);
+      assert.doesNotMatch(textoDe(r), /A Meta não deixou mexer na configuração da conversa/);
     });
   });
 
@@ -373,7 +414,7 @@ describe("0.10.0: configuração da conversa com a Graph falsa", () => {
       assert.equal(r.isError, undefined, textoDe(r));
       assert.equal(escritas().length, 1);
       const p = escritas()[0]!;
-      assert.deepEqual([p.metodo, p.caminho, p.versao], ["POST", "/me/messenger_profile", "v27.0"]);
+      assert.deepEqual([p.metodo, p.caminho, p.versao], ["POST", `/${CONTA_TESTE.id}/messenger_profile`, "v27.0"]);
       assert.deepEqual(JSON.parse(p.corpo), {
         platform: "instagram",
         ice_breakers: [
@@ -405,7 +446,7 @@ describe("0.10.0: configuração da conversa com a Graph falsa", () => {
       assert.deepEqual(m.graphFalsa.pedidos, []);
     });
 
-    it("apagar: DELETE em /me/messenger_profile com {fields: [\"ice_breakers\"]} no corpo, depois do sim", async () => {
+    it("apagar: DELETE em /<conta>/messenger_profile com {fields: [\"ice_breakers\"]} no corpo, depois do sim", async () => {
       const c = await cliente();
       const aberto = await abrir(c, "ig_apagar_ice_breakers", {});
       assert.match(formularioDe(aberto).message, /Apagar todas as perguntas de abertura da conversa de @conta_de_teste\.\nApagar não tem volta\./);
@@ -414,12 +455,12 @@ describe("0.10.0: configuração da conversa com a Graph falsa", () => {
       assert.equal(r.isError, undefined, textoDe(r));
       assert.equal(escritas().length, 1);
       const p = escritas()[0]!;
-      assert.deepEqual([p.metodo, p.caminho], ["DELETE", "/me/messenger_profile"]);
+      assert.deepEqual([p.metodo, p.caminho], ["DELETE", `/${CONTA_TESTE.id}/messenger_profile`]);
       assert.deepEqual(JSON.parse(p.corpo), { fields: ["ice_breakers"] });
     });
 
     it("a Meta recusa: o erro traduzido volta ao Claude", async () => {
-      m.graphFalsa.rota("POST", "/me/messenger_profile", { status: 400, corpo: { error: { message: "Invalid parameter", type: "OAuthException", code: 100, fbtrace_id: "Aabc" } } });
+      m.graphFalsa.rota("POST", `/${CONTA_TESTE.id}/messenger_profile`, { status: 400, corpo: { error: { message: "Invalid parameter", type: "OAuthException", code: 100, fbtrace_id: "Aabc" } } });
       const c = await cliente();
       const r = await dizerSim(c, "ig_definir_ice_breakers", ARGS_DAS_ESCRITAS.ig_definir_ice_breakers!);
       assert.equal(r.isError, true);
@@ -440,7 +481,7 @@ describe("0.10.0: configuração da conversa com a Graph falsa", () => {
       const r = await voltar(c, "ig_definir_menu", args, aberto, aceitar({ confirmo: true }));
       assert.equal(r.isError, undefined, textoDe(r));
       const p = escritas()[0]!;
-      assert.deepEqual([p.metodo, p.caminho], ["POST", "/me/messenger_profile"]);
+      assert.deepEqual([p.metodo, p.caminho], ["POST", `/${CONTA_TESTE.id}/messenger_profile`]);
       assert.deepEqual(JSON.parse(p.corpo), {
         platform: "instagram",
         persistent_menu: [{ locale: "default", call_to_actions: [{ type: "postback", title: "Falar com atendente", payload: "CARE_HELP" }, { type: "web_url", title: "Loja", url: URL_LOJA }] }],
@@ -470,12 +511,12 @@ describe("0.10.0: configuração da conversa com a Graph falsa", () => {
       assert.deepEqual(m.graphFalsa.pedidos, []);
     });
 
-    it("apagar: DELETE em /me/messenger_profile com {fields: [\"persistent_menu\"]}", async () => {
+    it("apagar: DELETE em /<conta>/messenger_profile com {fields: [\"persistent_menu\"]}", async () => {
       const c = await cliente();
       const r = await dizerSim(c, "ig_apagar_menu", {});
       assert.equal(r.isError, undefined, textoDe(r));
       const p = escritas()[0]!;
-      assert.deepEqual([p.metodo, p.caminho], ["DELETE", "/me/messenger_profile"]);
+      assert.deepEqual([p.metodo, p.caminho], ["DELETE", `/${CONTA_TESTE.id}/messenger_profile`]);
       assert.deepEqual(JSON.parse(p.corpo), { fields: ["persistent_menu"] });
     });
   });
@@ -494,7 +535,7 @@ describe("0.10.0: configuração da conversa com a Graph falsa", () => {
       assert.equal(r.isError, undefined, textoDe(r));
       assert.equal(resultadoDe(r).resultado.flow_id, "F9");
       const p = escritas()[0]!;
-      assert.deepEqual([p.metodo, p.caminho, p.query], ["POST", "/me/welcome_message_flows", {}]);
+      assert.deepEqual([p.metodo, p.caminho, p.query], ["POST", `/${CONTA_TESTE.id}/welcome_message_flows`, {}]);
       assert.deepEqual(JSON.parse(p.corpo), {
         eligible_platforms: ["instagram"],
         name: "Março",
@@ -530,7 +571,7 @@ describe("0.10.0: configuração da conversa com a Graph falsa", () => {
       const r = await voltar(c, "ig_editar_boas_vindas", args, aberto, aceitar({ confirmo: true }));
       assert.equal(r.isError, undefined, textoDe(r));
       const p = escritas()[0]!;
-      assert.deepEqual([p.metodo, p.caminho, p.query], ["POST", "/me/welcome_message_flows", { flow_id: "F1" }]);
+      assert.deepEqual([p.metodo, p.caminho, p.query], ["POST", `/${CONTA_TESTE.id}/welcome_message_flows`, { flow_id: "F1" }]);
       assert.deepEqual(JSON.parse(p.corpo), { name: "Março 2", welcome_message: { message: { text: "Novo texto", quick_replies: [{ content_type: "text", title: "Sim", payload: "S" }] } } });
     });
 
@@ -560,14 +601,14 @@ describe("0.10.0: configuração da conversa com a Graph falsa", () => {
       assert.deepEqual(m.graphFalsa.pedidos, [], "recusou antes de falar com a Meta");
     });
 
-    it("apagar: DELETE em /me/welcome_message_flows?flow_id=… depois do sim, sem corpo", async () => {
+    it("apagar: DELETE em /<conta>/welcome_message_flows?flow_id=… depois do sim, sem corpo", async () => {
       const c = await cliente();
       const aberto = await abrir(c, "ig_apagar_boas_vindas", { flow_id: "F1" });
       assert.match(formularioDe(aberto).message, /Apagar a mensagem de boas-vindas "Março" de @conta_de_teste\.\nApagar não tem volta\./);
       const r = await voltar(c, "ig_apagar_boas_vindas", { flow_id: "F1" }, aberto, aceitar({ confirmo: true }));
       assert.equal(r.isError, undefined, textoDe(r));
       const p = escritas()[0]!;
-      assert.deepEqual([p.metodo, p.caminho, p.query, p.corpo], ["DELETE", "/me/welcome_message_flows", { flow_id: "F1" }, ""]);
+      assert.deepEqual([p.metodo, p.caminho, p.query, p.corpo], ["DELETE", `/${CONTA_TESTE.id}/welcome_message_flows`, { flow_id: "F1" }, ""]);
     });
   });
 });
