@@ -26,7 +26,7 @@ import type { Contexto } from "./contexto.ts";
 import { log as logar } from "./log.ts";
 import { formatarLocal } from "./fuso.ts";
 import { limpar, registrar } from "./segredos.ts";
-import { ErroDoWebhook, fraseDeConfiguracaoDoWebhook, type Webhook } from "./webhook-fila.ts";
+import { ErroDoWebhook, FRASE_SEM_SENHA_DE_ADMIN, fraseDeConfiguracaoDoWebhook, type Webhook } from "./webhook-fila.ts";
 
 export const MAXIMO_DO_NOME_DA_REGRA = 80;
 export const MAXIMO_DE_PALAVRAS = 20;
@@ -312,8 +312,7 @@ export type WebhookPronto = Extract<Webhook, { estado: "ok" }>;
 
 const TEMPO_LIMITE_MS = 15_000;
 
-export const FRASE_SEM_ADMIN =
-  "Falta o segredo de administração do webhook (IG_WEBHOOK_ADMIN_SECRET), o mesmo ADMIN_SECRET do Worker: sem ele não dá para criar, mudar, apagar, pausar nem religar regras. Rode `npx wrangler secret put ADMIN_SECRET` na pasta webhook-fila/ e cole o mesmo valor no campo do segredo de administração da extensão Instagram no Claude Desktop (fora da extensão, defina IG_WEBHOOK_ADMIN_SECRET) e reinicie o Claude Desktop. Nada foi alterado.";
+export const FRASE_SEM_ADMIN = `${FRASE_SEM_SENHA_DE_ADMIN} Nada foi alterado.`;
 
 /** O webhook configurado, ou lança a frase de como ligar. `escrita` também exige o segredo de administração. */
 export async function webhookParaRegras(ctx: Contexto, escrita: boolean): Promise<WebhookPronto> {
@@ -347,6 +346,9 @@ export interface OpcoesDeAdmin {
 export const FRASE_WORKER_ANTIGO =
   "Esse Worker é de antes das várias contas: ele guarda um token só. Publique de novo o Worker da pasta webhook-fila/ (o README dela tem o passo a passo) e tente outra vez.";
 
+/** O Worker responde 404 nas rotas de agendamento: o publicado é de antes delas. */
+export const FRASE_WORKER_SEM_ROTAS_DE_AGENDAMENTO = "O Worker publicado é de antes da versão com agendamento. Publique de novo o da pasta webhook-fila/ (o README dela tem o passo a passo).";
+
 function fraseDoErro(status: number, erroDoWorker: string | null, caminho = ""): string {
   if (status === 401) {
     return erroDoWorker !== null && /assinatura/i.test(erroDoWorker)
@@ -360,6 +362,7 @@ function fraseDoErro(status: number, erroDoWorker: string | null, caminho = ""):
   }
   if (erroDoWorker !== null) return erroDoWorker;
   if (status === 404 && caminho.startsWith("/tokens")) return `${FRASE_WORKER_ANTIGO} Nada foi alterado.`;
+  if (status === 404 && caminho.startsWith("/agendamentos")) return FRASE_WORKER_SEM_ROTAS_DE_AGENDAMENTO;
   if (status === 404) return "Esse Worker não tem as rotas das regras: o publicado talvez seja de antes da versão com regras. Publique de novo o da pasta webhook-fila/ (o README dela tem o passo a passo).";
   return `O webhook com fila respondeu ${status}.`;
 }
@@ -403,7 +406,7 @@ export async function chamarAdmin<T>(web: WebhookPronto, chamada: ChamadaDeAdmin
   }
   if (!r.ok) {
     const doWorker = ehObjeto(dados) && typeof dados.erro === "string" ? limpar(dados.erro) : null;
-    throw new ErroDoWebhook(limpar(fraseDoErro(r.status, doWorker, chamada.caminho)));
+    throw new ErroDoWebhook(limpar(fraseDoErro(r.status, doWorker, chamada.caminho)), r.status);
   }
   if (!ehObjeto(dados)) throw new ErroDoWebhook("O webhook com fila devolveu algo que não é JSON: confira se o endereço é o do Worker da pasta webhook-fila/.");
   return dados as T;

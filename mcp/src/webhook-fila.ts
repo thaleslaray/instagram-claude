@@ -169,20 +169,20 @@ export async function resolverWebhook(deps: DependenciasDoWebhook): Promise<Webh
   return problemaAdmin ? { estado: "ok", url: url.url, token, adminProblema: problemaAdmin } : { estado: "ok", url: url.url, token, admin };
 }
 
-/** A frase de como ligar o webhook com fila, conforme o estado e o jeito de instalação. */
-export function fraseDeConfiguracaoDoWebhook(estado: Exclude<Webhook, { estado: "ok" }>, extensao: boolean): string {
-  if (estado.estado === "invalido") return `${estado.motivo} ${onde(extensao)}`;
-  const comeco =
-    estado.estado === "incompleto"
-      ? `Falta ${estado.falta === "endereco" ? "o endereço" : "o token"} do webhook com fila.`
-      : "O webhook com fila ainda não está ligado: sem ele este servidor não recebe o toque em ice breaker, item de menu e resposta rápida.";
-  return `${comeco} Suba o Worker da pasta webhook-fila/ do repositório (o README dela tem o passo a passo) e depois: ${onde(extensao)}`;
-}
+/** O passo da skill que ensina a ligar o Worker. */
+export const PASSO_DA_SKILL = 'A skill instagram-app-meta ensina a ligar o Worker em poucos passos (peça: "ligar o Worker").';
 
-function onde(extensao: boolean): string {
-  return extensao
-    ? "abra as configurações da extensão Instagram no Claude Desktop, preencha o endereço https do Worker e o token do webhook (o mesmo RELAY_TOKEN do Worker) e reinicie o Claude Desktop. A aba Code usa o que a extensão guardar."
-    : "defina IG_WEBHOOK_URL (o endereço https do Worker) e IG_WEBHOOK_TOKEN (o mesmo RELAY_TOKEN do Worker) no ambiente do servidor, ou preencha os campos da extensão Instagram no Claude Desktop e reinicie o Claude Desktop (a cópia da aba Code usa o que a extensão guardar).";
+/** Falta a senha de administração do Worker: a mesma frase em todas as ferramentas que escrevem nele (cada uma acrescenta o seu "Nada foi ..."). */
+export const FRASE_SEM_SENHA_DE_ADMIN = `Falta a senha de administração do Worker nas configurações da extensão. ${PASSO_DA_SKILL}`;
+
+/**
+ * A frase curta de como ligar o Worker, a mesma em regras, eventos e agendamento. Nunca cita variável de ambiente nem explica a
+ * parte técnica: a skill ensina o passo a passo. Os nomes são sempre estes: "o endereço", "o token" e "a senha de administração".
+ */
+export function fraseDeConfiguracaoDoWebhook(estado: Exclude<Webhook, { estado: "ok" }>, _extensao?: boolean): string {
+  if (estado.estado === "invalido") return `${estado.motivo} ${PASSO_DA_SKILL}`;
+  if (estado.estado === "incompleto") return `Falta ${estado.falta === "endereco" ? "o endereço" : "o token"} do Worker nas configurações da extensão. ${PASSO_DA_SKILL}`;
+  return `O Worker ainda não está ligado. ${PASSO_DA_SKILL}`;
 }
 
 /** Para o stdio: a configuração lida do ambiente do processo e do que a extensão guardou. */
@@ -374,6 +374,12 @@ export interface RespostaDoPull {
 
 export class ErroDoWebhook extends Error {
   override name = "ErroDoWebhook";
+  /** O status HTTP do Worker, quando o erro veio de uma resposta dele. */
+  readonly status: number | undefined;
+  constructor(mensagem: string, status?: number) {
+    super(mensagem);
+    this.status = status;
+  }
 }
 
 const textoOuNulo = (v: unknown): string | null => (typeof v === "string" && v !== "" ? v : null);

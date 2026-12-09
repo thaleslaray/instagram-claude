@@ -211,7 +211,7 @@ describe("0.12.0: cliente das rotas de administração", () => {
   it("escrita sem o segredo de administração nem chega a sair; leitura sai só com o Bearer", async () => {
     const f = falso(() => Response.json({ regras: [] }));
     const semAdmin = { estado: "ok", url: URL_DO_WORKER, token: TOKEN } as const;
-    await assert.rejects(chamarAdmin(semAdmin, { metodo: "POST", caminho: "/pausa", corpo: { pausado: true } }, { fetch: f.fetchFalso }), /Falta o segredo de administração do webhook \(IG_WEBHOOK_ADMIN_SECRET\)/);
+    await assert.rejects(chamarAdmin(semAdmin, { metodo: "POST", caminho: "/pausa", corpo: { pausado: true } }, { fetch: f.fetchFalso }), /Falta a senha de administração do Worker nas configurações da extensão/);
     assert.equal(f.chamadas.length, 0);
     await chamarAdmin(semAdmin, { metodo: "GET", caminho: "/regras" }, { fetch: f.fetchFalso });
     const h = new Headers(f.chamadas[0]!.init.headers);
@@ -512,12 +512,12 @@ describe("0.12.0: as ferramentas das regras (Worker de verdade em memória)", ()
       for (const n of ["ig_listar_regras", "ig_disparos_das_regras"]) {
         const r = await chamar(c, n);
         assert.equal(resultadoDe(r).configurado, false, n);
-        assert.match(resultadoDe(r).aviso, /webhook com fila ainda não está ligado/);
+        assert.match(resultadoDe(r).aviso, /O Worker ainda não está ligado\. A skill instagram-app-meta/);
       }
       for (const [n, args] of [["ig_criar_regra", regraDePreco()], ["ig_pausar_regras", { pausar: true }], ["ig_enviar_token_ao_webhook", {}]] as const) {
         const r = await chamar(c, n, args);
         assert.equal(r.isError, true, n);
-        assert.match(textoDe(r), /webhook com fila ainda não está ligado.*Nada foi alterado/s, n);
+        assert.match(textoDe(r), /O Worker ainda não está ligado.*Nada foi alterado/s, n);
       }
     });
 
@@ -528,7 +528,7 @@ describe("0.12.0: as ferramentas das regras (Worker de verdade em memória)", ()
         const r = await chamar(c, n, args);
         assert.equal(r.isError, true, `${n} ${JSON.stringify(args)}`);
         assert.equal(r.resultType, undefined, `${n}: sem formulário`);
-        assert.match(textoDe(r), /Falta o segredo de administração do webhook \(IG_WEBHOOK_ADMIN_SECRET\).*ADMIN_SECRET.*Nada foi alterado/s, n);
+        assert.match(textoDe(r), /Falta a senha de administração do Worker nas configurações da extensão\. A skill instagram-app-meta.*Nada foi alterado/s, n);
       }
       assert.deepEqual(escritasAoWorker(), []);
       assert.equal(w.chamadasAoWorker.length, 0, "nem leitura antes de recusar");
@@ -789,7 +789,7 @@ describe("0.12.0: as ferramentas das regras (Worker de verdade em memória)", ()
       ligarWorker({ admin: undefined }, { ADMIN_SECRET: undefined });
       const semAdmin = resultadoDe(await chamar(c, "ig_listar_regras"));
       assert.equal(semAdmin.administracao_configurada, false);
-      assert.match(semAdmin.aviso, /Falta o segredo de administração/);
+      assert.match(semAdmin.aviso, /Falta a senha de administração do Worker/);
     });
 
     it("com o segredo no Worker e o conector sem ele, a leitura responde com a frase da assinatura", async () => {

@@ -8,7 +8,8 @@ import { ErroGraph } from "./erros.ts";
 import { calcularJanela, CAMPOS_CONVERSA, type ConversaCrua, type MensagemCrua } from "./janela.ts";
 import { temFicha } from "./ficha.ts";
 import { listarAgendamentos, opcoesDoWorker } from "./agendamento.ts";
-import { lerEstadoDoWorker } from "./regras.ts";
+import { FRASE_WORKER_SEM_ROTAS_DE_AGENDAMENTO, lerEstadoDoWorker } from "./regras.ts";
+import { ErroDoWebhook } from "./webhook-fila.ts";
 import { limpar } from "./segredos.ts";
 
 /** O resultado fica guardado por 5 minutos (`atualizar: true` força uma leitura nova). */
@@ -178,6 +179,8 @@ async function lerAgendadosDoWorker(base: Contexto, signal: AbortSignal | undefi
     }
     return { porConta };
   } catch (erro) {
+    // Worker que nem tem as rotas (404): a frase é a do agendamento, não a das regras.
+    if (erro instanceof ErroDoWebhook && erro.status === 404) return { porConta: new Map(), aviso: `Não consegui ler os agendados do Worker (${FRASE_WORKER_SEM_ROTAS_DE_AGENDAMENTO}).` };
     return { porConta: new Map(), aviso: `Não consegui ler os agendados do Worker (${motivoCurto(erro)}).` };
   }
 }

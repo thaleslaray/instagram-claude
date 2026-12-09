@@ -9,20 +9,18 @@ import type { Contexto } from "./contexto.ts";
 import { formatarLongaComFuso, lerDataLocal } from "./fuso.ts";
 import type { ItemDePublicacao, CorpoDePublicacao } from "./publicacao.ts";
 import { chamarAdmin, contasEmTexto, lerEstadoDoWorker, type OpcoesDeAdmin, type WebhookPronto } from "./regras.ts";
-import type { Webhook } from "./webhook-fila.ts";
+import { FRASE_SEM_SENHA_DE_ADMIN, fraseDeConfiguracaoDoWebhook, PASSO_DA_SKILL, type Webhook } from "./webhook-fila.ts";
 
-/** O passo da skill que ensina a ligar o Worker. */
-export const PASSO_DA_SKILL = 'A skill instagram-app-meta ensina a ligar o Worker em poucos passos (peça: "ligar o Worker").';
+export { PASSO_DA_SKILL };
 
 /** Até aqui não tem Worker: a frase curta, conforme o que falta. Nunca é uma explicação técnica. */
 export function fraseSemWorker(web: Exclude<Webhook, { estado: "ok" }>): string {
-  if (web.estado === "invalido") return `${web.motivo} ${PASSO_DA_SKILL}`;
-  if (web.estado === "incompleto") return `Falta ${web.falta === "endereco" ? "o endereço" : "a senha"} do Worker nas configurações da extensão. ${PASSO_DA_SKILL}`;
+  if (web.estado !== "nao_configurado") return fraseDeConfiguracaoDoWebhook(web);
   return `Para agendar, o Worker precisa estar ligado: é ele que publica com o computador desligado. ${PASSO_DA_SKILL}`;
 }
 
 /** Falta a senha de administração (agendar, mudar e cancelar escrevem no Worker). */
-export const FRASE_SEM_SENHA_DO_WORKER = `Falta a senha de administração do Worker nas configurações da extensão (o ADMIN_SECRET). ${PASSO_DA_SKILL} Nada foi agendado.`;
+export const FRASE_SEM_SENHA_DO_WORKER = `${FRASE_SEM_SENHA_DE_ADMIN} Nada foi agendado.`;
 
 export const FRASE_WORKER_SEM_AGENDAMENTO = `O Worker ligado é de antes do agendamento. Publique de novo o Worker da pasta webhook-fila/. ${PASSO_DA_SKILL} Nada foi agendado.`;
 

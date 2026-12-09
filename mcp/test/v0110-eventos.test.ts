@@ -118,22 +118,21 @@ describe("0.11.0: ig_eventos_recebidos", () => {
     assert.ok(!r.isError);
     assert.equal(r.structuredContent?.configurado, false);
     assert.deepEqual(r.structuredContent?.eventos, []);
-    assert.match(r.structuredContent?.aviso, /webhook com fila ainda não está ligado/);
-    assert.match(r.structuredContent?.aviso, /webhook-fila\//);
-    assert.match(r.structuredContent?.aviso, /IG_WEBHOOK_URL/);
+    assert.equal(r.structuredContent?.aviso, 'O Worker ainda não está ligado. A skill instagram-app-meta ensina a ligar o Worker em poucos passos (peça: "ligar o Worker").');
+    assert.doesNotMatch(r.structuredContent?.aviso, /IG_WEBHOOK|RELAY_TOKEN|ADMIN_SECRET/);
   });
 
   it("sem configuração na extensão: manda para os campos da extensão", async () => {
     process.env.IG_INSTALACAO = "extensao";
     const r = await chamar();
-    assert.match(r.structuredContent?.aviso, /configurações da extensão Instagram no Claude Desktop/);
+    assert.match(r.structuredContent?.aviso, /A skill instagram-app-meta ensina a ligar o Worker/);
     assert.doesNotMatch(r.structuredContent?.aviso, /IG_WEBHOOK_URL/);
   });
 
   it("configuração pela metade ou inválida: a frase diz o que falta, e o token nunca aparece", async () => {
     for (const [estado, procurado] of [
-      [{ estado: "incompleto", falta: "token" }, /Falta o token do webhook/],
-      [{ estado: "incompleto", falta: "endereco" }, /Falta o endereço do webhook/],
+      [{ estado: "incompleto", falta: "token" }, /Falta o token do Worker nas configurações da extensão\. A skill/],
+      [{ estado: "incompleto", falta: "endereco" }, /Falta o endereço do Worker nas configurações da extensão\. A skill/],
       [{ estado: "invalido", motivo: "O endereço do webhook precisa começar com https://." }, /começar com https/],
     ] as const) {
       ligar(workerFalso([]), estado);

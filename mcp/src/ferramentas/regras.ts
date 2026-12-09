@@ -16,7 +16,7 @@ import { mensagemSemToken } from "../cofre.ts";
 import { ehExtensao } from "../config.ts";
 import { arrobaOuId, listaDeContas, resolverConta } from "../contas.ts";
 import { clienteTemFormulario, registrarEscrita, registrarLeitura, respostaJson } from "../respostas.ts";
-import { fraseDeConfiguracaoDoWebhook } from "../webhook-fila.ts";
+import { FRASE_SEM_SENHA_DE_ADMIN, fraseDeConfiguracaoDoWebhook } from "../webhook-fila.ts";
 import { mensagemSemFormulario } from "../escrita.ts";
 import { executarEscritaDireta } from "../escrita-direta.ts";
 import type { Contexto } from "../contexto.ts";
@@ -120,7 +120,7 @@ export function registrarRegras(server: McpServer, _base: Contexto): void {
       const regras = filtro ? lista.regras.filter((r) => r.contas === undefined || r.contas.includes(filtro.id)) : lista.regras;
       const pausadas = (lista.pausadas ?? estado.pausadas ?? []).map((id) => contasEmTexto(ctx, [id]));
       const avisos: string[] = [];
-      if (web.admin === undefined) avisos.push(web.adminProblema ?? "Falta o segredo de administração do webhook (IG_WEBHOOK_ADMIN_SECRET): dá para ler, mas não criar, mudar, apagar nem pausar regras.");
+      if (web.admin === undefined) avisos.push(web.adminProblema ?? `${FRASE_SEM_SENHA_DE_ADMIN} Dá para ler as regras, mas não criar, mudar, apagar nem pausar.`);
       if (estado.multicontas !== true && ctx.contas.contas.length > 1) avisos.push(`${FRASE_WORKER_ANTIGO} Enquanto isso, ele só responde com um token.`);
       if (lista.pausado) avisos.push("As regras estão PAUSADAS em todas as contas: nenhuma responde até religar (ig_pausar_regras com pausar false, pelo formulário).");
       else if (pausadas.length > 0) avisos.push(`As regras de ${listaDeNomes(pausadas)} estão PAUSADAS: religue com ig_pausar_regras (pausar false, com a conta, pelo formulário).`);
