@@ -26,12 +26,20 @@ export function sqlEmMemoria(): Sql {
 }
 
 export function montarEnv(sobrescrever: Partial<Env> = {}, sql: Sql = sqlEmMemoria()): Env {
-  const fila = new Fila({ storage: { sql } });
-  return {
-    FILA: { idFromName: (nome) => nome, get: () => ({ fetch: (url, init) => fila.fetch(new Request(url, init)) }) },
+  // O Durable Object recebe o MESMO env do Worker (como na Cloudflare): é dentro dele que os pedidos à Graph saem.
+  const env: Env = {
+    FILA: { idFromName: (nome) => nome, get: (_id, opcoes) => { env.DICAS_DE_REGIAO?.push(opcoes?.locationHint); return { fetch: (url, init) => fila.fetch(new Request(url, init)) }; } },
+    FETCH_TRACE: traceFalso(),
     ...SEGREDOS,
     ...sobrescrever,
   };
+  const fila = new Fila({ storage: { sql } }, env);
+  return env;
+}
+
+/** O `cdn-cgi/trace` falso: o data center onde o objeto "está" (o teste muda `colo`). */
+export function traceFalso(colo = "GRU"): typeof fetch {
+  return (async () => new Response(`fl=00f0\nh=www.cloudflare.com\nip=203.0.113.9\ncolo=${colo}\nhttp=http/2\n`)) as typeof fetch;
 }
 
 export async function assinar(corpo: string, segredo: string = SEGREDOS.APP_SECRET): Promise<string> {

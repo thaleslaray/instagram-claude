@@ -23,7 +23,8 @@ export interface PecaDaFila {
 
 export interface NamespaceDaFila {
   idFromName(nome: string): unknown;
-  get(id: unknown): PecaDaFila;
+  /** `locationHint`: dica de região, só vale na criação do objeto (https://developers.cloudflare.com/durable-objects/reference/data-location/). */
+  get(id: unknown, opcoes?: { locationHint?: string }): PecaDaFila;
 }
 
 export interface Env {
@@ -42,6 +43,12 @@ export interface Env {
   GRAPH_VERSION?: string;
   /** 0.12.0: teto global de respostas por hora (padrão 100; de 1 a 1.000). */
   LIMITE_GLOBAL_POR_HORA?: string;
+  /** Dica de região do Durable Object (não é segredo; vai em `vars`): "sam", "weur", "enam"... Só vale na criação do objeto. Sem ela, o objeto nasce perto da primeira requisição. */
+  REGIAO?: string;
+  /** SÓ TESTES: guarda cada `locationHint` pedido ao `get()` do objeto. Em produção nunca existe. */
+  DICAS_DE_REGIAO?: Array<string | undefined>;
+  /** SÓ TESTES: o `fetch` do diagnóstico de região (`cdn-cgi/trace`). Em produção nunca existe. */
+  FETCH_TRACE?: typeof fetch;
   /** SÓ TESTES: o `fetch` que fala com a Graph (nos testes é falso). Em produção nunca existe. */
   FETCH_GRAPH?: typeof fetch;
   /** SÓ TESTES: o relógio (milissegundos). Em produção nunca existe. */

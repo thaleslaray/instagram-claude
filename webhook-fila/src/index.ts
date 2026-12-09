@@ -6,14 +6,13 @@
 // - 0.12.0: depois do 200, `ctx.waitUntil` roda as regras de resposta automática (motor.ts) e as rotas de administração delas
 //   (admin.ts: /estado, /regras, /pausa, /disparos, /token), todas com Bearer + assinatura HMAC.
 // - 0.10.0 (agendamento): o Cron Trigger (a cada minuto, ver wrangler.jsonc) chama `scheduled`, que roda o publicador (publicador.ts) dos
-//   posts agendados; as rotas `/agendamentos` (admin.ts) criam, listam, reagendam e cancelam.
+//   posts agendados (só acorda o Durable Object: os pedidos à Graph saem de dentro dele); as rotas `/agendamentos` (admin.ts) criam, listam, reagendam e cancelam.
 // O texto das DMs nunca vai para o log.
 
 import { ehRotaDeAdmin, tratarAdmin } from "./admin.ts";
 import { assinaturaValida, iguaisConstante } from "./cripto.ts";
 import { extrairEventos } from "./eventos.ts";
-import { agoraDe, processarEventos } from "./motor.ts";
-import { rodarAgendamentos } from "./publicador.ts";
+import { agoraDe } from "./motor.ts";
 import type { EventoInserido } from "./repositorio.ts";
 import type { ContextoDeExecucao, Env, NovoEvento } from "./tipos.ts";
 
@@ -21,12 +20,21 @@ export { Fila } from "./fila.ts";
 export { assinaturaValida, iguaisConstante };
 export type { Env } from "./tipos.ts";
 
+/**
+ * O Durable Object `principal`. `REGIAO` (opcional, em `vars`) vira `locationHint`: só vale quando o objeto é criado; depois dele existir
+ * a dica não o move. Sem ela, o objeto nasce perto da primeira requisição.
+ */
+export const objetoFila = (env: Env): ReturnType<Env["FILA"]["get"]> => {
+  const dica = env.REGIAO?.trim();
+  return env.FILA.get(env.FILA.idFromName("principal"), dica ? { locationHint: dica } : undefined);
+};
+
 const ehRaizOuWebhook = (caminho: string): boolean => caminho === "/" || caminho === "/webhook";
 
 export default {
   async fetch(req: Request, env: Env, ctx?: ContextoDeExecucao): Promise<Response> {
     const url = new URL(req.url);
-    const fila = (): ReturnType<Env["FILA"]["get"]> => env.FILA.get(env.FILA.idFromName("principal"));
+    const fila = (): ReturnType<Env["FILA"]["get"]> => objetoFila(env);
 
     if (url.pathname === "/health" && req.method === "GET") return new Response("ok");
 
@@ -61,7 +69,8 @@ export default {
         console.log(`webhook: ${eventos.length} evento(s), ${novos} novo(s) ${JSON.stringify(porTipo)}`);
         // As regras de resposta automática rodam DEPOIS do 200: a Meta exige resposta rápida (só os eventos novos; o reenvio não dispara de novo).
         if (inseridos.length > 0) {
-          const trabalho = processarEventos(env, fila(), inseridos);
+          // Quem responde à Meta é o objeto (mesmo lugar de sempre), não este handler, que roda perto dos servidores da Meta.
+          const trabalho = fila().fetch("https://fila/motor/processar-eventos", { method: "POST", headers: { "x-agora": String(agoraDe(env)) }, body: JSON.stringify(inseridos) }).then(() => undefined, () => undefined);
           if (ctx?.waitUntil) ctx.waitUntil(trabalho);
           else await trabalho;
         }
@@ -83,9 +92,14 @@ export default {
     return new Response("nao encontrado", { status: 404 });
   },
 
-  /** O Cron Trigger (a cada minuto): leva os posts agendados um passo adiante. `waitUntil` garante que a rodada termina mesmo depois do retorno. */
+  /**
+   * O Cron Trigger (a cada minuto) só ACORDA o Durable Object: quem fala com a Graph é o objeto (publicador.ts roda lá dentro), para
+   * que todo pedido à Meta saia do mesmo lugar e não de um data center qualquer escolhido para o Cron. `waitUntil` garante que a rodada termina.
+   */
   async scheduled(_controle: unknown, env: Env, ctx?: ContextoDeExecucao): Promise<void> {
-    const rodada = rodarAgendamentos(env, env.FILA.get(env.FILA.idFromName("principal")));
+    const rodada = objetoFila(env)
+      .fetch("https://fila/motor/agendamentos/rodar", { method: "POST", headers: { "x-agora": String(agoraDe(env)) } })
+      .then(() => undefined, (e: unknown) => console.log(`agendamento: não consegui acordar o objeto (${e instanceof Error ? e.name : "erro"})`));
     if (ctx?.waitUntil) ctx.waitUntil(rodada);
     else await rodada;
   },

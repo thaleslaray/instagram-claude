@@ -54,6 +54,9 @@ async function estado(env: Env, fila: PecaDaFila, agora: number): Promise<Respon
     tokens_gravados_em: number | null;
     contas: Array<{ id: string; arroba: string | null; token: number; regras: number; usados_na_ultima_hora: number; pausada: boolean }>;
     ultimo_problema: { quando: string; motivo: string } | null;
+    regiao_do_objeto?: string | null;
+    regiao_do_ultimo_pedido_a_meta?: string | null;
+    ultimo_pedido_a_meta_em?: string | null;
     limite_global_por_hora: number;
     usados_na_ultima_hora: number;
   };
@@ -85,6 +88,11 @@ async function estado(env: Env, fila: PecaDaFila, agora: number): Promise<Respon
     limite_global_por_hora: e.limite_global_por_hora,
     usados_na_ultima_hora: e.usados_na_ultima_hora,
     graph_version: versaoDaGraph(env),
+    // Onde o Durable Object está (código do data center). Todo pedido à Meta sai daí; null se o diagnóstico não respondeu.
+    regiao_do_objeto: e.regiao_do_objeto ?? null,
+    regiao_do_ultimo_pedido_a_meta: e.regiao_do_ultimo_pedido_a_meta ?? null,
+    ultimo_pedido_a_meta_em: e.ultimo_pedido_a_meta_em ?? null,
+    regiao_pedida: env.REGIAO?.trim() || null,
     ultimo_problema: e.ultimo_problema,
   });
 }

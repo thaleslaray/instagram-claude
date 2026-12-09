@@ -8,7 +8,10 @@ import { aplicarEdicao, LIMITE_GLOBAL_PADRAO, validarNovaRegra } from "./regra.t
 import { RepositorioDeRegras, type TokenParaGravar } from "./regras-repositorio.ts";
 import { ErroDeAgendamento, validarPedido } from "./agendamento.ts";
 import { type EstadoDoAgendamento, MAXIMO_DE_AGENDADOS_ATIVOS, type Mudancas, RepositorioDeAgendamentos, visaoDe } from "./agendamentos-repositorio.ts";
-import type { EstadoDoObjeto, NovoEvento } from "./tipos.ts";
+import { rodarAgendamentos } from "./publicador.ts";
+import { processarEventos } from "./motor.ts";
+import type { EventoInserido } from "./repositorio.ts";
+import type { Env, EstadoDoObjeto, NovoEvento, PecaDaFila } from "./tipos.ts";
 
 const json = (corpo: unknown, status = 200): Response => Response.json(corpo, { status });
 const erro = (frase: string, status = 400): Response => json({ erro: frase }, status);
@@ -29,11 +32,32 @@ export class Fila {
   readonly #repo: Repositorio;
   readonly #regras: RepositorioDeRegras;
   readonly #agendamentos: RepositorioDeAgendamentos;
+  /** O ambiente do Worker, com o `fetch` da Graph embrulhado para marcar o último pedido à Meta que saiu DESTE objeto. */
+  readonly #env: Env | undefined;
+  readonly #ele: PecaDaFila;
+  #regiao: string | null = null;
+  #ultimoPedidoAMeta: number | null = null;
 
-  constructor(estado: EstadoDoObjeto, _env?: unknown) {
+  constructor(estado: EstadoDoObjeto, env?: Env) {
     this.#repo = new Repositorio(estado.storage.sql);
     this.#regras = new RepositorioDeRegras(estado.storage.sql);
     this.#agendamentos = new RepositorioDeAgendamentos(estado.storage.sql);
+    // Todo pedido à Meta (publicar agendados, responder DMs) roda AQUI, dentro do objeto: sai sempre do mesmo lugar.
+    this.#env = env && { ...env, FETCH_GRAPH: (entrada, init) => { this.#ultimoPedidoAMeta = Date.now(); return (env.FETCH_GRAPH ?? fetch)(entrada, init); } };
+    this.#ele = { fetch: (url, init) => this.fetch(new Request(url, init)) };
+  }
+
+  /** O data center onde o objeto está (`colo=` do trace da Cloudflare), guardado em memória. Nunca lança: sem resposta, devolve null. */
+  async #descobrirRegiao(): Promise<string | null> {
+    if (this.#regiao !== null) return this.#regiao;
+    try {
+      const r = await (this.#env?.FETCH_TRACE ?? fetch)("https://www.cloudflare.com/cdn-cgi/trace", { redirect: "manual", signal: AbortSignal.timeout(3_000) });
+      const colo = /^colo=([A-Za-z0-9]{2,10})\s*$/m.exec(await r.text())?.[1];
+      if (colo) this.#regiao = colo.toUpperCase();
+    } catch {
+      // sem trace: o diagnóstico fica sem a região, o resto segue
+    }
+    return this.#regiao;
   }
 
   async fetch(req: Request): Promise<Response> {
@@ -64,6 +88,16 @@ export class Fila {
   // ---- o motor (chamado pelo Worker em segundo plano) ----
 
   async #motor(req: Request, url: URL, agora: number): Promise<Response> {
+    // O Cron (`scheduled`) e o webhook só acordam o objeto: o trabalho que fala com a Meta roda aqui dentro.
+    if (url.pathname === "/motor/agendamentos/rodar" && req.method === "POST") {
+      if (!this.#env) return json({ erro: "objeto sem ambiente" }, 500);
+      return json(await rodarAgendamentos(this.#env, this.#ele));
+    }
+    if (url.pathname === "/motor/processar-eventos" && req.method === "POST") {
+      if (!this.#env) return json({ erro: "objeto sem ambiente" }, 500);
+      await processarEventos(this.#env, this.#ele, (await req.json()) as EventoInserido[]);
+      return json({ ok: true });
+    }
     // Os posts agendados (o publicador, publicador.ts, pega, atualiza e confere a cota por aqui).
     if (url.pathname === "/motor/agendamentos/pegar" && req.method === "POST") {
       const { maximo } = (await req.json()) as { maximo?: number };
@@ -136,6 +170,9 @@ export class Fila {
           pausada: this.#regras.pausadaDaConta(c.id),
         })),
         ultimo_problema: this.#regras.lerProblema(),
+        regiao_do_objeto: await this.#descobrirRegiao(),
+        regiao_do_ultimo_pedido_a_meta: this.#ultimoPedidoAMeta === null ? null : await this.#descobrirRegiao(),
+        ultimo_pedido_a_meta_em: this.#ultimoPedidoAMeta === null ? null : new Date(this.#ultimoPedidoAMeta).toISOString(),
         limite_global_por_hora: limite,
         usados_na_ultima_hora: this.#regras.usadosNaHora(agora),
       });
