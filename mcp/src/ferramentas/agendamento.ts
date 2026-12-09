@@ -40,7 +40,7 @@ import {
   tipoEmTexto,
   workerParaAgendar,
 } from "../agendamento.ts";
-import { AVISO_DE_TAMANHO, nomeDaConta, pertoDoLimite } from "./comum.ts";
+import { AVISO_DE_TAMANHO, nomeDaConta, PreviaIdSchema, pertoDoLimite } from "./comum.ts";
 import {
   avisoDeLink,
   conferirComuns,
@@ -69,6 +69,7 @@ const Enquete = z
 const IdDoAgendamento = z.string().regex(/^[A-Za-z0-9_-]{1,64}$/, "O id do agendamento tem só letras, números, hífen e sublinhado");
 
 const EntradaAgendar = z.strictObject({
+  previa_id: PreviaIdSchema,
   tipo: z.enum(["post", "carrossel", "reels", "story"]).describe("O que agendar: post (UMA foto no feed), carrossel (2 a 20 itens), reels ou story. Cada tipo tem os seus campos, os mesmos de ig_publicar_post, ig_publicar_carrossel, ig_publicar_reels e ig_publicar_story"),
   quando: z
     .string()
@@ -237,7 +238,7 @@ export function registrarAgendamento(server: McpServer, base: Contexto): void {
       title: "Agendar uma publicação",
       description:
         "Agenda um post (uma foto), carrossel, Reels ou story para uma data e hora, e o Worker do webhook com fila publica na hora marcada, MESMO COM O COMPUTADOR DESLIGADO. Os campos são os de ig_publicar_post, ig_publicar_carrossel, ig_publicar_reels e ig_publicar_story (`tipo` diz qual), mais `quando` (ISO, no relógio do computador do dono; converta \"amanhã às 19h\" antes) e `conta`. " +
-        "Valida a mídia e a legenda no Mac como as ferramentas de publicar e abre o formulário do app (na aba Code) com a conta e o cliente, a mídia, a legenda e o horário (\"qui 11/12 às 19:00 (São Paulo)\"), junto de uma prévia visual no navegador. SÓ depois do sim do dono o arquivo do computador sobe para o Uploadcare (fica guardado até publicar; precisa da chave pública dele) e o pedido vai ao Worker. Na hora de publicar, nada é perguntado. " +
+        "Valida a mídia e a legenda no Mac como as ferramentas de publicar e abre o formulário do app (na aba Code) com a conta e o cliente, a mídia, a legenda e o horário (\"qui 11/12 às 19:00 (São Paulo)\"), depois de ig_previa (tipo agendamento, com os mesmos dados), que mostra a prévia visual no navegador do Claude. Passe o `previa_id` que ela devolveu. SÓ depois do sim do dono o arquivo do computador sobe para o Uploadcare (fica guardado até publicar; precisa da chave pública dele) e o pedido vai ao Worker. Na hora de publicar, nada é perguntado. " +
         "O Worker tenta 3 vezes (a cada 5 minutos) se algo falhar e marca \"falhou\" com o motivo; se a hora passar de 1 hora sem ele conseguir publicar (Worker fora do ar), NÃO publica sozinho. Respeita 100 posts por 24 h por conta. Vídeo do computador, até 100 MB (acima, use endereço https). " +
         "Antes de agendar, leia a ficha da conta (ig_ficha). Só existe na aba Code: na conversa comum não aparece e responde \"Bloqueado\". Sem o Worker ligado, a ferramenta diz em uma frase como ligar (a skill instagram-app-meta ensina). Mudar ou cancelar depois: ig_reagendar e ig_cancelar_agendado. Ver a lista: ig_listar_agendados.",
       inputSchema: EntradaAgendar,

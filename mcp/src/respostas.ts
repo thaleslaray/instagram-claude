@@ -10,6 +10,7 @@ import { createHash } from "node:crypto";
 import { inputRequired, inputResponse } from "@modelcontextprotocol/server";
 import * as z from "zod/v4";
 import { CAMPOS_DE_HORA, comHorasLocais, fusoDaMaquina } from "./fuso.ts";
+import { acharPrevia, daChamada } from "./previa-da-chamada.ts";
 import { fecharPreviaDoPedido } from "./previa-visual.ts";
 import { arrobaOuId, derivarContexto, escolherConta, rotuloDaConta, type ContaDoRegistro, type RegistroDeContas } from "./contas.ts";
 import { idDoEstadoDoFormulario, type RetornoDoFormulario } from "./confirmacao.ts";
@@ -454,6 +455,18 @@ export function registrarLeitura<Entrada extends StandardSchemaWithJSON, Saida e
   return registrar(server, nome, definicao, ANOTACOES_LEITURA, manipulador);
 }
 
+/** 0.10.2: o que `ig_previa` precisa de cada escrita: o esquema dos dados e o manipulador (a validação e a montagem da prévia). */
+export interface EscritaGuardada {
+  inputSchema: StandardSchemaWithJSON;
+  manipulador: (args: never, mcp: ServerContext, escrever: Escrever, ctx: Contexto) => Promise<CallToolResult>;
+}
+const escritasRegistradas = new WeakMap<McpServer, Map<string, EscritaGuardada>>();
+
+/** A escrita registrada com este nome neste servidor (para `ig_previa`). */
+export function escritaRegistrada(server: McpServer, nome: string): EscritaGuardada | undefined {
+  return escritasRegistradas.get(server)?.get(nome);
+}
+
 /**
  * Ferramenta de escrita. O manipulador recebe, como 3º argumento, `escrever(ferramenta, corpo, montarPrevia, enviar)`:
  * ele cria o pedido, mostra a prévia e só envia depois do sim do dono da conta (ficha 03).
@@ -475,6 +488,10 @@ export function registrarEscrita<Entrada extends StandardSchemaWithJSON, Saida e
   // Toda ação nova que pede o "sim" entra na lista do formulário: nenhuma fica num caminho esquecido.
   // (Nome sem o prefixo ig_ cai na recusa de `registrar`, que vem primeiro nas mensagens.)
   if (nome.startsWith("ig_") && !ferramentaTemFormulario(nome)) throw new Error(`Ferramenta ${nome} pede confirmação e não está em FERRAMENTAS_COM_FORMULARIO.`);
+  // 0.10.2: `ig_previa` roda a mesma validação desta escrita (o mesmo manipulador), só que no lugar do formulário sobe a página de prévia.
+  let guardadas = escritasRegistradas.get(server);
+  if (!guardadas) escritasRegistradas.set(server, (guardadas = new Map()));
+  guardadas.set(nome, { inputSchema: definicao.inputSchema, manipulador: manipulador as EscritaGuardada["manipulador"] });
   return registrar(
     server,
     nome,
@@ -482,6 +499,9 @@ export function registrarEscrita<Entrada extends StandardSchemaWithJSON, Saida e
     anotacoesEscrita(tipo),
     (args, mcp, ctx) => {
       const formulario = { argumentos: hashDaChamada(nome, args) };
+      // 0.10.2: `previa_id` (de `ig_previa`) é só do conector: entra no hash da chamada, mas o manipulador não o vê.
+      const { previa_id: previaId, ...semPrevia } = args as { previa_id?: unknown } & Record<string, unknown>;
+      const argsDoManipulador = (typeof previaId === "string" ? semPrevia : args) as typeof args;
       // A volta de um formulário não roda a ferramenta de novo: vai ao pedido guardado (a resposta nunca é argumento do modelo).
       const retorno = retornoDoFormulario(mcp);
       if (retorno?.estado !== undefined && !ehEstadoDaEscolha(retorno.estado)) {
@@ -495,7 +515,13 @@ export function registrarEscrita<Entrada extends StandardSchemaWithJSON, Saida e
       const montar = (dep: Contexto): EscreverBase => (ferramenta, corpo, montarPrevia, enviar, edicao) =>
         executarEscrita(dep, () => clienteTemTela(server, mcp), ferramenta, corpo, montarPrevia, enviar, edicao, temFormulario ? formulario : undefined);
       const escrever: Escrever = Object.assign(montar(ctx), { comContexto: montar });
-      return manipulador(args, mcp, escrever, ctx);
+      if (typeof previaId !== "string") return manipulador(argsDoManipulador, mcp, escrever, ctx);
+      // Com `previa_id`: a prévia tem de estar aberta e ser desta escrita. A foto que ela já subiu e conferiu não sobe de novo, e a página
+      // fecha quando o formulário voltar.
+      const entrada = acharPrevia(ctx.pedidos, previaId);
+      if (!entrada) return Promise.resolve(respostaErro(`A prévia ${previaId} não está mais aberta (ela dura 10 minutos ou até a escrita voltar do formulário) ou não existe. Chame ig_previa de novo com os mesmos dados, ou chame ${nome} sem previa_id. Nada foi enviado.`));
+      if (entrada.ferramenta !== nome) return Promise.resolve(respostaErro(`A prévia ${previaId} é de ${entrada.ferramenta}, não de ${nome}. Chame ig_previa com os dados desta escrita. Nada foi enviado.`));
+      return daChamada.run({ modo: "escrita", coleta: entrada, entrada }, () => manipulador(argsDoManipulador, mcp, escrever, ctx));
     },
     // O lote (só formulário) não tem cartão: não aponta para a tela.
     soComFormulario(nome) ? undefined : metaDaTela(),

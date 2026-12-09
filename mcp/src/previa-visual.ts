@@ -1,10 +1,12 @@
 // 0.10.0: a prévia visual. Quando uma mensagem ou publicação tem mídia (cartão de DM, carrossel de DM, post, carrossel, Reels e story),
-// o conector abre no navegador, junto com o formulário, uma página local que desenha como chega no Instagram: a imagem, o título, o
+// o conector sobe uma página local que desenha como chega no Instagram: a imagem, o título, o
 // subtítulo, os botões (o carrossel desliza para o lado), a legenda do post, a conta e o cliente no topo.
 //
 // É só leitura: nenhum botão de enviar (quem aprova é o formulário). Mesma segurança da página de contas: 127.0.0.1, código aleatório no
 // caminho, conferência do `Host`, sem script nenhum (nem de fora), `no-store`. Fecha quando o formulário volta (aceito, recusado ou fechado)
-// ou 10 minutos depois de aberta. Se o navegador não abrir, a primeira linha do formulário traz o endereço.
+// ou 10 minutos depois de aberta.
+//
+// 0.10.2: o conector NUNCA abre o navegador do sistema. `ig_previa` sobe a página e devolve o endereço; o Claude a abre no navegador do app.
 
 import { randomBytes, timingSafeEqual } from "node:crypto";
 import { readFile, stat } from "node:fs/promises";
@@ -14,7 +16,7 @@ import type { Enfeites } from "./botoes-e-cartao.ts";
 import type { Contexto } from "./contexto.ts";
 import { nomeDaConta } from "./ferramentas/comum.ts";
 import { log } from "./log.ts";
-import { abrirNoNavegador, esc, TEMPO_DA_PAGINA_MS } from "./pagina-de-contas.ts";
+import { esc, TEMPO_DA_PAGINA_MS } from "./pagina-de-contas.ts";
 import type { Pedidos } from "./confirmacao.ts";
 import type { Executor } from "./sistema.ts";
 import { ehJpeg, ehPng, LIMITES } from "./validacao-midia.ts";
@@ -323,26 +325,17 @@ export class PaginaDePrevia {
 
 // ---- abrir junto do formulário e fechar quando ele volta ----
 
-/** O que a prévia precisa de quem a abre (o Contexto da conta serve). */
+/** O que a prévia precisa de quem a sobe (o Contexto da conta serve). */
 export interface DependenciasDaPrevia {
   pedidos: Pedidos;
-  executar: Executor;
   agendar?: ((fazer: () => void, ms: number) => () => void) | undefined;
-  abrirNavegador?: ((url: string) => Promise<boolean>) | undefined;
 }
 
 const abertas = new WeakMap<Pedidos, Map<string, PaginaDePrevia>>();
 
-/** Sobe a página e a abre no navegador. `navegador: false` quando não abriu (o formulário então traz o endereço). */
-export async function abrirPrevia(dep: DependenciasDaPrevia, visual: PreviaVisual): Promise<{ pagina: PaginaDePrevia; navegador: boolean }> {
-  const pagina = await PaginaDePrevia.iniciar(visual, dep.agendar);
-  let navegador = false;
-  try {
-    navegador = dep.abrirNavegador ? await dep.abrirNavegador(pagina.url) : await abrirNoNavegador(dep, pagina.url);
-  } catch {
-    navegador = false;
-  }
-  return { pagina, navegador };
+/** Sobe a página (só em 127.0.0.1) e devolve o endereço. Nunca abre navegador: quem abre é o Claude, no navegador do app. */
+export async function subirPrevia(dep: DependenciasDaPrevia, visual: PreviaVisual): Promise<PaginaDePrevia> {
+  return PaginaDePrevia.iniciar(visual, dep.agendar);
 }
 
 /** Liga a página ao pedido do formulário: quando o formulário voltar, `fecharPreviaDoPedido` a fecha. */

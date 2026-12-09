@@ -9,7 +9,7 @@ import { tmpdir } from "node:os";
 import { basename, join } from "node:path";
 import type { McpServer } from "@modelcontextprotocol/server";
 import * as z from "zod/v4";
-import { AVISO_DE_TAMANHO, expandirCaminho, nomeDaConta, pertoDoLimite } from "./comum.ts";
+import { AVISO_DE_TAMANHO, expandirCaminho, nomeDaConta, PreviaIdSchema, pertoDoLimite } from "./comum.ts";
 import type { EdicaoDeTexto, Previa, PreviaDoFormulario } from "../confirmacao.ts";
 import type { Contexto } from "../contexto.ts";
 import { ErroUploadcareNaoConfigurado, exigirHospedagem } from "../hospedagem.ts";
@@ -58,6 +58,7 @@ export const Marcacao = z.strictObject({
 });
 
 const EntradaPost = z.strictObject({
+  previa_id: PreviaIdSchema,
   imagem: z.string().min(1).max(2048).describe("Caminho de um JPEG neste Mac (ex.: ~/Fotos/post.jpg) ou URL https de um JPEG"),
   legenda: z.string().max(20_000).optional().describe("Legenda do post (até 2.200 caracteres, 30 hashtags e 20 menções)"),
   texto_alternativo: z.string().max(1000).optional().describe("Texto alternativo da imagem, para acessibilidade (até 1.000 caracteres)"),
@@ -76,6 +77,7 @@ export const ItemDoCarrossel = z.strictObject({
 });
 
 const EntradaCarrossel = z.strictObject({
+  previa_id: PreviaIdSchema,
   itens: z.array(ItemDoCarrossel).min(1).max(100).describe("De 2 a 20 itens, na ordem do carrossel. O corte segue o do primeiro item"),
   legenda: z.string().max(20_000).optional().describe("Legenda do carrossel (até 2.200 caracteres, 30 hashtags e 20 menções)"),
   local_id: z.string().optional().describe("ID numérico do local"),
@@ -91,6 +93,7 @@ export const MarcacaoDeVideo = z.strictObject({
 });
 
 const EntradaReels = z.strictObject({
+  previa_id: PreviaIdSchema,
   video: z.string().min(1).max(2048).describe("Caminho de um vídeo MP4 ou MOV neste Mac (ex.: ~/Videos/reels.mp4) ou URL https. De 3 s a 15 min, até 300 MB"),
   legenda: z.string().max(20_000).optional().describe("Legenda do Reels (até 2.200 caracteres, 30 hashtags e 20 menções)"),
   capa: z.string().min(1).max(2048).optional().describe("Capa: caminho de um JPEG neste Mac ou URL https de um JPEG (até 8 MB). Use capa OU capa_ms"),
@@ -105,6 +108,7 @@ const EntradaReels = z.strictObject({
 });
 
 const EntradaStory = z.strictObject({
+  previa_id: PreviaIdSchema,
   midia: z.string().min(1).max(2048).describe("Caminho de um JPEG (até 8 MB) ou vídeo MP4/MOV (3 a 60 s, até 100 MB) neste Mac, ou URL https"),
   tipo: z.enum(["imagem", "video"]).optional().describe("Só para URL: o tipo do arquivo (arquivo local é reconhecido pelos bytes). Padrão: imagem, ou vídeo se a URL termina em .mp4 ou .mov"),
   marcacoes: z.array(MarcacaoDeVideo).max(20).optional().describe("Pessoas marcadas (em foto, informe x e y)"),

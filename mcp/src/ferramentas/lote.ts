@@ -24,11 +24,12 @@
 import type { McpServer } from "@modelcontextprotocol/server";
 import * as z from "zod/v4";
 import type { EdicaoDeTexto, LeituraDoFormulario, Preparo, Previa } from "../confirmacao.ts";
+import type { PreviaVisual } from "../previa-visual.ts";
 import type { Contexto } from "../contexto.ts";
 import { mensagemSemFormulario } from "../escrita.ts";
 import { clienteTemFormulario, registrarEscrita } from "../respostas.ts";
 import { LimiteDePrivadosPorHora, MAX_CARACTERES_COMENTARIO, prepararRespostaDeComentario, prepararRespostaNoPrivado, TextoDeComentarioSchema } from "./comentarios.ts";
-import { IdSchema, IgsidSchema, nomeDaConta, semNada } from "./comum.ts";
+import { IdSchema, IgsidSchema, nomeDaConta, PreviaIdSchema, semNada } from "./comum.ts";
 import { prepararRespostaDeDm } from "./dms-escrita.ts";
 import { detectarModeloUnico, lerPrimeiroNome, MARCADOR_DO_ARROBA, MARCADOR_DO_NOME, montarTextoDaPessoa, podeSerSoOsNomes } from "../mensagem-unica.ts";
 import { resolverImagensDoCartao } from "../imagem-do-cartao.ts";
@@ -225,6 +226,7 @@ export function registrarLote(server: McpServer, _base: Contexto): void {
         "Numa DM ou no privado, o texto que começa com saudação e o @ da pessoa (\"Oi @fulano!\") sai com o primeiro nome (\"Oi, Fulano!\") ou sem nada, se o perfil não tiver nome: o formulário mostra o texto já corrigido. " +
         'Exemplo: "responde esses 3 comentários e a DM da Ana de uma vez".',
       inputSchema: z.strictObject({
+        previa_id: PreviaIdSchema,
         itens: z.array(ItemSchema).min(1).max(MAXIMO_DE_ITENS_DO_LOTE).describe(`De 1 a ${MAXIMO_DE_ITENS_DO_LOTE} respostas, na ordem em que devem sair`),
         texto_comum: z.string().min(1).max(LIMITE_DO_MODELO).optional().describe("Mensagem igual para todos, com `{nome}` (o primeiro nome do perfil de cada pessoa; some se não houver) e `{usuario}` (o @, só em resposta pública a comentário). Com ela, os itens vão sem `texto`: o formulário mostra UM campo de texto e uma caixa por pessoa"),
         botoes: BotoesSchema.optional().describe(`${DESCRICAO_DOS_BOTOES}. Valem para todos os itens de DM e de privado que não têm os seus`),
@@ -303,8 +305,10 @@ export function registrarLote(server: McpServer, _base: Contexto): void {
       }
 
       // Os botões do lote aparecem uma vez, no corpo do formulário; os de um item, junto dele (com o nome de quem recebe).
+      const visuaisDosItens: PreviaVisual[] = [];
       const previasDosItens = preparos.map((p, i) => {
-        const { visual: _visual, ...previa } = p.previa(p.corpo);
+        const { visual, ...previa } = p.previa(p.corpo);
+        if (visual) visuaisDosItens.push(visual);
         const f = previa.formulario;
         if (!f) return previa;
         const { enfeites: linhas, ...semEnfeites } = f;
@@ -345,6 +349,18 @@ export function registrarLote(server: McpServer, _base: Contexto): void {
         alvo: plural(quantos, "resposta", "respostas"),
         texto: serializarDecisao(itens.map(() => true), propostas),
         lote: previasDosItens,
+        // 0.10.2: a prévia visual do lote (só `ig_previa` a usa): os cartões de todos os itens, em ordem.
+        ...(visuaisDosItens.length > 0
+          ? {
+              visual: {
+                tipo: "cartao" as const,
+                conta,
+                ...(visuaisDosItens[0]!.cliente ? { cliente: visuaisDosItens[0]!.cliente } : {}),
+                para: visuaisDosItens.length === 1 ? (visuaisDosItens[0]!.para ?? "") : `${visuaisDosItens.length} respostas com cartão`,
+                itens: visuaisDosItens.flatMap((v) => v.itens),
+              },
+            }
+          : {}),
         botao: `Enviar (${quantos})`,
         formulario: { blocos: [[cabecalhoDoLote(tipos)], ...blocosDeEnfeite, [comum || comCartao.every(Boolean) ? "Desmarque quem não deve receber." : "Desmarque quem não deve receber. O texto pode ser editado."]] },
       };

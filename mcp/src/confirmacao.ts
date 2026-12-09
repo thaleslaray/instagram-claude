@@ -68,8 +68,8 @@ export interface Previa {
    */
   formulario?: PreviaDoFormulario;
   /**
-   * 0.10.0: o que a prévia visual desenha (cartão de DM, post, carrossel, Reels, story): imagens, título, botões, legenda. O formulário a abre no
-   * navegador, numa página local só de leitura. Só o formulário usa; nunca entra no pedido, no cartão nem no registro.
+   * 0.10.0: o que a prévia visual desenha (cartão de DM, post, carrossel, Reels, story): imagens, título, botões, legenda. `ig_previa` a desenha numa
+   * página local só de leitura (o Claude a abre no navegador do app). Só `ig_previa` usa; nunca entra no pedido, no cartão nem no registro.
    */
   visual?: PreviaVisual;
 }

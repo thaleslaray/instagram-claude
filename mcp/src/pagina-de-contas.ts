@@ -467,24 +467,15 @@ function lerCorpo(req: IncomingMessage): Promise<string | null> {
 
 // ---- a ferramenta ----
 
-/** Abre o endereço no navegador padrão: Mac `open`; Windows `cmd /c start "" <url>`; Linux `xdg-open`. Sempre `execFile`, sem shell. */
-export async function abrirNoNavegador(ctx: Pick<Contexto, "executar">, url: string, plataforma: string = process.platform): Promise<boolean> {
-  const [comando, args] = plataforma === "darwin" ? ["open", [url]] : plataforma === "win32" ? ["cmd", ["/c", "start", "", url]] : ["xdg-open", [url]];
-  try {
-    return (await ctx.executar(comando as string, args as string[])).codigo === 0;
-  } catch {
-    return false;
-  }
-}
-
 export interface PaginaAberta {
   url: string;
   frase: string;
-  /** Falso quando o navegador não abriu (a frase manda o dono abrir o endereço). */
-  navegador: boolean;
 }
 
-/** `ig_gerenciar_contas`: sobe a página (ou reaproveita a que já está aberta), abre o navegador e devolve a frase para o Claude. */
+/**
+ * `ig_gerenciar_contas`: sobe a página (ou reaproveita a que já está aberta) e devolve o endereço e a frase para o Claude.
+ * O conector nunca abre navegador: quem abre a página é o Claude, no navegador interno do app.
+ */
 export async function abrirPaginaDeContas(ctx: Contexto): Promise<PaginaAberta> {
   let pagina = ctx.paginaDeContas;
   if (pagina && pagina.aberta) pagina.reiniciarRelogio();
@@ -492,10 +483,6 @@ export async function abrirPaginaDeContas(ctx: Contexto): Promise<PaginaAberta> 
     pagina = await PaginaDeContas.iniciar(ctx);
     ctx.paginaDeContas = pagina;
   }
-  const navegador = await abrirNoNavegador(ctx, pagina.url);
-  const resto = "O token não passa por aqui. A página fecha sozinha em 10 minutos.";
-  const frase = navegador
-    ? `Abri a página para você adicionar ou remover contas: ${pagina.url}. ${resto}`
-    : `Não consegui abrir o navegador. Abra você esta página para adicionar ou remover contas: ${pagina.url}. ${resto}`;
-  return { url: pagina.url, frase, navegador };
+  const frase = `A página de contas está pronta: ${pagina.url}. Abra no navegador do Claude, ao lado. O token é colado só nela, nunca no chat. Ela fecha sozinha em 10 minutos.`;
+  return { url: pagina.url, frase };
 }

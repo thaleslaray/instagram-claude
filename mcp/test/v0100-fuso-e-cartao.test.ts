@@ -1,5 +1,5 @@
 // 0.10.0, etapa A (agência): o fuso da máquina, a imagem do computador no cartão de DM e a prévia visual.
-// Nada de rede de verdade: Graph falsa, Uploadcare falso, conferência de imagem falsa e navegador falso.
+// Nada de rede de verdade: Graph falsa, Uploadcare falso e conferência de imagem falsa. O conector nunca abre navegador.
 
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
@@ -15,7 +15,7 @@ import { criarHospedagemUploadcare, mensagemSemUploadcare } from "../src/hospeda
 import { conferirImagemPorHttp } from "../src/imagem-do-cartao.ts";
 import { htmlDaPrevia } from "../src/previa-visual.ts";
 import { conectarCliente, montar, type Montagem } from "./ajuda.ts";
-import { aceitar, chamar as chamarForm, conectarComFormulario, formularioDe, textoDe, voltar, type Cliente, type Resultado } from "./formulario-ajuda.ts";
+import { aceitar, chamar as chamarForm, conectarComFormulario, formularioDe, recusar as recusarForm, textoDe, voltar, type Cliente, type Resultado } from "./formulario-ajuda.ts";
 import { CONTA_TESTE, rotasDeContainer } from "./graph-falsa.ts";
 import { jpeg } from "./jpeg.ts";
 import { png } from "./png.ts";
@@ -457,17 +457,29 @@ describe("A2/A3: cartão de DM com a imagem do computador e a prévia visual", (
     });
   });
 
-  describe("A3: a prévia visual abre junto do formulário", () => {
-    it("abre uma vez no navegador (falso) com o endereço local e desenha o cartão: imagem, título, subtítulo, botões e o endereço inteiro", async () => {
+  /** `ig_previa`: sobe a página e devolve o endereço e o `previa_id`. O teste faz o papel do Claude: abre o endereço por conta própria. */
+  async function previaDe(c: Cliente, tipo: string, args: Record<string, unknown>): Promise<{ url: string; previa_id: string; frase: string; abrir_no_navegador_do_claude: boolean }> {
+    const { conta, ...dados } = args;
+    const r = await chamarForm(c, "ig_previa", { tipo, ...(conta !== undefined ? { conta } : {}), dados });
+    assert.equal(r.isError, undefined, textoDe(r));
+    return r.structuredContent as never;
+  }
+
+  describe("0.10.2: a prévia visual vem de ig_previa, e o conector nunca abre navegador", () => {
+    it("ig_previa de DM com cartão local: hospeda, confere, devolve o endereço, o previa_id e a frase; a escrita com previa_id não sobe de novo", async () => {
       const a = await arquivo("a.png", png(60, 30));
       const cli = await cliente();
       const args = { usuario_id: A, cartao: CARTAO_DE_TRES(a, "https://exemplo.com.br/b.jpg", "https://exemplo.com.br/c.jpg") };
-      const aberto = await abrir(cli, args);
-      assert.equal(m.navegador.urls.length, 1);
-      const url = m.navegador.urls[0]!;
-      assert.match(url, /^http:\/\/127\.0\.0\.1:\d+\/[A-Za-z0-9_-]{43}\/$/, "127.0.0.1, porta aleatória, código aleatório");
-      assert.ok(!formularioDe(aberto).message.includes("127.0.0.1"), "o navegador abriu: o formulário não repete o endereço");
-      const pagina = await ler(url);
+      const p = await previaDe(cli, "dm", args);
+      assert.match(p.url, /^http:\/\/127\.0\.0.1:\d+\/[A-Za-z0-9_-]{43}\/$/, "127.0.0.1, porta aleatória, código aleatório");
+      assert.equal(p.frase, `Prévia pronta: ${p.url}. Abra no navegador do Claude, ao lado, e depois chame a escrita com os mesmos dados.`);
+      assert.equal(p.abrir_no_navegador_do_claude, true);
+      assert.ok(p.previa_id.length > 0);
+      assert.equal(falso.envios.length, 1, "a foto subiu uma vez, na prévia");
+      assert.deepEqual(m.imagens.conferidas.sort(), [`${CDN}/uuid-falso-1/foto.png`, "https://exemplo.com.br/b.jpg", "https://exemplo.com.br/c.jpg"].sort(), "e as imagens foram conferidas");
+      assert.equal(escritas().length, 0, "a prévia não envia nada à Meta");
+      // A página: imagem, título, subtítulo, botões e o endereço inteiro.
+      const pagina = await ler(p.url);
       assert.equal(pagina.status, 200);
       const html = pagina.corpo.toString("utf8");
       for (const trecho of ["@" + CONTA_TESTE.username, "Curso de IA", "Turma de janeiro", "Ver site", "Mentoria", "Entrar", "Salvar", "https://google.com/curso", URL_SITE.replace(/&/g, "&amp;")]) assert.ok(html.includes(trecho), trecho);
@@ -479,42 +491,94 @@ describe("A2/A3: cartão de DM com a imagem do computador e a prévia visual", (
       assert.match(String(pagina.cabecalhos["content-security-policy"]), /default-src 'none'; style-src 'unsafe-inline'; img-src 'self' https:/);
       assert.ok(!String(pagina.cabecalhos["content-security-policy"]).includes("script-src"));
       // A foto do computador é servida pelo código aleatório, com o tipo certo.
-      const foto = await ler(url, "imagem/0");
+      const foto = await ler(p.url, "imagem/0");
       assert.equal(foto.status, 200);
       assert.equal(foto.cabecalhos["content-type"], "image/png");
       assert.ok(foto.corpo.equals(readFileSync(a)));
-      assert.equal((await ler(url, "imagem/1")).status, 404, "o item 2 veio de endereço: não há arquivo para servir");
-      assert.equal((await ler(url, "imagem/9")).status, 404);
+      assert.equal((await ler(p.url, "imagem/1")).status, 404, "o item 2 veio de endereço: não há arquivo para servir");
+      assert.equal((await ler(p.url, "imagem/9")).status, 404);
       // Só leitura e só com o código certo.
-      const outro = await ler(url.replace(/\/[^/]+\/$/, "/codigo-errado/"));
-      assert.equal(outro.status, 404);
+      assert.equal((await ler(p.url.replace(/\/[^/]+\/$/, "/codigo-errado/"))).status, 404);
       const post = await new Promise<number>((resolver, rejeitar) => {
-        const u = new URL(url);
+        const u = new URL(p.url);
         const req = pedidoHttp({ host: "127.0.0.1", port: u.port, path: u.pathname, method: "POST" }, (res) => resolver(res.statusCode ?? 0));
         req.on("error", rejeitar);
         req.end("x=1");
       });
       assert.equal(post, 405);
       const hostErrado = await new Promise<number>((resolver, rejeitar) => {
-        const u = new URL(url);
+        const u = new URL(p.url);
         const req = pedidoHttp({ host: "127.0.0.1", port: u.port, path: u.pathname, method: "GET", headers: { host: "exemplo.com" } }, (res) => resolver(res.statusCode ?? 0));
         req.on("error", rejeitar);
         req.end();
       });
       assert.equal(hostErrado, 403, "Host diferente de 127.0.0.1:porta é recusado (DNS rebinding)");
-      await voltar(cli, "ig_responder_dm", args, aberto, aceitar({ confirmo: true }));
+      // A escrita com o previa_id: reaproveita a imagem já hospedada e conferida.
+      const comPrevia = { ...args, previa_id: p.previa_id };
+      const conferidasAntes = m.imagens.conferidas.length;
+      const aberto = await abrir(cli, comPrevia);
+      assert.equal(falso.envios.length, 1, "a foto NÃO subiu de novo");
+      assert.equal(m.imagens.conferidas.length, conferidasAntes, "nem foi conferida de novo");
+      assert.ok(!formularioDe(aberto).message.includes("127.0.0.1"), "o formulário não leva endereço de prévia");
+      assert.match(formularioDe(aberto).message, /imagem ✓/, "o formulário continua mostrando imagem ✓");
+      assert.equal((await ler(p.url)).status, 200, "a prévia segue aberta enquanto o formulário espera");
+      const r = await voltar(cli, "ig_responder_dm", comPrevia, aberto, aceitar({ confirmo: true }));
+      assert.equal(r.isError, undefined, textoDe(r));
+      assert.equal(mensagens()[0]!.message.attachment.payload.elements[0].image_url, `${CDN}/uuid-falso-1/foto.png`);
+      await assert.rejects(ler(p.url), "quando o formulário volta, a prévia fecha");
+    });
+
+    it("a escrita com previa_id usa o arquivo que subiu na prévia; se o arquivo mudou depois, sobe de novo", async () => {
+      const a = await arquivo("a.png", png(60, 30));
+      const cli = await cliente();
+      const args = { usuario_id: A, cartao: { titulo: "x", subtitulo: "y", imagem: a } };
+      const p = await previaDe(cli, "dm", args);
+      assert.equal(falso.envios.length, 1);
+      await writeFile(a, png(70, 40));
+      const aberto = await abrir(cli, { ...args, previa_id: p.previa_id });
+      assert.equal(falso.envios.length, 2, "o arquivo mudou: a foto antiga não vale");
+      await voltar(cli, "ig_responder_dm", { ...args, previa_id: p.previa_id }, aberto, aceitar({ confirmo: true }));
+    });
+
+    it("sem previa_id a escrita funciona como sempre, sem abrir nada: a foto sobe, o formulário mostra imagem ✓ e não traz endereço", async () => {
+      const a = await arquivo("a.png", png(60, 30));
+      const cli = await cliente();
+      const aberto = await abrir(cli, { usuario_id: A, cartao: { titulo: "x", subtitulo: "y", imagem: a } });
+      assert.equal(falso.envios.length, 1);
+      const msg = formularioDe(aberto).message;
+      assert.match(msg, /imagem ✓/);
+      assert.ok(!msg.includes("127.0.0.1") && !msg.includes("Prévia:"), msg);
+    });
+
+    it("previa_id desconhecido, de outra escrita ou já fechado: recusa em português, sem formulário e sem enviar", async () => {
+      const cli = await cliente();
+      const args = { usuario_id: A, cartao: { titulo: "x", subtitulo: "y", imagem: "https://exemplo.com.br/capa.jpg" } };
+      const r1 = await chamarForm(cli, "ig_responder_dm", { ...args, previa_id: "nao-existe" });
+      assert.equal(r1.isError, true);
+      assert.match(textoDe(r1), /A prévia nao-existe não está mais aberta.*Chame ig_previa de novo.*Nada foi enviado\./);
+      const p = await previaDe(cli, "dm", args);
+      const r2 = await chamarForm(cli, "ig_responder_no_privado", { comentario_id: "cm1", cartao: args.cartao, previa_id: p.previa_id });
+      assert.equal(r2.isError, true);
+      assert.match(textoDe(r2), /é de ig_responder_dm, não de ig_responder_no_privado/);
+      const comPrevia = { ...args, previa_id: p.previa_id };
+      const aberto = await abrir(cli, comPrevia);
+      await voltar(cli, "ig_responder_dm", comPrevia, aberto, aceitar({ confirmo: true }));
+      const r3 = await chamarForm(cli, "ig_responder_dm", comPrevia);
+      assert.equal(r3.isError, true, "a prévia fechou quando o formulário voltou");
+      assert.equal(escritas().length, 1);
     });
 
     it("fecha quando o formulário volta (aceito, recusado ou fechado)", async () => {
       for (const resposta of [{ confirmo: true }, "recusar", "fechar"] as const) {
         const cli = await cliente();
         const args = { usuario_id: A, cartao: { titulo: `T ${JSON.stringify(resposta)}`, subtitulo: "x", imagem: "https://exemplo.com.br/capa.jpg" } };
-        const aberto = await abrir(cli, args);
-        const url = m.navegador.urls.at(-1)!;
-        assert.equal((await ler(url)).status, 200, "aberta enquanto o formulário espera");
+        const p = await previaDe(cli, "dm", args);
+        const comPrevia = { ...args, previa_id: p.previa_id };
+        const aberto = await abrir(cli, comPrevia);
+        assert.equal((await ler(p.url)).status, 200, "aberta enquanto o formulário espera");
         const respostas = resposta === "recusar" ? { confirmar: { action: "decline" } } : resposta === "fechar" ? { confirmar: { action: "cancel" } } : aceitar(resposta);
-        await voltar(cli, "ig_responder_dm", args, aberto, respostas);
-        await assert.rejects(ler(url), "depois da volta do formulário a página não responde mais");
+        await voltar(cli, "ig_responder_dm", comPrevia, aberto, respostas);
+        await assert.rejects(ler(p.url), "depois da volta do formulário a página não responde mais");
       }
     });
 
@@ -525,28 +589,52 @@ describe("A2/A3: cartão de DM com a imagem do computador e a prévia visual", (
         return () => undefined;
       };
       const cli = await cliente();
-      await abrir(cli, { usuario_id: A, cartao: { titulo: "x", subtitulo: "y", imagem: "https://exemplo.com.br/capa.jpg" } });
-      const url = m.navegador.urls[0]!;
-      assert.equal((await ler(url)).status, 200);
+      const p = await previaDe(cli, "dm", { usuario_id: A, cartao: { titulo: "x", subtitulo: "y", imagem: "https://exemplo.com.br/capa.jpg" } });
+      assert.equal((await ler(p.url)).status, 200);
       assert.equal(agendados.length, 1);
       assert.equal(agendados[0]!.ms, 10 * 60 * 1000);
       agendados[0]!.fazer();
-      await assert.rejects(ler(url));
+      await assert.rejects(ler(p.url));
     });
 
-    it("se o navegador não abrir, a primeira linha do formulário traz o endereço da prévia", async () => {
-      m.navegador.abre = false;
+    it("sem imagem nem cartão (texto, botões) não há prévia: ig_previa recusa antes de subir qualquer coisa, e nada é enviado", async () => {
       const cli = await cliente();
-      const aberto = await abrir(cli, { usuario_id: A, cartao: { titulo: "x", subtitulo: "y", imagem: "https://exemplo.com.br/capa.jpg" } });
-      const primeira = formularioDe(aberto).message.split("\n")[0]!;
-      assert.equal(primeira, `Prévia: ${m.navegador.urls[0]}`);
-      assert.equal((await ler(m.navegador.urls[0]!)).status, 200, "a página abre mesmo assim, para o dono abrir à mão");
+      for (const dados of [{ usuario_id: A, texto: "Oi!" }, { usuario_id: A, texto: "Oi!", botoes: [{ titulo: "Ver", url: "https://exemplo.com.br" }] }]) {
+        const r = await chamarForm(cli, "ig_previa", { tipo: "dm", dados });
+        assert.equal(r.isError, true);
+        assert.match(textoDe(r), /não têm imagem nem cartão/);
+      }
+      assert.equal(escritas().length, 0);
     });
 
-    it("mensagem sem mídia (texto, botões) não abre prévia", async () => {
+    it("dados que a escrita não aceitaria: recusa com o motivo, como a escrita", async () => {
       const cli = await cliente();
-      await abrir(cli, { usuario_id: A, texto: "Oi!", botoes: [{ titulo: "Ver", url: "https://exemplo.com.br" }] });
-      assert.equal(m.navegador.urls.length, 0);
+      const r = await chamarForm(cli, "ig_previa", { tipo: "post", dados: { imagem: "https://exemplo.com.br/a.jpg", campo_que_nao_existe: 1 } });
+      assert.equal(r.isError, true);
+      assert.match(textoDe(r), /Os dados não valem para ig_publicar_post/);
+    });
+
+    it("ig_previa de DM recusa a imagem quebrada, como a escrita (antes de abrir qualquer página)", async () => {
+      const cli = await cliente();
+      m.imagens.quebradas.set("capa-quebrada", "a Meta não conseguiria baixá-la (resposta 404)");
+      const r = await chamarForm(cli, "ig_previa", { tipo: "dm", dados: { usuario_id: A, cartao: { titulo: "x", subtitulo: "y", imagem: "https://exemplo.com.br/capa-quebrada.jpg" } } });
+      assert.equal(r.isError, true);
+      assert.match(textoDe(r), /a imagem não abriu/);
+    });
+
+    it("lote com cartão: ig_previa mostra os cartões; a escrita com previa_id não sobe de novo", async () => {
+      const caminho = await arquivo("capa.png", png(10, 10));
+      const cli = await cliente();
+      const args = { itens: [{ tipo: "dm", usuario_id: A }, { tipo: "dm", usuario_id: B }], cartao: { titulo: "Curso", subtitulo: "x", imagem: caminho } };
+      const p = await previaDe(cli, "lote", args);
+      assert.equal(falso.envios.length, 1);
+      assert.ok((await ler(p.url)).corpo.toString("utf8").includes("Curso"));
+      const comPrevia = { ...args, previa_id: p.previa_id };
+      const aberto = await abrir(cli, comPrevia, "ig_responder_lote");
+      assert.equal(falso.envios.length, 1);
+      const r = await voltar(cli, "ig_responder_lote", comPrevia, aberto, aceitar({ enviar_1: true, enviar_2: true }));
+      assert.equal(r.isError, undefined, textoDe(r));
+      await assert.rejects(ler(p.url));
     });
 
     it("a prévia não vai para o pedido, o registro nem o resultado", async () => {
@@ -561,30 +649,32 @@ describe("A2/A3: cartão de DM com a imagem do computador e a prévia visual", (
     });
   });
 
-  describe("A3: publicações (post, carrossel, Reels e story) abrem a prévia com a legenda e a conta", () => {
+  describe("A3: ig_previa de publicações (post, carrossel, Reels e story) mostra a legenda e a conta", () => {
     function rotasDePublicacao(): void {
       const g = m.graphFalsa;
       g.rota("GET", `/${CONTA_TESTE.id}/content_publishing_limit`, { corpo: { data: [{ quota_usage: 1, config: { quota_total: 100, quota_duration: 86400 } }] } });
       rotasDeContainer(g, CONTA_TESTE.id);
     }
 
-    it("post com foto do computador: a prévia mostra a foto, a conta e a legenda (cortada em 125 caracteres, com a inteira à mão); o formulário fica enxuto", async () => {
+    it("post com foto do computador: a prévia mostra a foto, a conta e a legenda (cortada em 125 caracteres, com a inteira à mão); a escrita com previa_id abre o formulário enxuto", async () => {
       rotasDePublicacao();
       const foto = await arquivo("post.jpg", jpeg(1080, 1350));
       const legenda = `Legenda do post ${"muito ".repeat(40)}fim`;
       const cli = await cliente();
-      const aberto = await chamarForm(cli, "ig_publicar_post", { imagem: foto, legenda });
-      assert.equal(aberto.resultType, "input_required", textoDe(aberto));
-      assert.equal(m.navegador.urls.length, 1);
-      const html = (await ler(m.navegador.urls[0]!)).corpo.toString("utf8");
+      const p = await previaDe(cli, "post", { imagem: foto, legenda });
+      const html = (await ler(p.url)).corpo.toString("utf8");
       assert.ok(html.includes("@" + CONTA_TESTE.username));
       assert.ok(html.includes('src="imagem/0"'));
       assert.ok(html.includes("Legenda do post muito"));
       assert.ok(html.includes("ver legenda inteira"));
       assert.ok(html.includes(`${legenda}</details>`));
+      const aberto = await chamarForm(cli, "ig_publicar_post", { imagem: foto, legenda, previa_id: p.previa_id });
+      assert.equal(aberto.resultType, "input_required", textoDe(aberto));
       const f = formularioDe(aberto).message;
       assert.ok(f.startsWith("Publicar foto no feed: post.jpg."), f);
       assert.ok(!f.includes("127.0.0.1") && !f.includes("ucarecd"));
+      await voltar(cli, "ig_publicar_post", { imagem: foto, legenda, previa_id: p.previa_id }, aberto, recusarForm());
+      await assert.rejects(ler(p.url), "o formulário voltou: a prévia fechou");
     });
 
     it("carrossel: um slide por item, com a contagem 1/3, e o vídeo só pelo nome", async () => {
@@ -592,9 +682,8 @@ describe("A2/A3: cartão de DM com a imagem do computador e a prévia visual", (
       const a = await arquivo("a.jpg", jpeg(1080, 1350));
       const b = await arquivo("b.jpg", jpeg(1080, 1350, 5));
       const cli = await cliente();
-      const aberto = await chamarForm(cli, "ig_publicar_carrossel", { itens: [{ arquivo: a }, { arquivo: b }, { arquivo: "https://exemplo.com.br/aula.mp4", tipo: "video" }], legenda: "Três de uma vez" });
-      assert.equal(aberto.resultType, "input_required", textoDe(aberto));
-      const html = (await ler(m.navegador.urls[0]!)).corpo.toString("utf8");
+      const p = await previaDe(cli, "carrossel", { itens: [{ arquivo: a }, { arquivo: b }, { arquivo: "https://exemplo.com.br/aula.mp4", tipo: "video" }], legenda: "Três de uma vez" });
+      const html = (await ler(p.url)).corpo.toString("utf8");
       assert.ok(html.includes("1/3") && html.includes("2/3") && html.includes("3/3"));
       assert.ok(html.includes('src="imagem/0"') && html.includes('src="imagem/1"'));
       assert.ok(html.includes("aula.mp4") || html.includes("exemplo.com.br"), "o vídeo aparece pelo nome");
@@ -604,11 +693,11 @@ describe("A2/A3: cartão de DM com a imagem do computador e a prévia visual", (
     it("story e Reels com endereço: quadro vertical, com a marca do tipo", async () => {
       rotasDePublicacao();
       const cli = await cliente();
-      await chamarForm(cli, "ig_publicar_story", { midia: "https://exemplo.com.br/story.jpg" });
-      const story = (await ler(m.navegador.urls[0]!)).corpo.toString("utf8");
+      const ps = await previaDe(cli, "story", { midia: "https://exemplo.com.br/story.jpg" });
+      const story = (await ler(ps.url)).corpo.toString("utf8");
       assert.ok(story.includes('class="vertical"') && story.includes(">Story<") && story.includes('src="https://exemplo.com.br/story.jpg"'));
-      await chamarForm(cli, "ig_publicar_reels", { video: "https://exemplo.com.br/reels.mp4", capa: "https://exemplo.com.br/capa.jpg", legenda: "Meu Reels" });
-      const reels = (await ler(m.navegador.urls[1]!)).corpo.toString("utf8");
+      const pr = await previaDe(cli, "reels", { video: "https://exemplo.com.br/reels.mp4", capa: "https://exemplo.com.br/capa.jpg", legenda: "Meu Reels" });
+      const reels = (await ler(pr.url)).corpo.toString("utf8");
       assert.ok(reels.includes(">Reels<") && reels.includes("Meu Reels") && reels.includes('src="https://exemplo.com.br/capa.jpg"'));
     });
   });

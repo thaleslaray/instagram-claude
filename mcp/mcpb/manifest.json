@@ -90,7 +90,7 @@
     },
     {
       "name": "ig_gerenciar_contas",
-      "description": "Abre uma página local para adicionar ou remover contas (o token é colado só nela)"
+      "description": "Sobe uma página local para adicionar ou remover contas e devolve o endereço (o token é colado só nela)"
     },
     {
       "name": "ig_contas",
@@ -99,6 +99,10 @@
     {
       "name": "ig_painel",
       "description": "Mostra, numa chamada só, o que pede ação em cada cliente: DMs e comentários sem resposta, token caído"
+    },
+    {
+      "name": "ig_previa",
+      "description": "Mostra, numa página local, como vai chegar no Instagram uma escrita com imagem ou cartão, antes do formulário"
     },
     {
       "name": "ig_ficha",

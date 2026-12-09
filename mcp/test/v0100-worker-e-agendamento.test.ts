@@ -737,10 +737,23 @@ describe("0.10.0 C2: agendamento de posts", () => {
   });
 
   describe("ig_agendar: o formulário e o que acontece depois do sim", () => {
-    it("post com foto do computador: o formulário diz conta, o quê, quando e que o Worker publica sozinho; a prévia abre; só depois do sim a foto sobe e o Worker guarda", async () => {
+    it("post com foto do computador: ig_previa mostra a prévia com o horário; o formulário diz conta, o quê, quando e que o Worker publica sozinho; só depois do sim a foto sobe e o Worker guarda", async () => {
       const c = await prontoParaAgendar();
       const foto = jpegEm("foto.jpg");
-      const args = { tipo: "post", conta: "@lojadaana", quando: SEXTA_19H, imagem: foto, legenda: "Novidade na loja!" };
+      const dadosDoAgendamento = { tipo: "post", quando: SEXTA_19H, imagem: foto, legenda: "Novidade na loja!" };
+      // a prévia visual vem de ig_previa (o conector nunca abre navegador), com o horário
+      const prev = await chamar(c, "ig_previa", { tipo: "agendamento", conta: "@lojadaana", dados: dadosDoAgendamento });
+      assert.equal(prev.isError, undefined, textoDe(prev));
+      const pv = prev.structuredContent as { url: string; previa_id: string; frase: string };
+      assert.equal(pv.frase, `Prévia pronta: ${pv.url}. Abra no navegador do Claude, ao lado, e depois chame a escrita com os mesmos dados.`);
+      assert.equal(uc.envios.length, 0, "a prévia do agendamento não sobe arquivo nem fala com o Worker");
+      assert.deepEqual(chamadasAoWorker.filter((x) => x.caminho.startsWith("/agendamentos")), []);
+      const html = await lerPagina(pv.url);
+      assert.ok(html.includes("@lojadaana") && html.includes("Loja da Ana") && html.includes("Novidade na loja!"));
+      assert.ok(html.includes(`sai ${FRASE_DE_SEXTA}`), "a prévia diz quando sai");
+      assert.ok(html.includes('src="imagem/0"'));
+      // a escrita, com os mesmos dados e o previa_id
+      const args = { ...dadosDoAgendamento, conta: "@lojadaana", previa_id: pv.previa_id };
       const aberto = await abrir(c, "ig_agendar", args);
       const f = formularioDe(aberto);
       const linhas = f.message.split("\n");
@@ -754,15 +767,10 @@ describe("0.10.0 C2: agendamento de posts", () => {
       // nada saiu antes do sim: nem arquivo, nem Worker
       assert.equal(uc.envios.length, 0);
       assert.deepEqual(chamadasAoWorker.filter((x) => x.caminho.startsWith("/agendamentos")), []);
-      // a prévia visual abriu no navegador (falso), com o horário
-      assert.equal(m.navegador.urls.length, 1);
-      const html = await lerPagina(m.navegador.urls[0]!);
-      assert.ok(html.includes("@lojadaana") && html.includes("Loja da Ana") && html.includes("Novidade na loja!"));
-      assert.ok(html.includes(`sai ${FRASE_DE_SEXTA}`), "a prévia diz quando sai");
-      assert.ok(html.includes('src="imagem/0"'));
       // o sim
       const r = await voltar(c, "ig_agendar", args, aberto, aceitar({ texto: "Novidade na loja!" }));
       assert.equal(r.isError, undefined, textoDe(r));
+      await assert.rejects(fetch(pv.url), "o formulário voltou: a prévia fechou");
       const res = dados(r).resultado;
       assert.deepEqual([res.agendado, res.estado, res.tipo, res.quando], [true, "agendado", "post", "2026-12-11T22:00:00.000Z"]);
       assert.equal(res.quando_local, "11/12 19:00");

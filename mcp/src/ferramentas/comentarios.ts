@@ -13,7 +13,7 @@ import { conferirTextoComBotoes, linhasDosEnfeites, mensagemComBotoes, MAXIMO_DO
 import type { Preparo, Previa } from "../confirmacao.ts";
 import { partida, type Contexto } from "../contexto.ts";
 import { conferirPrevia } from "../escrita.ts";
-import { AVISO_DE_TAMANHO, entreAspas, IdSchema, nomeDaConta, pertoDoLimite, semNada, semVazios } from "./comum.ts";
+import { AVISO_DE_TAMANHO, entreAspas, IdSchema, nomeDaConta, PreviaIdSchema, pertoDoLimite, semNada, semVazios } from "./comum.ts";
 import { ErroGraph, FRASES } from "../erros.ts";
 import { log } from "../log.ts";
 import { corrigirSaudacaoComArroba, montarTextoDaPessoa } from "../mensagem-unica.ts";
@@ -666,6 +666,7 @@ export function registrarComentarios(server: McpServer, _base: Contexto): void {
         "Com `respostas_rapidas` (de 1 a 13 quick replies de texto, `[{titulo, payload?}]`, título até 20 caracteres) o texto leva botões de resposta rápida abaixo; não combinam com `botoes` nem `cartao`. O `payload` do toque só chega por webhook: com o webhook com fila ligado, leia com `ig_eventos_recebidos`. Telefone e e-mail (`user_phone_number`, `user_email`) estão desligados no Instagram e são recusados. " +
         "Recusa antes da prévia se o comentário passou de 7 dias ou se já recebeu resposta no privado. Só envia depois do sim do dono da conta no formulário do app, na aba Code. Só existe na aba Code: na conversa comum não aparece e responde \"Bloqueado\".",
       inputSchema: z.strictObject({
+        previa_id: PreviaIdSchema,
         comentario_id: IdSchema.describe("ID do comentário"),
         texto: z.string().min(1).optional().describe("Texto da DM (até 1000 bytes; com `botoes`, até 640 caracteres). Obrigatório, a não ser que mande `cartao`"),
         botoes: BotoesSchema.optional().describe(DESCRICAO_DOS_BOTOES),

@@ -37,3 +37,11 @@ export function entreAspas(texto: string, max: number): string {
 /** O aviso de tamanho do formulário: o texto passou de 90% do limite. */
 export const AVISO_DE_TAMANHO = "Perto do limite de tamanho.";
 export const pertoDoLimite = (medida: number, limite: number): boolean => medida > limite * 0.9;
+
+/** 0.10.2: o `previa_id` que `ig_previa` devolveu para estes mesmos dados. Só as escritas com imagem ou cartão o aceitam. */
+export const PreviaIdSchema = z
+  .string()
+  .min(1)
+  .max(60)
+  .optional()
+  .describe("Opcional: o `previa_id` que ig_previa devolveu para estes MESMOS dados. Com ele, a imagem já hospedada e conferida não sobe de novo e a prévia fecha quando o formulário voltar");

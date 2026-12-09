@@ -2,14 +2,16 @@
 // nenhum teste abre navegador, toca a Meta, o Keychain ou a pasta de dados de verdade.
 
 import assert from "node:assert/strict";
+import { readdirSync, readFileSync } from "node:fs";
 import { request } from "node:http";
+import { join } from "node:path";
+import { fileURLToPath } from "node:url";
 import { afterEach, beforeEach, describe, it } from "node:test";
 import { CONTA_TOKEN, CONTA_TOKENS_EXTRAS } from "../src/cofre.ts";
 import { lerConfig } from "../src/config.ts";
 import { descobertaDoContexto, resolverConta } from "../src/contas.ts";
 import type { Contexto } from "../src/contexto.ts";
 import { trocarSaidaDoLog } from "../src/log.ts";
-import { abrirNoNavegador } from "../src/pagina-de-contas.ts";
 import { esquecerSegredos } from "../src/segredos.ts";
 import { instrucoes } from "../src/servidor.ts";
 import { lerContasVersao, sincronizarComACodeTab } from "../src/sincronia.ts";
@@ -148,12 +150,17 @@ describe("0.10.0: a página de contas", () => {
   const postar = (url: string, rota: string, campos: Record<string, string>, extra: OpcoesHttp = {}) => pedir(`${url}${rota}`, { metodo: "POST", corpo: formulario(campos), ...extra });
   const valorOculto = (html: string, nome: string): string => new RegExp(`name="${nome}" value="([^"]*)"`).exec(html)![1]!;
 
-  it("ig_gerenciar_contas: sobe em 127.0.0.1 com código, abre o navegador e devolve a frase combinada", async () => {
-    const { url, frase } = await abrir();
+  it("ig_gerenciar_contas: sobe em 127.0.0.1 com código, devolve só o endereço e a frase combinada, e não abre nada", async () => {
+    const { cliente, fechar } = await conectarComFormulario(m.ctx, { aoFormulario: () => ({ acao: "recusar" }) });
+    fechamentos.push(fechar);
+    const bruto = await chamar(cliente as Cliente, "ig_gerenciar_contas");
+    assert.ok(!bruto.isError, textoDe(bruto));
+    const { url, frase, abrir_no_navegador_do_claude: abrirNoClaude } = bruto.structuredContent as { url: string; frase: string; abrir_no_navegador_do_claude: boolean };
     assert.match(url, /^http:\/\/127\.0\.0\.1:\d+\/[A-Za-z0-9_-]{43}\/$/);
-    assert.equal(frase, `Abri a página para você adicionar ou remover contas: ${url}. O token não passa por aqui. A página fecha sozinha em 10 minutos.`);
-    assert.equal(abertos.length, 1);
-    assert.ok(abertos[0]!.endsWith(url), "o navegador abre o endereço da página");
+    assert.equal(frase, `A página de contas está pronta: ${url}. Abra no navegador do Claude, ao lado. O token é colado só nela, nunca no chat. Ela fecha sozinha em 10 minutos.`);
+    assert.equal(abrirNoClaude, true);
+    assert.equal((bruto.structuredContent as Record<string, unknown>).navegador_aberto, undefined, "o conector não diz mais que abriu navegador");
+    assert.deepEqual(abertos, [], "nenhum comando do sistema rodou: o conector nunca abre navegador");
     const r = await pedir(url);
     assert.equal(r.status, 200);
     assert.equal(r.cabecalhos["cache-control"], "no-store");
@@ -163,24 +170,16 @@ describe("0.10.0: a página de contas", () => {
     assert.doesNotMatch(r.corpo, /<script/i);
   });
 
-  it('a abertura do navegador: Mac `open`, Windows `cmd /c start ""`, sempre pela lista de argumentos', async () => {
-    const chamadas: Array<[string, readonly string[]]> = [];
-    const executar: Executor = async (c, a) => {
-      chamadas.push([c, a]);
-      return { codigo: 0, stdout: "", stderr: "" };
-    };
-    const ctx = { executar } as unknown as Contexto;
-    assert.equal(await abrirNoNavegador(ctx, "http://127.0.0.1:1/abc/", "darwin"), true);
-    assert.equal(await abrirNoNavegador(ctx, "http://127.0.0.1:1/abc/", "win32"), true);
-    assert.deepEqual(chamadas, [["open", ["http://127.0.0.1:1/abc/"]], ["cmd", ["/c", "start", "", "http://127.0.0.1:1/abc/"]]]);
-    const falha = { executar: (async () => ({ codigo: 1, stdout: "", stderr: "" })) as Executor } as unknown as Contexto;
-    assert.equal(await abrirNoNavegador(falha, "http://127.0.0.1:1/abc/", "darwin"), false);
-  });
-
-  it("se o navegador não abrir, a frase manda o dono abrir o endereço", async () => {
-    m.ctx.executar = async () => ({ codigo: 1, stdout: "", stderr: "" });
-    const { frase, url } = await abrir();
-    assert.equal(frase, `Não consegui abrir o navegador. Abra você esta página para adicionar ou remover contas: ${url}. O token não passa por aqui. A página fecha sozinha em 10 minutos.`);
+  it("nenhum código do conector chama a abertura do navegador do sistema", () => {
+    const pasta = fileURLToPath(new URL("../src/", import.meta.url));
+    const arquivos = (dir: string): string[] => readdirSync(dir, { withFileTypes: true }).flatMap((e) => (e.isDirectory() ? arquivos(join(dir, e.name)) : e.name.endsWith(".ts") ? [join(dir, e.name)] : []));
+    const proibidos = [/abrirNoNavegador/, /abrirNavegador/, /xdg-open/, /["']open["']\s*,\s*\[/, /["']cmd["']\s*,\s*\[\s*["']\/c["']/, /["']start["']/];
+    for (const arquivo of arquivos(pasta)) {
+      const codigo = readFileSync(arquivo, "utf8").split("\n").filter((l) => !/^\s*(\/\/|\*|\/\*)/.test(l)).join("\n");
+      for (const regra of proibidos) assert.doesNotMatch(codigo, regra, `${arquivo} abre o navegador do sistema (${regra})`);
+    }
+    // O único uso de `executar` é a janela do Mac (osascript) e os cofres do sistema: nunca uma URL.
+    assert.doesNotMatch(readFileSync(join(pasta, "pagina-de-contas.ts"), "utf8"), /executar\(/);
   });
 
   it("segunda chamada com a página aberta devolve a mesma URL, sem subir outra", async () => {
@@ -448,8 +447,12 @@ describe("0.10.0: a página de contas", () => {
   it("as instruções do servidor mandam usar a página e nunca pedir o token no chat", () => {
     for (const ext of [true, false]) {
       const t = instrucoes(ext);
-      assert.match(t, /Para adicionar ou remover conta, chame ig_gerenciar_contas e passe a frase ao dono/);
+      assert.match(t, /Para adicionar ou remover conta, chame ig_gerenciar_contas: ela sobe uma página local, sem formulário, e devolve só o endereço; abra-o no navegador do Claude, ao lado/);
       assert.match(t, /se o dono colar um token no chat, diga para não fazer isso e use a página/);
+      assert.match(t, /Nunca leia a página de contas: ela tem o campo do token\./);
+      assert.match(t, /Páginas locais \(contas e prévia\) você abre no navegador do Claude, ao lado \(as ferramentas do navegador interno do app\); nunca peça ao dono para abrir no navegador do computador\./);
+      assert.match(t, /Antes de uma escrita com imagem ou cartão, chame ig_previa com os mesmos dados, abra o endereço no navegador do Claude e só então chame a escrita/);
+      assert.match(t, /Onde não houver navegador do Claude, mostre o endereço como link\./);
     }
   });
 });

@@ -12,7 +12,7 @@ import { basename } from "node:path";
 import type { McpServer } from "@modelcontextprotocol/server";
 import * as z from "zod/v4";
 import { executarEscritaDireta } from "../escrita-direta.ts";
-import { AVISO_DE_TAMANHO, IdSchema, IgsidSchema, expandirCaminho, nomeDaConta, pertoDoLimite, semNada } from "./comum.ts";
+import { AVISO_DE_TAMANHO, IdSchema, IgsidSchema, expandirCaminho, nomeDaConta, PreviaIdSchema, pertoDoLimite, semNada } from "./comum.ts";
 import type { Preparo, Previa } from "../confirmacao.ts";
 import type { Contexto } from "../contexto.ts";
 import { calcularJanela, janelaDoUsuario, type Janela } from "../janela.ts";
@@ -334,6 +334,7 @@ export function registrarDmsEscrita(server: McpServer, _base: Contexto): void {
         "Exceção: com uma autorização ativa (o dono a deu antes, com ig_autorizar_respostas), envia direto, sem formulário, contando no limite dela, e só uma resposta por pessoa; veja ig_estado_da_autorizacao. Com a autorização ativa, os botões, o cartão ou as respostas rápidas que saem são os que o dono aprovou nela; se você mandar `botoes`, `cartao` ou `respostas_rapidas` aqui, a resposta NÃO usa a autorização e pede o formulário. " +
         'Exemplos: "responde o @fulano com o link do material", "manda um obrigado para quem escreveu agora".',
       inputSchema: z.strictObject({
+        previa_id: PreviaIdSchema,
         usuario_id: IgsidSchema.describe("IGSID da pessoa (o `id` do participante em ig_listar_conversas)"),
         texto: z.string().min(1).optional().describe("Texto da resposta, até 1.000 bytes em UTF-8 (emoji conta 4 bytes; com `botoes`, até 640 caracteres). Obrigatório, a não ser que mande `cartao`"),
         botoes: BotoesSchema.optional().describe(DESCRICAO_DOS_BOTOES),

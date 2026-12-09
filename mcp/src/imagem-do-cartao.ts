@@ -6,14 +6,15 @@
 // - Toda imagem do cartão (a do computador, já hospedada, e a que veio por endereço https) é conferida com um pedido HEAD antes do formulário:
 //   precisa responder 200 e ser imagem. Se não, recusa com o motivo e nada é enviado.
 
-import { stat } from "node:fs/promises";
-import { open } from "node:fs/promises";
+import { createHash } from "node:crypto";
+import { open, readFile, stat } from "node:fs/promises";
 import { basename } from "node:path";
 import { fileURLToPath } from "node:url";
 import { pareceCaminhoLocal, type ElementoDeCartao, type Enfeites } from "./botoes-e-cartao.ts";
 import type { Contexto } from "./contexto.ts";
 import { expandirCaminho } from "./ferramentas/comum.ts";
 import { exigirHospedagem } from "./hospedagem.ts";
+import { daChamada } from "./previa-da-chamada.ts";
 import { limpar } from "./segredos.ts";
 import { ehJpeg, ehPng, LIMITES } from "./validacao-midia.ts";
 
@@ -94,10 +95,20 @@ export async function resolverImagensDoCartao(ctx: Contexto, enfeites: Enfeites,
   if (caminhos.size > 0) exigirHospedagem(ctx.hospedagem);
 
   // 2. sobe cada arquivo uma vez só (o mesmo arquivo em dois cartões vira o mesmo endereço)
+  // 0.10.2: com `previa_id`, a foto que `ig_previa` já subiu (e que não mudou desde então) não sobe de novo.
+  const aPrevia = daChamada.getStore();
   const enderecos = new Map<string, string>(); // caminho absoluto -> https
   for (const caminho of new Set(caminhos.values())) {
     try {
-      enderecos.set(caminho, (await ctx.hospedagem!.enviar(caminho, { aceitaPng: true })).url);
+      const sha256 = aPrevia ? createHash("sha256").update(await readFile(caminho)).digest("hex") : "";
+      const jaSubiu = aPrevia?.coleta.enviadas.get(caminho);
+      if (jaSubiu && jaSubiu.sha256 === sha256) {
+        enderecos.set(caminho, jaSubiu.url);
+        continue;
+      }
+      const url = (await ctx.hospedagem!.enviar(caminho, { aceitaPng: true })).url;
+      enderecos.set(caminho, url);
+      if (aPrevia?.modo === "previa") aPrevia.coleta.enviadas.set(caminho, { sha256, url });
     } catch (erro) {
       throw new Error(`Não consegui subir a imagem ${basename(caminho)}: ${limpar(erro instanceof Error ? erro.message : String(erro))} Nada foi enviado.`);
     }
@@ -113,11 +124,15 @@ export async function resolverImagensDoCartao(ctx: Contexto, enfeites: Enfeites,
 /** Confere (HEAD) que cada imagem do cartão, já em endereço https, abre e é imagem. Lança a frase em português; nada é enviado. */
 export async function conferirImagensDoCartao(ctx: Contexto, cartao: readonly ElementoDeCartao[], signal: AbortSignal): Promise<void> {
   const conferir = ctx.conferirImagem ?? ((url, sinal) => conferirImagemPorHttp(url, sinal ? { signal: sinal } : {}));
+  const aPrevia = daChamada.getStore();
   const vistas = new Map<string, ResultadoDaConferencia>();
   for (const [i, e] of cartao.entries()) {
     if (e.imagem === undefined) continue;
+    // 0.10.2: o endereço que `ig_previa` já conferiu não é conferido de novo na escrita com `previa_id`.
+    if (aPrevia?.coleta.conferidas.has(e.imagem)) continue;
     let r = vistas.get(e.imagem);
     if (!r) vistas.set(e.imagem, (r = await conferir(e.imagem, signal)));
     if (!r.ok) throw new Error(`${cartao.length === 1 ? "Cartão" : `Cartão ${i + 1}`}: a imagem não abriu: ${r.motivo}. Nada foi enviado.`);
+    if (aPrevia?.modo === "previa") aPrevia.coleta.conferidas.add(e.imagem);
   }
 }

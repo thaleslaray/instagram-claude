@@ -53,8 +53,6 @@ export interface Contexto {
   hospedagem: Hospedagem | null;
   /** 0.10.0: confere que a imagem de um cartão abre (HEAD) antes do formulário. Ausente: o pedido de verdade. Os testes passam um falso. */
   conferirImagem?: ConferidorDeImagem;
-  /** 0.10.0: abre um endereço no navegador do dono (a prévia visual). Ausente: o comando do sistema (`open`). Os testes passam um falso. */
-  abrirNavegador?: (url: string) => Promise<boolean>;
   /** LEITURA: espaça em 500 ms as chamadas da Conversations API (limite de 2 por segundo). */
   espacador: Espacador;
   /** ENVIO: espaça em 100 ms os POST em /messages (Send API, texto e reação: até 100 por segundo). */
@@ -113,8 +111,6 @@ export interface OpcoesContexto {
   agora?: () => number;
   /** 0.10.0: troca a conferência de imagem do cartão (padrão: um HEAD de verdade). */
   conferirImagem?: ConferidorDeImagem;
-  /** 0.10.0: troca a abertura do navegador da prévia visual (padrão: o comando do sistema). */
-  abrirNavegador?: (url: string) => Promise<boolean>;
   /** Troca o espaçador de envio (padrão 100 ms; os testes passam um falso). */
   espacadorEnvio?: Espacador;
   /** Troca o espaçador de envio de mídia (padrão 200 ms). */
@@ -151,7 +147,6 @@ export function criarContexto(
     ...(opcoes.agendar ? { agendar: opcoes.agendar } : {}),
     ...(opcoes.agora ? { agora: opcoes.agora } : {}),
     ...(opcoes.conferirImagem ? { conferirImagem: opcoes.conferirImagem } : {}),
-    ...(opcoes.abrirNavegador ? { abrirNavegador: opcoes.abrirNavegador } : {}),
     hospedagem,
     espacador,
     espacadorEnvio: opcoes.espacadorEnvio ?? criarEspacadorDeEnvio(),

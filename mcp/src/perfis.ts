@@ -44,6 +44,8 @@ export const GRUPO_DA_FERRAMENTA: Readonly<Record<string, Grupo>> = {
   ig_cancelar_pedido: "confirmacao",
   ig_estado_pedido_tela: "confirmacao",
   ig_cancelar: "confirmacao",
+  // 0.10.2: a prévia visual de uma escrita com imagem (leitura: sobe a página local e devolve o endereço; só existe junto das escritas).
+  ig_previa: "confirmacao",
   ig_responder_dm: "dms",
   ig_enviar_midia_dm: "dms",
   ig_reagir_dm: "dms",

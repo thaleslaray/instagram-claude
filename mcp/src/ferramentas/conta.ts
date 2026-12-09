@@ -69,20 +69,20 @@ export function registrarConta(server: McpServer, base: Contexto): void {
     {
       title: "Adicionar ou remover contas do Instagram",
       description:
-        "Abre no navegador do dono uma página local para ele adicionar ou remover contas do Instagram (colar o token de outro portfólio, ver as contas conectadas, remover). " +
-        "Use quando o dono pedir para adicionar, trocar ou remover uma conta. Abrir a página não muda nada sozinho. Passe ao dono a frase que esta ferramenta devolve. " +
-        "NUNCA peça o token no chat: ele é colado só na página. Se já houver uma página aberta, devolve o mesmo endereço. A página fecha sozinha em 10 minutos. " +
+        "Sobe uma página local para o dono adicionar ou remover contas do Instagram (colar o token de outro portfólio, ver as contas conectadas, remover) e devolve só o endereço: o conector nunca abre o navegador. " +
+        "Use quando o dono pedir para adicionar, trocar ou remover uma conta. Subir a página não muda nada sozinho. Abra o endereço no navegador do Claude, ao lado (as ferramentas do navegador interno do app), e passe ao dono a frase que esta ferramenta devolve; onde não houver navegador do Claude, mostre o endereço como link. " +
+        "NUNCA peça o token no chat: ele é colado só na página. NUNCA leia a página de contas (ela tem o campo do token). Se já houver uma página aberta, devolve o mesmo endereço. A página fecha sozinha em 10 minutos. " +
         'Exemplos: "quero adicionar uma conta do Instagram", "tira a conta @fulano daqui".',
       inputSchema: z.strictObject({}),
       outputSchema: z.object({
         url: z.string().describe("O endereço da página (só neste computador)"),
         frase: z.string().describe("A frase para passar ao dono"),
-        navegador_aberto: z.boolean().describe("Falso quando o navegador não abriu: o dono precisa abrir o endereço"),
+        abrir_no_navegador_do_claude: z.literal(true).describe("Sempre verdadeiro: o endereço é para o Claude abrir no navegador dele, ao lado"),
       }),
     },
     async () => {
       const aberta = await abrirPaginaDeContas(base);
-      return respostaJson({ url: aberta.url, frase: aberta.frase, navegador_aberto: aberta.navegador });
+      return respostaJson({ url: aberta.url, frase: aberta.frase, abrir_no_navegador_do_claude: true });
     },
   );
 
