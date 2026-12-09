@@ -51,39 +51,77 @@ interface Verificado {
 }
 
 const ESTILO = `
-:root{color-scheme:light}
+:root{color-scheme:light dark;--papel:#f6f5f2;--superficie:#fff;--tinta:#1c1b19;--grafite:#6b6a65;--nevoa:#e6e4de;--acento:#2f6b57;--perigo:#a33a2b;--sobre-acento:#fff}
+@media (prefers-color-scheme:dark){:root{--papel:#161615;--superficie:#1f1f1d;--tinta:#edebe6;--grafite:#a09e97;--nevoa:#2e2d2a;--acento:#6fb59a;--perigo:#e0705f;--sobre-acento:#161615}}
 *{box-sizing:border-box}
-body{margin:0;background:#f1eee8;color:#1c1b19;font:16px/1.45 -apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif}
-main{max-width:720px;margin:32px auto;padding:0 16px}
-.cartao{background:#fff;border:1px solid #e0dcd3;border-radius:16px;padding:24px 28px}
-h1{font-size:24px;margin:0 0 4px}
-h2{font-size:18px;margin:28px 0 8px}
-.sub{color:#6d6a63;margin:0 0 12px}
-ul.contas{list-style:none;margin:0;padding:0;border:1px solid #e0dcd3;border-radius:12px}
-ul.contas li{display:flex;justify-content:space-between;align-items:center;gap:12px;padding:10px 14px;border-top:1px solid #e0dcd3}
-ul.contas li:first-child{border-top:0}
-small,.nota{color:#6d6a63}
-.erro-linha{color:#9a2b1d}
+body{margin:0;background:var(--papel);color:var(--tinta);font:14px/1.5 ui-sans-serif,-apple-system,"SF Pro Text","Segoe UI",system-ui,sans-serif}
+main{max-width:720px;margin:0 auto;padding:28px 20px 40px}
+h1{font-size:22px;font-weight:650;letter-spacing:-.01em;line-height:1.25;margin:0}
+h2{font-size:16px;font-weight:600;margin:0 0 4px}
+p{margin:0}
+.topo{display:flex;justify-content:space-between;align-items:flex-start;gap:12px;margin-bottom:16px}
+.contagem,.meta,.nota,small{color:var(--grafite)}
+.contagem{margin-top:2px}
+.meta,small{font-size:12px}
 form{margin:0}
-.cliente{margin:0 0 16px}
-.cabeca{display:flex;align-items:center;gap:8px;margin-bottom:6px}
-.cabeca form,.cabeca span{margin-left:auto}
-.renomear{margin-top:6px}
-input[type=text]{flex:1;min-width:0;padding:8px 12px;border:1px solid #c9c4b8;border-radius:10px;font-size:15px}
-.linha{display:flex;gap:8px}
-input[type=password]{flex:1;min-width:0;padding:10px 12px;border:1px solid #c9c4b8;border-radius:10px;font-size:16px}
-button{padding:8px 16px;border:1px solid #888;border-radius:10px;background:#fff;font-size:15px;cursor:pointer}
-button:hover{background:#f6f4ef}
-.aviso{margin:14px 0;padding:10px 14px;border-radius:10px}
-.aviso.ok{background:#e4f0d9;color:#1f4d12}
-.aviso.erro{background:#f8e0dc;color:#7d2418}
-.aviso.info{background:#ece9e1;color:#3b3934}
-.acoes{display:flex;justify-content:flex-end;gap:8px;margin-top:12px}
-.rodape{margin-top:24px;display:flex;justify-content:space-between;align-items:center;gap:12px}
-a{color:#0b57b0}
+button,.botao{display:inline-flex;align-items:center;justify-content:center;min-height:40px;padding:0 16px;border:1px solid var(--nevoa);border-radius:10px;background:transparent;color:var(--tinta);font:inherit;font-weight:500;cursor:pointer;text-decoration:none}
+button:hover,.botao:hover{border-color:var(--grafite)}
+button:active,.botao:active{transform:translateY(1px)}
+button:focus-visible,.botao:focus-visible,summary:focus-visible,input:focus-visible{outline:2px solid var(--acento);outline-offset:2px}
+button.principal{background:var(--acento);border-color:var(--acento);color:var(--sobre-acento);min-height:44px}
+button.principal:hover{filter:brightness(1.06)}
+button.secundario{border-color:var(--acento);color:var(--acento)}
+button.link{min-height:0;padding:0;border:0;border-radius:4px;background:none;color:var(--perigo);font-size:13px}
+button.link:hover{text-decoration:underline}
+.aviso{margin:0 0 16px;padding:10px 14px;border-radius:10px;background:color-mix(in srgb,var(--acento) 8%,transparent);color:var(--acento)}
+.aviso.erro{background:color-mix(in srgb,var(--perigo) 8%,transparent);color:var(--perigo)}
+.aviso.info{background:var(--nevoa);color:var(--tinta)}
+.clientes{border-top:1px solid var(--nevoa)}
+.cliente{position:relative;padding:16px 0;border-bottom:1px solid var(--nevoa)}
+.linha1{display:flex;align-items:baseline;gap:8px;padding-right:56px;flex-wrap:wrap}
+.nome{font-size:15px;font-weight:600}
+.selo{padding:0 8px;border:1px solid var(--acento);border-radius:999px;color:var(--acento);font-size:12px;line-height:20px}
+.linha1 .meta{margin-left:auto}
+.fichas{list-style:none;margin:10px 0 0;padding:0;display:flex;flex-wrap:wrap;gap:8px 16px}
+.ficha{display:inline-flex;align-items:center;gap:8px;font-size:14px;font-weight:500}
+.inicial{display:inline-flex;align-items:center;justify-content:center;width:24px;height:24px;border-radius:50%;background:var(--nevoa);color:var(--tinta);font-size:12px;font-weight:600}
+.ficha.vazia{font-weight:400;color:var(--grafite)}
+.ficha.vazia.falha{color:var(--perigo)}
+details.editar summary{position:absolute;top:16px;right:0;list-style:none;cursor:pointer;color:var(--acento);font-size:12px;border-radius:4px}
+details.editar summary::-webkit-details-marker{display:none}
+.editor{margin-top:14px;padding-top:14px;border-top:1px dashed var(--nevoa);display:flex;flex-direction:column;gap:14px}
+.editor form.nome-cliente{display:flex;flex-direction:column;gap:6px}
+.editor .campo-linha{display:flex;gap:8px}
+label{font-size:13px;font-weight:500}
+input[type=text],input[type=password]{flex:1;min-width:0;min-height:40px;padding:0 12px;border:1px solid var(--nevoa);border-radius:10px;background:var(--papel);color:var(--tinta);font:inherit}
+input[type=password]{font-family:ui-monospace,"SF Mono",Menlo,monospace}
+.repetidas{margin-top:12px;color:var(--grafite)}
+.repetidas summary{cursor:pointer}
+.repetidas p{margin-top:6px;font-size:13px}
+.adicionar{margin-top:24px;padding:20px;background:var(--superficie);border:1px solid var(--nevoa);border-radius:14px}
+.adicionar>p{color:var(--grafite);margin:0 0 14px}
+.adicionar form.verificar{display:flex;flex-direction:column;gap:12px}
+.campo{display:flex;flex-direction:column;gap:6px}
+.acoes{display:flex;justify-content:flex-end;gap:8px;align-items:center;margin-top:4px}
+.encontradas{margin-top:16px;padding-top:16px;border-top:1px solid var(--nevoa)}
+.encontradas .fichas{margin:0 0 12px}
+.rodape{margin-top:20px;font-size:12px;color:var(--grafite)}
+.confirmacao{max-width:520px}
+.confirmacao h1{margin-bottom:12px}
+.confirmacao .acoes{justify-content:flex-start;margin-top:20px}
+a{color:var(--acento)}
+@media (max-width:519px){
+main{padding:20px 14px 32px}
+.topo{flex-direction:column;align-items:stretch}
+.topo form{order:2}.topo form button,.acoes button,.acoes .botao,.editor button{width:100%}
+.editor .campo-linha{flex-direction:column}
+.acoes{flex-direction:column-reverse;align-items:stretch}
+button.link{width:auto}
+.linha1 .meta{margin-left:0}
+}
 `;
 
-function pagina(titulo: string, corpo: string): string {
+function pagina(titulo: string, corpo: string, classe = ""): string {
   return `<!doctype html>
 <html lang="pt-BR">
 <head>
@@ -93,10 +131,8 @@ function pagina(titulo: string, corpo: string): string {
 <style>${ESTILO}</style>
 </head>
 <body>
-<main>
-<div class="cartao">
+<main${classe ? ` class="${classe}"` : ""}>
 ${corpo}
-</div>
 </main>
 </body>
 </html>
@@ -242,7 +278,7 @@ export class PaginaDeContas {
         case "remover-confirmado":
           return this.#html(res, await this.#paginaInicial(await this.#remover(form.get("ref") ?? "")));
         case "concluir": {
-          this.#html(res, pagina("Contas do Instagram", `<h1>Contas do Instagram</h1>\n<p>Pronto, pode fechar esta aba.</p>`), { connection: "close" });
+          this.#html(res, pagina("Contas", `<h1>Contas</h1>\n<p class="nota">Pronto, pode fechar esta aba.</p>`), { connection: "close" });
           res.once("finish", () => this.fechar("concluir"));
           return;
         }
@@ -341,7 +377,8 @@ export class PaginaDeContas {
         : `Remover o ${nome}${t && !t.ok ? ", que falhou," : ""} não tira nenhuma conta. Confirmar?`;
     return pagina(
       "Remover token",
-      `<h1>Remover token</h1>\n<p>${esc(frase)}</p>\n<div class="acoes">\n<a href="./">Voltar</a>\n<form method="post" action="remover-confirmado">${campoOculto("ref", ref)}<button type="submit">Remover</button></form>\n</div>`,
+      `<h1>Remover token</h1>\n<p>${esc(frase)}</p>\n<div class="acoes">\n<a class="botao" href="./">Voltar</a>\n<form method="post" action="remover-confirmado">${campoOculto("ref", ref)}<button type="submit" class="principal">Remover</button></form>\n</div>`,
+      "confirmacao",
     );
   }
 
@@ -397,53 +434,109 @@ export class PaginaDeContas {
   async #paginaInicial(aviso?: Aviso): Promise<string> {
     const registro = this.#ctx.contas;
     await registro.esperar();
-    const botaoRemover = (t: TokenDoRegistro): string =>
-      t.origem === "pagina" ? `<form method="post" action="remover">${campoOculto("ref", t.ref)}<button type="submit">Remover</button></form>` : `<span class="nota">do campo da extensão</span>`;
-    const blocos: string[] = [];
-    for (const t of registro.tokens) {
-      const dele = (registro.contas as ContaDoRegistro[]).filter((c) => c.indiceDoToken === t.posicao - 1);
-      const nomeCliente = registro.nomeDoCliente(t);
-      const itens = dele.map((c) => `<li><span>${esc(nomeDaConta(c))}</span></li>`);
-      if (!t.ok) itens.push(`<li><span class="erro-linha">falhou: ${esc(t.motivo ?? "sem motivo")}</span></li>`);
-      else if (dele.length === 0) itens.push(`<li><span class="nota">sem contas</span></li>`);
-      blocos.push(
-        `<section class="cliente">
-<div class="cabeca"><strong>${esc(nomeCliente)}</strong>${nomeCliente === `token ${t.posicao}` ? "" : ` <small>· token ${t.posicao}</small>`}${botaoRemover(t)}</div>
-<ul class="contas">
-${itens.join("\n")}
-</ul>
-<form method="post" action="renomear" class="linha renomear">${campoOculto("ref", t.ref)}<input type="text" name="nome" maxlength="60" autocomplete="off" aria-label="Nome do cliente" value="${esc(registro.clientes[t.ref] ?? "")}" placeholder="Nome do cliente (ex.: Loja da Ana)"><button type="submit">Renomear</button></form>
-</section>`,
-      );
-    }
-    const linhas = blocos;
-    const repetidas = registro.repetidas.map((r) => `<p class="nota">${esc(`${r.arroba ? `@${r.arroba}` : r.id} aparece nos tokens ${r.token_mantido} e ${r.token_ignorado}: vale o token ${r.token_mantido}.`)}</p>`);
-    const vazio = linhas.length === 0 ? `<p class="nota">Nenhuma conta conectada agora. ${esc(registro.erroDeLeitura ?? "")}</p>` : linhas.join("\n");
-    const verificado = this.#verificado;
-    const novas = verificado ? verificado.contas.filter((c) => !c.jaConectada).length : 0;
-    const botaoAdicionar = verificado
-      ? `<form method="post" action="adicionar" class="acoes">${campoOculto("id", verificado.id)}<button type="submit">Adicionar ${esc(plural(novas, "conta", "contas"))}</button></form>`
-      : "";
-    const avisoHtml = aviso ? `<div class="aviso ${aviso.tipo}">${aviso.tipo === "ok" ? "&#10003; " : ""}${esc(aviso.texto)}</div>` : "";
-    return pagina(
-      "Contas do Instagram",
-      `<h1>Contas do Instagram</h1>
-${avisoHtml}
-<p class="sub">Conectadas agora</p>
-${vazio}
-${repetidas.join("\n")}
-<h2>Adicionar conta</h2>
-<form method="post" action="verificar" autocomplete="off">
-<div class="linha"><input type="text" name="nome" maxlength="60" autocomplete="off" aria-label="Nome do cliente (opcional)" placeholder="Nome do cliente (opcional)"></div>
-<div class="linha" style="margin-top:8px"><input type="password" name="token" autocomplete="off" spellcheck="false" aria-label="Token do Instagram" placeholder="Cole o token (começa com EAA)"><button type="submit">Verificar</button></div>
-</form>
-${botaoAdicionar}
-<div class="rodape">
-<span class="nota">Vale na hora, sem reiniciar. O token não passa pelo chat.</span>
-<form method="post" action="concluir"><button type="submit">Concluir</button></form>
-</div>`,
-    );
+    return montarTelaInicial({
+      aviso,
+      clientes: registro.tokens.map((t) => {
+        const dele = (registro.contas as ContaDoRegistro[]).filter((c) => c.indiceDoToken === t.posicao - 1);
+        return {
+          ref: t.ref,
+          posicao: t.posicao,
+          nome: registro.nomeDoCliente(t),
+          nomeDado: registro.clientes[t.ref] ?? "",
+          daPagina: t.origem === "pagina",
+          ok: t.ok,
+          motivo: t.motivo,
+          contas: dele.map(nomeDaConta),
+        };
+      }),
+      totalDeContas: registro.contas.length,
+      repetidas: registro.repetidas.map((r) => `${r.arroba ? `@${r.arroba}` : r.id} aparece nos tokens ${r.token_mantido} e ${r.token_ignorado}: vale o token ${r.token_mantido}.`),
+      erroDeLeitura: registro.erroDeLeitura ?? null,
+      verificado: this.#verificado ? { id: this.#verificado.id, contas: this.#verificado.contas.map((c) => ({ nome: c.arroba ? `@${c.arroba}` : c.id, jaConectada: c.jaConectada })) } : null,
+    });
   }
+}
+
+/** O que a tela inicial mostra. Só texto e números: o token nunca entra aqui. */
+export interface DadosDaTela {
+  aviso?: Aviso | undefined;
+  clientes: Array<{
+    ref: string;
+    posicao: number;
+    /** O nome que a tela mostra (o dado pelo dono, senão o do portfólio, senão "token N"). */
+    nome: string;
+    /** O nome que o dono deu (vazio se não deu). */
+    nomeDado: string;
+    daPagina: boolean;
+    ok: boolean;
+    motivo?: string | null | undefined;
+    contas: string[];
+  }>;
+  totalDeContas: number;
+  repetidas: string[];
+  erroDeLeitura: string | null;
+  verificado: { id: string; contas: Array<{ nome: string; jaConectada: boolean }> } | null;
+}
+
+const inicialDe = (nome: string): string => esc(nome.replace(/^@/, "").charAt(0).toUpperCase() || "?");
+const ficha = (nome: string, nota = ""): string => `<li class="ficha"><span class="inicial" aria-hidden="true">${inicialDe(nome)}</span><span>${esc(nome)}</span>${nota ? ` <small>${esc(nota)}</small>` : ""}</li>`;
+
+/** Monta o HTML da tela inicial. Sem acesso a nada de fora: dá para chamar com dados de exemplo. */
+export function montarTelaInicial(d: DadosDaTela): string {
+  const linhas = d.clientes.map((c) => {
+    const semNome = c.nomeDado === "";
+    const fichas = c.contas.map((n) => ficha(n));
+    if (!c.ok) fichas.push(`<li class="ficha vazia falha">falhou: ${esc(c.motivo ?? "sem motivo")}</li>`);
+    else if (c.contas.length === 0) fichas.push(`<li class="ficha vazia">sem contas</li>`);
+    const remover = c.daPagina
+      ? `\n<form method="post" action="remover">${campoOculto("ref", c.ref)}<button type="submit" class="link">Remover este token</button></form>`
+      : "";
+    return `<article class="cliente">
+<div class="linha1"><span class="nome">${esc(c.nome)}</span>${semNome ? ` <small>sem nome</small>` : ""}${c.daPagina ? "" : ` <span class="selo">da extensão</span>`}${c.nome === `token ${c.posicao}` ? "" : `<span class="meta">token ${c.posicao}</span>`}</div>
+<ul class="fichas">
+${fichas.join("\n")}
+</ul>
+<details class="editar">
+<summary>Editar</summary>
+<div class="editor">
+<form method="post" action="renomear" class="nome-cliente">${campoOculto("ref", c.ref)}<label for="nome-${c.posicao}">Nome do cliente</label><div class="campo-linha"><input type="text" id="nome-${c.posicao}" name="nome" maxlength="60" autocomplete="off" value="${esc(c.nomeDado)}" placeholder="Ex.: Loja da Ana"><button type="submit">Salvar nome</button></div></form>${remover}
+</div>
+</details>
+</article>`;
+  });
+  const lista = linhas.length === 0 ? `<p class="nota">Nenhuma conta conectada agora. ${esc(d.erroDeLeitura ?? "")}</p>` : `<div class="clientes">\n${linhas.join("\n")}\n</div>`;
+  const repetidas =
+    d.repetidas.length > 0
+      ? `<details class="repetidas">\n<summary>${esc(plural(d.repetidas.length, "conta aparece", "contas aparecem"))} em mais de um token</summary>\n${d.repetidas.map((r) => `<p>${esc(r)}</p>`).join("\n")}\n</details>`
+      : "";
+  const v = d.verificado;
+  const novas = v ? v.contas.filter((c) => !c.jaConectada).length : 0;
+  const encontradas = v
+    ? `\n<div class="encontradas">\n<ul class="fichas">\n${v.contas.map((c) => ficha(c.nome, c.jaConectada ? "já conectada" : "")).join("\n")}\n</ul>\n<form method="post" action="adicionar" class="acoes">${campoOculto("id", v.id)}<button type="submit" class="principal">Adicionar ${esc(plural(novas, "conta", "contas"))}</button></form>\n</div>`
+    : "";
+  const avisoHtml = d.aviso ? `<div class="aviso ${d.aviso.tipo}">${d.aviso.tipo === "ok" ? "&#10003; " : ""}${esc(d.aviso.texto)}</div>\n` : "";
+  return pagina(
+    "Contas",
+    `<div class="topo">
+<div>
+<h1>Contas</h1>
+<p class="contagem">${esc(`${plural(d.clientes.length, "cliente", "clientes")} · ${plural(d.totalDeContas, "conta", "contas")}`)}</p>
+</div>
+<form method="post" action="concluir"><button type="submit" class="secundario">Concluir</button></form>
+</div>
+${avisoHtml}${lista}
+${repetidas}
+<section class="adicionar">
+<h2>Adicionar conta</h2>
+<p>Cole o token de outro portfólio. As contas que ele alcança aparecem para você confirmar.</p>
+<form method="post" action="verificar" autocomplete="off" class="verificar">
+<div class="campo"><label for="token">Token</label><input type="password" id="token" name="token" autocomplete="off" spellcheck="false"></div>
+<div class="campo"><label for="nome-novo">Nome do cliente (opcional)</label><input type="text" id="nome-novo" name="nome" maxlength="60" autocomplete="off"></div>
+<div class="acoes"><button type="submit" class="principal">Verificar</button></div>
+</form>${encontradas}
+</section>
+<p class="rodape">Vale na hora, sem reiniciar. O token não passa pelo chat.</p>`,
+  );
 }
 
 /** Lê o corpo de um POST (até 16 KB). `null` quando passa do limite. */

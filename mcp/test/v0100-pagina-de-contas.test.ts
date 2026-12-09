@@ -210,8 +210,8 @@ describe("0.10.0: a página de contas", () => {
     const { url } = await abrir();
     const r = await pedir(url);
     const t = texto(r.corpo);
-    assert.match(t, /Contas do Instagram Conectadas agora/);
-    assert.match(t, /Portfólio da Ana · token 1 do campo da extensão @lojadaana Renomear/);
+    assert.match(t, /^Contas 1 cliente · 1 conta Concluir /);
+    assert.match(t, /Portfólio da Ana sem nome da extensão token 1 L @lojadaana Editar Nome do cliente Salvar nome/);
     assert.doesNotMatch(r.corpo, /Remover/);
     assert.match(r.corpo, /type="password"/);
   });
@@ -243,8 +243,8 @@ describe("0.10.0: a página de contas", () => {
     assert.equal(lerContasVersao(m.caminhoConfiguracao), 1);
     // A tela agora lista as 3 contas; só as da página têm Remover.
     const t = texto((await pedir(url)).corpo);
-    assert.match(t, /Portfólio da Ana · token 1 do campo da extensão @lojadaana Renomear/);
-    assert.match(t, /Estúdio Mia · token 2 Remover @estudio_mia @mia_cursos Renomear/);
+    assert.match(t, /Portfólio da Ana sem nome da extensão token 1 L @lojadaana Editar Nome do cliente Salvar nome/);
+    assert.match(t, /Estúdio Mia sem nome token 2 E @estudio_mia M @mia_cursos Editar Nome do cliente Salvar nome Remover este token/);
     // O Adicionar usado não vale de novo.
     const deNovo = await postar(url, "adicionar", { id: valorOculto(v.corpo, "id") });
     assert.match(texto(deNovo.corpo), /A verificação venceu/);
@@ -372,7 +372,7 @@ describe("0.10.0: a página de contas", () => {
     await m.ctx.armazemDeExtras.gravar([TOKEN_RUIM]);
     await m.ctx.contas.recarregar();
     const { url } = await abrir();
-    assert.match(texto((await pedir(url)).corpo), /token 2 Remover falhou: /);
+    assert.match(texto((await pedir(url)).corpo), /token 2 sem nome falhou: .* Editar Nome do cliente Salvar nome Remover este token/);
   });
 
   it("Concluir desliga a página e mostra a despedida; uma nova chamada abre outra", async () => {
