@@ -6,3 +6,17 @@
 - **Não existe "ponto solto" depois da tag.** A tag e a release não se movem: o que foi achado se corrige antes de publicar; erro depois só sai com versão nova.
 - **A pasta `skill/` é a skill `instagram-app-meta` do conector.** A skill do ManyCraft mora no repositório do ManyCraft (`.claude/skills/instagram-manycraft`) e nunca é editada aqui.
 - **Mudou a skill, o INSTALL ou o README?** Rode `npm run conferir-lancamento` em `mcp/`.
+
+## Agent skills
+
+### Issue tracker
+
+As issues ficam no GitHub Issues de thaleslaray/instagram-claude (pelo `gh`). See `docs/agents/issue-tracker.md`.
+
+### Triage labels
+
+As cinco etiquetas padrão: needs-triage, needs-info, ready-for-agent, ready-for-human, wontfix. See `docs/agents/triage-labels.md`.
+
+### Domain docs
+
+Single-context: um `GLOSSARY.md` e `docs/adr/` na raiz. See `docs/agents/domain.md`.
