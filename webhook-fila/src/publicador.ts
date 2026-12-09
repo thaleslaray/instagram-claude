@@ -87,7 +87,7 @@ async function pedirAGraph(env: Env, token: string, metodo: "GET" | "POST", cont
     return { ok: true, dados: (typeof corpo === "object" && corpo !== null ? corpo : {}) as Record<string, unknown> };
   } catch (e) {
     const tempo = e instanceof Error && e.name === "TimeoutError";
-    console.log(`publicador: pedido à Graph falhou antes da resposta: ${e instanceof Error ? `${e.name}: ${e.message}` : String(e)}`.slice(0, 300));
+    console.log(`publicador: pedido à Graph falhou antes da resposta: ${e instanceof Error ? `${e.name}: ${e.message.split("?")[0]}` : String(e).split("?")[0]}`.slice(0, 300));
     return { ok: false, motivo: tempo ? "A Meta não respondeu a tempo." : "Não consegui falar com a Meta.", ambiguo: true };
   }
 }
