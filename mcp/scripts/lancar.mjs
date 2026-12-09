@@ -3,7 +3,7 @@
 //   npm run lancar -- preparar 0.4.16
 //   npm run lancar -- publicar 0.4.16 --notas "texto" [--simular]
 //
-// preparar: confere o ponto de partida, troca a versão nos 5 arquivos do pacote, roda o check,
+// preparar: confere o ponto de partida, troca a versão nos 8 arquivos (5 do conector e 3 do Worker), roda o check,
 //           gera os três arquivos da release UMA vez (.mcpb, .sha256 e .skill) e roda a
 //           conferência. Não faz commit. INSTALL e README não mudam: não têm versão.
 // publicar: confere que a árvore está como o preparar deixou, roda a conferência de novo
@@ -34,6 +34,10 @@ export const ARQUIVOS_DA_VERSAO = [
   "mcp/package.json",
   "mcp/src/versao.ts",
   "mcp/test/manifest.test.ts",
+  // O Worker leva a mesma versão do conector: o conector compara os dois e avisa quando o Worker publicado está atrasado.
+  "webhook-fila/package-lock.json",
+  "webhook-fila/package.json",
+  "webhook-fila/src/versao.ts",
 ];
 
 /** Falha esperada: a mensagem já diz o que houve. `desfazer` diz como voltar. */
@@ -118,8 +122,8 @@ function exigirTagLivre(versao) {
 // Fase 1: preparar
 
 /** Troca `de` por `para` num arquivo; `quantas` limita as primeiras ocorrências (0 = todas). */
-function trocarNoArquivo(arquivo, de, para, { quantas = 0, exato = null } = {}) {
-  const caminho = join(RAIZ, arquivo);
+function trocarNoArquivo(raiz, arquivo, de, para, { quantas = 0, exato = null } = {}) {
+  const caminho = join(raiz, arquivo);
   const texto = readFileSync(caminho, "utf8");
   let feitas = 0;
   const depois = texto.split(de).reduce((acc, parte, i) => {
@@ -133,12 +137,16 @@ function trocarNoArquivo(arquivo, de, para, { quantas = 0, exato = null } = {}) 
   writeFileSync(caminho, depois);
 }
 
-function trocarVersaoNosArquivos(antiga, nova) {
-  trocarNoArquivo("mcp/mcpb/manifest.json", `"version": "${antiga}"`, `"version": "${nova}"`, { exato: 1 });
-  trocarNoArquivo("mcp/package.json", `"version": "${antiga}"`, `"version": "${nova}"`, { exato: 1 });
-  trocarNoArquivo("mcp/package-lock.json", `"version": "${antiga}"`, `"version": "${nova}"`, { quantas: 2, exato: 2 });
-  trocarNoArquivo("mcp/src/versao.ts", `"${antiga}"`, `"${nova}"`, { exato: 1 });
-  trocarNoArquivo("mcp/test/manifest.test.ts", `manifesto.version, "${antiga}"`, `manifesto.version, "${nova}"`, { exato: 1 });
+/** Troca a versão antiga pela nova em todos os ARQUIVOS_DA_VERSAO de `raiz` (o repositório, ou uma cópia nos testes). */
+export function trocarVersaoNosArquivos(antiga, nova, raiz = RAIZ) {
+  trocarNoArquivo(raiz, "mcp/mcpb/manifest.json", `"version": "${antiga}"`, `"version": "${nova}"`, { exato: 1 });
+  trocarNoArquivo(raiz, "mcp/package.json", `"version": "${antiga}"`, `"version": "${nova}"`, { exato: 1 });
+  trocarNoArquivo(raiz, "mcp/package-lock.json", `"version": "${antiga}"`, `"version": "${nova}"`, { quantas: 2, exato: 2 });
+  trocarNoArquivo(raiz, "mcp/src/versao.ts", `"${antiga}"`, `"${nova}"`, { exato: 1 });
+  trocarNoArquivo(raiz, "mcp/test/manifest.test.ts", `manifesto.version, "${antiga}"`, `manifesto.version, "${nova}"`, { exato: 1 });
+  trocarNoArquivo(raiz, "webhook-fila/package.json", `"version": "${antiga}"`, `"version": "${nova}"`, { exato: 1 });
+  trocarNoArquivo(raiz, "webhook-fila/package-lock.json", `"version": "${antiga}"`, `"version": "${nova}"`, { quantas: 2, exato: 2 });
+  trocarNoArquivo(raiz, "webhook-fila/src/versao.ts", `"${antiga}"`, `"${nova}"`, { exato: 1 });
 }
 
 function passo(texto) {

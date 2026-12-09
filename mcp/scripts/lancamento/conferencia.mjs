@@ -83,6 +83,10 @@ function leitoresDeVersao(raiz) {
     ["mcp/package-lock.json (packages[\"\"])", json("mcp/package-lock.json", (o) => o.packages?.[""]?.version)],
     ["mcp/mcpb/manifest.json", json("mcp/mcpb/manifest.json", (o) => o.version)],
     ["mcp/src/versao.ts (VERSAO_SERVIDOR)", regex("mcp/src/versao.ts", /VERSAO_SERVIDOR\s*=\s*"([^"]+)"/, "VERSAO_SERVIDOR")],
+    ["webhook-fila/package.json (versão do Worker)", json("webhook-fila/package.json", (o) => o.version)],
+    ["webhook-fila/package-lock.json (versão do arquivo)", json("webhook-fila/package-lock.json", (o) => o.version)],
+    ["webhook-fila/package-lock.json (packages[\"\"])", json("webhook-fila/package-lock.json", (o) => o.packages?.[""]?.version)],
+    ["webhook-fila/src/versao.ts (VERSAO_DO_WORKER)", regex("webhook-fila/src/versao.ts", /VERSAO_DO_WORKER\s*=\s*"([^"]+)"/, "VERSAO_DO_WORKER")],
     ["mcp/test/manifest.test.ts", regex("mcp/test/manifest.test.ts", /manifesto\.version,\s*"([^"]+)"/, 'assert.equal(manifesto.version, "X.Y.Z")')],
   ];
 }
@@ -98,7 +102,7 @@ export function conferirVersaoUnica(raiz) {
   }
   const referencia = achadas.find(([rotulo]) => rotulo === "mcp/package.json")?.[1] ?? achadas[0]?.[1];
   for (const [rotulo, versao] of achadas) {
-    if (versao !== referencia) problemas.push(`${rotulo}: versão ${versao}, esperava ${referencia} (a do mcp/package.json)`);
+    if (versao !== referencia) problemas.push(`${rotulo}: versão ${versao}, esperava ${referencia} (a do mcp/package.json, a do conector)`);
   }
   return problemas;
 }

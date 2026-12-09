@@ -12,9 +12,10 @@ import { after, before, describe, it } from "node:test";
 import { crc32 } from "node:zlib";
 import { ARQUIVOS_DA_RELEASE, arquivosDaSkill, conferirArvore, conferirContagemDeEtapas, REGRAS } from "../scripts/lancamento/conferencia.mjs";
 import { gerarSha256, gerarSkill } from "../scripts/lancamento/pacote.mjs";
+import { ARQUIVOS_DA_VERSAO, trocarVersaoNosArquivos } from "../scripts/lancar.mjs";
 
 const REPO = join(import.meta.dirname, "../..");
-const LIDOS = ["mcp/package.json", "mcp/package-lock.json", "mcp/mcpb/manifest.json", "mcp/src/versao.ts", "mcp/test/manifest.test.ts", "INSTALL.md", "README.md", "skill"];
+const LIDOS = ["mcp/package.json", "mcp/package-lock.json", "mcp/mcpb/manifest.json", "mcp/src/versao.ts", "mcp/test/manifest.test.ts", "webhook-fila/package.json", "webhook-fila/package-lock.json", "webhook-fila/src/versao.ts", "INSTALL.md", "README.md", "skill"];
 
 /** Zip mínimo, sem compressão, com um único arquivo (o suficiente para `unzip -p`). */
 function zipDeUmArquivo(nome: string, conteudo: string): Buffer {
@@ -107,6 +108,9 @@ describe("conferência de lançamento", () => {
       ["manifest.json", "mcp/mcpb/manifest.json", /"version": "[^"]+"/, '"version": "9.9.9"', /manifest\.json: versão 9\.9\.9/],
       ["versao.ts", "mcp/src/versao.ts", /VERSAO_SERVIDOR = "[^"]+"/, 'VERSAO_SERVIDOR = "9.9.9"', /versao\.ts \(VERSAO_SERVIDOR\): versão 9\.9\.9/],
       ["manifest.test.ts", "mcp/test/manifest.test.ts", /manifesto\.version, "[^"]+"/, 'manifesto.version, "9.9.9"', /manifest\.test\.ts: versão 9\.9\.9/],
+      ["package.json do Worker", "webhook-fila/package.json", /"version": "[^"]+"/, '"version": "9.9.9"', /webhook-fila\/package\.json \(versão do Worker\): versão 9\.9\.9/],
+      ["package-lock.json do Worker (arquivo)", "webhook-fila/package-lock.json", /"version": "[^"]+"/, '"version": "9.9.9"', /webhook-fila\/package-lock\.json \(versão do arquivo\): versão 9\.9\.9/],
+      ["versao.ts do Worker", "webhook-fila/src/versao.ts", /VERSAO_DO_WORKER = "[^"]+"/, 'VERSAO_DO_WORKER = "9.9.9"', /webhook-fila\/src\/versao\.ts \(VERSAO_DO_WORKER\): versão 9\.9\.9/],
     ];
     for (const [nome, arquivo, de, para, esperado] of casos) {
       it(`acusa versão diferente em ${nome}`, () => {
@@ -115,6 +119,39 @@ describe("conferência de lançamento", () => {
         acusa(conferir(raiz), esperado);
       });
     }
+
+    it("acusa a segunda ocorrência do pacote no package-lock do Worker", () => {
+      const raiz = montar();
+      const caminho = join(raiz, "webhook-fila/package-lock.json");
+      const lock = JSON.parse(readFileSync(caminho, "utf8"));
+      lock.packages[""].version = "9.9.9";
+      writeFileSync(caminho, JSON.stringify(lock, null, 2));
+      acusa(conferir(raiz), /webhook-fila\/package-lock\.json \(packages\[""\]\): versão 9\.9\.9/);
+    });
+
+    it("acusa a falta do arquivo de versão do Worker", () => {
+      const raiz = montar();
+      rmSync(join(raiz, "webhook-fila/src/versao.ts"));
+      acusa(conferir(raiz), /webhook-fila\/src\/versao\.ts: arquivo não existe/);
+    });
+
+    it("o preparar troca a versão nos 8 arquivos, Worker incluído, e a conferência passa", () => {
+      assert.equal(ARQUIVOS_DA_VERSAO.length, 8);
+      for (const arquivo of ["webhook-fila/package.json", "webhook-fila/package-lock.json", "webhook-fila/src/versao.ts"]) assert.ok(ARQUIVOS_DA_VERSAO.includes(arquivo), arquivo);
+      const raiz = montar();
+      const antes = new Map(ARQUIVOS_DA_VERSAO.map((a) => [a, readFileSync(join(raiz, a), "utf8")] as const));
+      trocarVersaoNosArquivos(versaoReal(), "9.9.9", raiz);
+      for (const arquivo of ARQUIVOS_DA_VERSAO) assert.notEqual(readFileSync(join(raiz, arquivo), "utf8"), antes.get(arquivo), `${arquivo} não mudou`);
+      assert.match(readFileSync(join(raiz, "webhook-fila/src/versao.ts"), "utf8"), /VERSAO_DO_WORKER = "9\.9\.9"/);
+      // Com todos os arquivos na versão nova, a conferência de versão não acusa nada (o pacote de mentira é que ficou na antiga).
+      assert.deepEqual(conferir(raiz, false).filter((p) => /: versão \d+\.\d+\.\d+, esperava/.test(p)), []);
+    });
+
+    it("o preparar avisa se um arquivo do Worker não tem a versão antiga para trocar", () => {
+      const raiz = montar();
+      trocar(raiz, "webhook-fila/src/versao.ts", /"[^"]+"/, '"0.0.1"');
+      assert.throws(() => trocarVersaoNosArquivos(versaoReal(), "9.9.9", raiz), /webhook-fila\/src\/versao\.ts: não achei/);
+    });
 
     it("acusa a segunda ocorrência do pacote no package-lock", () => {
       const raiz = montar();
