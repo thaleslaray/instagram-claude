@@ -8,6 +8,7 @@ Worker da Cloudflare que recebe o webhook da Meta, guarda os eventos numa fila e
 | Toque em resposta rápida (quick reply) | `messages` (vem em `message.quick_reply.payload`) | `quick_reply` (com `payload` e o texto) |
 | Entrada por link `ig.me` com `ref`, ou por anúncio de clique para o Direct | `messaging_referral` (e `messages`, no caso do anúncio) | `referral` (ou `mensagem` com o `referral` junto) |
 | Mensagem nova de quem escreveu | `messages` | `mensagem` |
+| Comentário num post ou reel | `comments` | `comentario` (com o id do comentário, o post, o @ de quem comentou e, se for resposta a outro comentário, o `parent_id`). Comentário da própria conta não entra |
 
 Não guarda: eco das mensagens da própria conta (`is_echo`), mensagem apagada, `read`, `delivery` e reação. O texto das DMs **nunca vai para o log**: o Worker só registra contagens.
 
@@ -51,7 +52,7 @@ As rotas `/` e `/webhook` existem juntas porque o endereço cadastrado hoje na M
 - `respondido_por_regra` (0.12.0): o id da regra que respondeu a este evento. `para_o_claude: true`: uma regra `so_marcar` marcou o evento para o Claude olhar. Os dois só aparecem quando valem; sem regras o formato é o de sempre.
 - `id` cresce sempre e nunca é reaproveitado, mesmo depois da limpeza de 7 dias: quem guarda o último `id` lido não perde nem repete evento. `timestamp` é o da Meta, em milissegundos.
 - Dedupe: pelo `mid` (mensagem e postback) ou, sem `mid`, por quem + quando + payload. A Meta reenvia o mesmo webhook quando não recebe o 200 a tempo; o reenvio não duplica.
-- Formatos aceitos no corpo: `entry[].messaging[]` (o de verdade) e `entry[].changes[]` com `field` `messages`, `messaging_postbacks` ou `messaging_referral` (o formato que o botão "Testar" do painel manda).
+- Formatos aceitos no corpo: `entry[].messaging[]` (o de verdade) e `entry[].changes[]` com `field` `messages`, `messaging_postbacks` ou `messaging_referral` (o formato que o botão "Testar" do painel manda); `changes[]` com `field` `comments` vira o evento `comentario`.
 
 Tudo fica num Durable Object com SQLite (`Fila`, instância `principal`), retenção de 7 dias.
 
@@ -106,8 +107,11 @@ Depois de guardar o evento e **responder 200 à Meta** (a Meta exige resposta r�
 | `{tipo: "postback", payload}` | toque em ice breaker ou item do menu fixo com esse `payload` exato |
 | `{tipo: "quick_reply", payload}` | toque em resposta rápida com esse `payload` exato |
 | `{tipo: "palavra_chave_dm", palavras, modo}` | a DM tem uma das palavras: sem acento e sem maiúsculas, palavra (ou frase) inteira. `modo: "contem"` (padrão) ou `"igual"` (a mensagem é só a palavra). Só vale para a mensagem escrita, nunca para o toque numa resposta rápida |
+| `{tipo: "palavra_comentario", palavras, modo, qualquer, posts}` | comentário num post ou reel com uma das palavras (as mesmas regras da DM), ou `qualquer: true` (qualquer comentário, sem `palavras`). `posts` é `"todos"` (padrão) ou a lista de ids das mídias |
 
-Comentário não é gatilho nesta versão.
+**Comentário vira DM.** A ação do gatilho de comentário é `{privado?, publico?}`, com ao menos uma: `privado` é a mesma ação da DM (texto, botões, cartão ou respostas rápidas) mandada como resposta no privado (`POST /<conta>/messages` com `recipient: {comment_id}`); `publico` é uma lista de 1 a 5 textos de resposta pública (`POST /<id do comentário>/replies`), dos quais o Worker sorteia um a cada vez, e `{usuario}` vira o @ de quem comentou (uma vez por texto). As travas da Meta valem sempre: uma resposta no privado por comentário, até 7 dias depois dele e 750 por hora por conta (contados no Worker). Comentário que é resposta a outro comentário não dispara, e um comentário dispara no máximo uma regra (a primeira, pela ordem). Cada resposta é uma tentativa só, e o histórico diz como saiu cada uma (`privado` e `publico`). O app da Meta precisa assinar o campo **`comments`** do webhook (além de `messages`).
+
+**Pulos**: quando uma regra casa mas uma trava segura, o histórico (`GET /disparos`) registra `resultado: "pulado"` com o motivo em `codigo` (`ja_respondido`, `limite_da_regra`, `limite_da_conta`, `limite_privadas`, `comentario_de_resposta`, `comentario_velho`, `comentario_ja_respondido`). Vale para as regras de DM também. Pulo não conta no teto por hora nem em `disparos` da regra.
 
 | Ação | O que sai |
 |---|---|
@@ -117,7 +121,7 @@ Comentário não é gatilho nesta versão.
 | `{texto, respostas_rapidas: [{titulo, payload?}]}` | texto com até 13 respostas rápidas (título até 20) |
 | `{so_marcar: true}` | não responde; marca o evento com `para_o_claude: true` |
 
-Mesmos limites e mesmo JSON que o conector manda (`mensagem.ts` é a cópia adaptada de `mcp/src/botoes-e-cartao.ts`). `{nome}` e `{usuario}` não funcionam (o Worker não sabe o nome de quem escreveu) e são recusados.
+Mesmos limites e mesmo JSON que o conector manda (`mensagem.ts` é a cópia adaptada de `mcp/src/botoes-e-cartao.ts`). `{nome}` e `{usuario}` não funcionam na DM (o Worker não sabe o nome de quem escreveu) e são recusados; `{usuario}` só vale na resposta pública a comentário.
 
 **Travas** (`travas`): `uma_vez_por_pessoa` (padrão desligada: responde toda vez; ligada, responde uma vez só a cada pessoa e só conta o que **deu certo**, então um erro da Meta não gasta a vez dela), `por_hora` (por regra; padrão 30, máximo 200), `ate` (validade ISO com fuso) e `so_para` (lista de IGSIDs: modo teste). Valem para todas as regras: o teto por hora **de cada conta** (padrão 100); só se responde a evento **de agora** (mais velho que 24 h é descartado, a janela de resposta da Meta); nunca a eco nem à própria conta; e a **pausa** (`POST /pausa {"pausado": true}` desliga todas as contas de uma vez; com `"conta"`, só uma). No máximo **uma mensagem por evento** (a primeira regra, na ordem de criação, que passar nas travas); as regras `so_marcar` valem todas.
 
@@ -205,7 +209,7 @@ Antes de publicar, confira que `wrangler secret list` mostra `VERIFY_TOKEN`; se 
 Casos de uso > Instagram > API setup with Instagram login > passo **Configurar webhooks**:
 
 1. A URL de callback e o token de verificação continuam os mesmos (se publicou com o mesmo nome). Se trocou o nome do Worker, cole o novo endereço e clique em **Verificar e salvar**: a verificação cai em `GET /`.
-2. Em **Campos do webhook**, assine: **`messages`** (mensagens e toque em resposta rápida), **`messaging_postbacks`** (ice breaker e item de menu) e **`messaging_referral`** (links `ig.me` com `ref`). Essa lista de campos existe para o login do Instagram na página de webhooks da documentação.
+2. Em **Campos do webhook**, assine: **`messages`** (mensagens e toque em resposta rápida), **`messaging_postbacks`** (ice breaker e item de menu), **`messaging_referral`** (links `ig.me` com `ref`) e **`comments`** (comentários nos posts e reels, para a regra de comentário). Essa lista de campos existe para o login do Instagram na página de webhooks da documentação.
 3. A **Assinatura do webhook** da conta (card 2 do mesmo passo) precisa estar ligada.
 4. Com o app em desenvolvimento, a Meta só manda eventos de contas com papel no app; para qualquer pessoa, o app precisa estar publicado (Live).
 
