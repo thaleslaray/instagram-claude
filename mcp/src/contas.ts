@@ -85,6 +85,12 @@ export interface ResultadoDaDescoberta {
   clientes?: Record<string, string>;
 }
 
+/** Como a pergunta "Em qual conta?" mostra cada opção: "@conta (Cliente)" quando o cliente tem nome dado, senão só "@conta". */
+export const rotuloDaConta = (registro: RegistroDeContas, c: ContaDoRegistro): string => {
+  const cliente = registro.clienteDaConta(c);
+  return cliente ? `${arrobaOuId(c)} (${cliente})` : arrobaOuId(c);
+};
+
 export const arrobaOuId = (c: { id: string; conta: { arroba: string | null } }): string => (c.conta.arroba ? `@${c.conta.arroba}` : c.id);
 
 /** Para comparar nomes sem diferenciar maiúscula, acento nem espaço sobrando. */
@@ -95,6 +101,9 @@ export function listaDeContas(contas: readonly { id: string; conta: { arroba: st
   const nomes = contas.map(arrobaOuId);
   return nomes.length > 1 ? `${nomes.slice(0, -1).join(", ")} e ${nomes.at(-1)}` : (nomes[0] ?? "nenhuma");
 }
+
+/** O nome do usuário do sistema da Meta sem o sufixo técnico (" System User", em qualquer caixa); vazio se só sobrar isso. */
+export const nomeSemSufixoTecnico = (usuario: string | null | undefined): string => (usuario ?? "").replace(/\s*\bsystem\s*user\b\s*$/i, "").trim();
 
 const nomeDoToken = (t: TokenDoRegistro): string => `token ${t.posicao}${t.usuario ? ` (${t.usuario})` : ""}`;
 
@@ -211,7 +220,7 @@ export class RegistroDeContas {
 
   /** O nome do cliente de um token: o que o dono deu na página, senão o usuário do sistema da Meta, senão "token N". */
   nomeDoCliente(t: TokenDoRegistro): string {
-    return this.clientes[t.ref] || t.usuario || `token ${t.posicao}`;
+    return this.clientes[t.ref] || nomeSemSufixoTecnico(t.usuario) || `token ${t.posicao}`;
   }
 
   /** O nome do cliente da conta, só quando o dono deu um nome na página; senão null (o nome técnico do usuário do sistema da Meta não vai para formulário nem resultado). */
@@ -345,7 +354,8 @@ function procurar(registro: RegistroDeContas, pedido: string): Escolha | null {
   const achada = contas.find((c) => c.id === pedido || (c.conta.arroba !== null && c.conta.arroba.toLowerCase() === procurado));
   if (achada) return { conta: achada };
   const nome = normalizar(pedido);
-  const clientes = registro.tokens.filter((t) => normalizar(registro.nomeDoCliente(t)) === nome);
+  // O nome antigo completo do usuário do sistema ("Fulano System User") continua achando o token.
+  const clientes = registro.tokens.filter((t) => normalizar(registro.nomeDoCliente(t)) === nome || (t.usuario ? normalizar(t.usuario) === nome : false));
   if (clientes.length > 1) {
     const candidatos = clientes.map((t) => `${registro.nomeDoCliente(t)} (token ${t.posicao}: ${listaDeContas(contas.filter((c) => c.indiceDoToken === t.posicao - 1))})`);
     return { perguntar: [], erro: `O nome "${pedido}" bate com mais de um cliente: ${candidatos.join("; ")}. Diga o @ da conta. Nada foi feito.` };

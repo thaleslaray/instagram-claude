@@ -304,6 +304,10 @@ export function registrarAgendamento(server: McpServer, base: Contexto): void {
         edicao,
       );
     },
+    // Sem Worker, recusa na hora: o dono não responde "Em qual conta?" à toa.
+    async (ctx) => {
+      await workerParaAgendar(ctx, true);
+    },
   );
 
   // ================== listar ==================

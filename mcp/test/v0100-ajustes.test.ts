@@ -159,7 +159,7 @@ describe("0.10.0 (ajustes): conta, formulário, descoberta e cliente", () => {
       const pergunta = formularios[0]!;
       assert.equal(pergunta.message, "Em qual conta?");
       assert.deepEqual(Object.keys(pergunta.requestedSchema.properties), ["conta"]);
-      assert.deepEqual(pergunta.requestedSchema.properties.conta, { type: "string", title: "Conta", enum: ["@lojadaana", "@filial_sul"] });
+      assert.deepEqual(pergunta.requestedSchema.properties.conta, { type: "string", title: "Conta", enum: ["@lojadaana (Portfólio da Ana)", "@filial_sul (Portfólio da Ana)"] });
       assert.deepEqual(pergunta.requestedSchema.required, ["conta"]);
       assert.equal(formularios[1]!.message, "No @filial_sul (Portfólio da Ana): Responder @beltrana por DM.");
       const envio = m.graphFalsa.pedidos.find((p) => p.metodo === "POST" && p.caminho === `/${FILIAL.id}/messages`);

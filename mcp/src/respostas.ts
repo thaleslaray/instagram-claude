@@ -11,7 +11,7 @@ import { inputRequired, inputResponse } from "@modelcontextprotocol/server";
 import * as z from "zod/v4";
 import { CAMPOS_DE_HORA, comHorasLocais, fusoDaMaquina } from "./fuso.ts";
 import { fecharPreviaDoPedido } from "./previa-visual.ts";
-import { arrobaOuId, derivarContexto, escolherConta, type ContaDoRegistro } from "./contas.ts";
+import { arrobaOuId, derivarContexto, escolherConta, rotuloDaConta, type ContaDoRegistro, type RegistroDeContas } from "./contas.ts";
 import { idDoEstadoDoFormulario, type RetornoDoFormulario } from "./confirmacao.ts";
 import type { Contexto } from "./contexto.ts";
 import { escondidaSemFormulario, executarEscrita, soComFormulario, ferramentaTemFormulario, mensagemSemFormulario, responderFormulario, URI_TELA, type Escrever } from "./escrita.ts";
@@ -209,8 +209,8 @@ function lembrarConta(base: Contexto, resultado: unknown, c: ContaDoRegistro): v
   if (mapa.size > 200) mapa.delete(mapa.keys().next().value as string);
 }
 
-function formularioDeConta(candidatas: readonly ContaDoRegistro[], estado: string): CallToolResult {
-  const opcoes = candidatas.map(arrobaOuId);
+function formularioDeConta(candidatas: readonly ContaDoRegistro[], estado: string, registro: RegistroDeContas): CallToolResult {
+  const opcoes = candidatas.map((c) => rotuloDaConta(registro, c));
   const r = inputRequired({
     inputRequests: {
       [CHAVE_DA_ESCOLHA]: inputRequired.elicit({
@@ -372,6 +372,8 @@ function registrar<Entrada extends StandardSchemaWithJSON, Saida extends Standar
   meta?: Record<string, unknown>,
   /** Escrita que abre formulário: sem `conta` e com várias contas, abre antes o formulário "Em qual conta?". */
   escritaComFormulario = false,
+  /** Checagem prévia opcional da ferramenta: roda antes de abrir "Em qual conta?" e, se lançar, recusa na hora (nada é perguntado). */
+  antes?: (base: Contexto) => Promise<void>,
 ): RegisteredTool {
   if (!nome.startsWith("ig_")) throw new Error(`Ferramenta ${nome} sem o prefixo ig_.`);
   const comConta = !FERRAMENTAS_SEM_PARAMETRO_CONTA.has(nome);
@@ -397,14 +399,18 @@ function registrar<Entrada extends StandardSchemaWithJSON, Saida extends Standar
         if ("conta" in e) escolhida = e.conta;
         else if (escritaComFormulario && e.perguntar.length > 1 && clienteTemFormulario(server, mcp)) {
           const estado = `${PREFIXO_DA_ESCOLHA}${hashDaChamada(nome, args).slice(0, 32)}`;
-          if (retorno?.estado !== estado) return formularioDeConta(e.perguntar, estado);
+          if (retorno?.estado !== estado) {
+            // Checagem prévia da ferramenta (ex.: o Worker de ig_agendar): recusa antes de perguntar à toa.
+            await antes?.(base);
+            return formularioDeConta(e.perguntar, estado, base.contas);
+          }
           const r = inputResponse(retorno.respostas, CHAVE_DA_ESCOLHA);
           if (r.kind !== "elicit" || r.action !== "accept") {
             const quem = r.kind === "elicit" && r.action === "decline" ? "recusou" : "fechou";
             return { content: [{ type: "text", text: `O dono da conta ${quem} a pergunta "Em qual conta?". Nada foi feito. Não chame de novo, a não ser que ele peça.` }], structuredContent: { estado: quem === "recusou" ? "recusado" : "fechado" } };
           }
           const escolha = (r.content as { conta?: unknown } | undefined)?.conta;
-          escolhida = e.perguntar.find((c) => arrobaOuId(c) === escolha);
+          escolhida = e.perguntar.find((c) => rotuloDaConta(base.contas, c) === escolha || arrobaOuId(c) === escolha);
           if (!escolhida) throw new Error("A conta escolhida não está entre as opções. Nada foi feito.");
         } else throw new Error(e.erro);
         daChamada = derivarContexto(base, escolhida!);
@@ -453,6 +459,8 @@ export function registrarEscrita<Entrada extends StandardSchemaWithJSON, Saida e
   tipo: TipoEscrita,
   definicao: DefinicaoFerramenta<Entrada, Saida>,
   manipulador: (args: StandardSchemaWithJSON.InferOutput<Entrada>, mcp: ServerContext, escrever: Escrever, ctx: Contexto) => Promise<CallToolResult>,
+  /** Checagem prévia opcional, feita antes da pergunta "Em qual conta?" (só roda quando a pergunta ia abrir). */
+  antes?: (base: Contexto) => Promise<void>,
 ): RegisteredTool {
   // Toda ação nova que pede o "sim" entra na lista do formulário: nenhuma fica num caminho esquecido.
   // (Nome sem o prefixo ig_ cai na recusa de `registrar`, que vem primeiro nas mensagens.)
@@ -481,6 +489,7 @@ export function registrarEscrita<Entrada extends StandardSchemaWithJSON, Saida e
     // O lote (só formulário) não tem cartão: não aponta para a tela.
     soComFormulario(nome) ? undefined : metaDaTela(),
     true,
+    antes,
   );
 }
 
