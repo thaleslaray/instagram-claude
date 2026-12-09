@@ -86,7 +86,9 @@ async function contarDms(ctx: Contexto, signal: AbortSignal | undefined, agora: 
     const lida: { itens: Array<ConversaCrua & { messages?: { data?: MensagemCrua[] } }>; proximo: string | null } = await ctx.graph.pagina(`${ctx.config.contaId}/conversations`, { platform: "instagram", fields: CAMPOS_CONVERSA_COM_ULTIMA }, 50, depois, { signal });
     for (const c of lida.itens) {
       const ultima = Array.isArray(c.messages?.data) ? c.messages.data[0] : undefined;
-      if (ultima && calcularJanela([ultima], ctx.config.contaId, agora).aberta) n++;
+      // Conversa sem a outra pessoa (perfil apagado ou que a Meta não mostra) não tem para quem responder: não conta como pendência.
+      const temPessoa = (c.participants?.data ?? []).some((p) => typeof p.id === "string" && p.id !== ctx.config.contaId);
+      if (temPessoa && ultima && calcularJanela([ultima], ctx.config.contaId, agora).aberta) n++;
     }
     depois = lida.proximo;
     if (depois === null) return { n, parcial: false };
