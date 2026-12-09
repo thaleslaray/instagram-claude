@@ -57,7 +57,7 @@ export function lerCampo(env: Record<string, string | undefined>, nome: string):
 /**
  * A pasta de dados do usuário, por sistema: no Mac `~/Library/Application Support/instagram-mcp`, no Windows
  * `%APPDATA%\\instagram-mcp`, nos outros `~/.config/instagram-mcp`. Guarda privados.json, publicacoes.json,
- * autorizacao.json, eventos-cursor.json (0.11.0), configuracao.json (o IG ID e o endereço do webhook com fila vindos dos campos da extensão) e, no Windows, token.dpapi, webhook-token.dpapi e webhook-admin-secret.dpapi (0.12.0).
+ * autorizacao.json, eventos-cursor.json, contas/<id>/ (publicacoes.json e privados.json de cada conta, 0.10.0), configuracao.json (o IG ID, a lista de contas e o endereço do webhook com fila vindos dos campos da extensão) e, no Windows, token.dpapi, webhook-token.dpapi e webhook-admin-secret.dpapi.
  */
 export function pastaDeDados(
   plataforma: string = process.platform,

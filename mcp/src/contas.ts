@@ -179,8 +179,10 @@ export class RegistroDeContas {
   }
 }
 
+/** O motivo de um token falhar, em uma linha (a frase da Meta traduzida; o "Detalhe da Meta" fica de fora). */
 function motivoLegivel(erro: unknown): string {
-  return limpar(erro instanceof ErroGraph || erro instanceof Error ? erro.message : String(erro));
+  const texto = limpar(erro instanceof ErroGraph || erro instanceof Error ? erro.message : String(erro));
+  return (texto.split("\n")[0] ?? texto).trim();
 }
 
 export interface OpcoesDaDescoberta {
