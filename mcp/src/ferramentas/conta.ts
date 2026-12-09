@@ -112,6 +112,11 @@ export function registrarConta(server: McpServer, base: Contexto): void {
         ),
         tokens_fora: z.array(z.object({ token: z.string(), usuario: z.string().nullable(), motivo: z.string() })),
         repetidas: z.array(z.object({ conta: z.string(), valeu: z.string(), ignorado: z.string() })),
+        tokens_sem_conta: z.array(z.object({ token: z.string(), cliente: z.string() })).optional().describe("Tokens que funcionam mas não alcançam mais nenhuma conta: algo mudou do lado da Meta"),
+        contas_que_sairam: z
+          .array(z.object({ conta: z.string(), id: z.string(), token: z.string(), do_campo_da_extensao: z.boolean() }))
+          .optional()
+          .describe("Contas que já estiveram conectadas e o token delas não devolve mais: o dono precisa conferir no Gerenciador de Negócios da Meta"),
         aviso: z.string().optional(),
         frase: z.string(),
       }),
@@ -149,6 +154,9 @@ export function registrarConta(server: McpServer, base: Contexto): void {
       }
       const tokensFora = registro.tokens.filter((t) => !t.ok).map((t) => ({ token: `token ${t.posicao}`, usuario: t.usuario, motivo: t.motivo ?? "falhou" }));
       const repetidas = registro.repetidas.map((r) => ({ conta: r.arroba ? `@${r.arroba}` : r.id, valeu: `token ${r.token_mantido}`, ignorado: `token ${r.token_ignorado}` }));
+      // 0.10.1: o que mudou do lado da Meta nunca passa em silêncio: token sem conta e conta que saiu.
+      const semConta = registro.tokensSemConta().map((t) => ({ token: `token ${t.posicao}`, cliente: registro.nomeDoCliente(t) }));
+      const queSairam = registro.contasQueSairam().map((c) => ({ conta: c.arroba ? `@${c.arroba}` : c.id, id: c.id, token: `token ${c.token}`, do_campo_da_extensao: c.do_campo }));
       const aviso = busca === "" && lidas.length > LISTA_LONGA_DE_CONTAS ? `A lista está longa (${lidas.length} contas). Para achar uma, use \`busca\` (parte do @ ou do nome do cliente).` : undefined;
       const linhaDe = (c: (typeof lidas)[number]) => `- ${c.arroba ? `@${c.arroba}` : c.id} (${c.id}${c.seguidores !== undefined ? `, ${c.seguidores.toLocaleString("pt-BR")} ${c.seguidores === 1 ? "seguidor" : "seguidores"}` : ""}${c.midias !== undefined ? `, ${c.midias.toLocaleString("pt-BR")} ${c.midias === 1 ? "publicação" : "publicações"}` : ""})${c.erro ? ` não li: ${c.erro}` : ""}`;
       const blocos: string[] = [];
@@ -158,9 +166,17 @@ export function registrarConta(server: McpServer, base: Contexto): void {
       }
       const total = registro.contas.length;
       const cabecalho =
-        busca !== "" ? `${lidas.length} de ${total} ${lidas.length === 1 ? "conta combina" : "contas combinam"} com "${args.busca}"${lidas.length > 0 ? `: ${listaDeContas(escolhidas)}` : ""}.` : lidas.length === 0 ? "Nenhuma conta disponível." : `${lidas.length === 1 ? "1 conta conectada" : `${lidas.length} contas conectadas`}: ${listaDeContas(registro.contas)}.`;
-      const frase = [cabecalho, ...blocos, ...tokensFora.map((t) => `${t.token}${t.usuario ? ` (${t.usuario})` : ""} ficou fora: ${t.motivo}`), ...(aviso ? [aviso] : [])].join("\n");
-      return respostaJson({ contas: lidas, tokens_fora: tokensFora, repetidas, ...(aviso ? { aviso } : {}), frase });
+        busca !== "" ? `${lidas.length} de ${total} ${total === 1 ? "conta" : "contas"} ${lidas.length === 1 ? "combina" : "combinam"} com "${args.busca}"${lidas.length > 0 ? `: ${listaDeContas(escolhidas)}` : ""}.` : lidas.length === 0 ? "Nenhuma conta disponível." : `${lidas.length === 1 ? "1 conta conectada" : `${lidas.length} contas conectadas`}: ${listaDeContas(registro.contas)}.`;
+      const frase = [cabecalho, ...blocos, ...tokensFora.map((t) => `${t.token}${t.usuario ? ` (${t.usuario})` : ""} ficou fora: ${t.motivo}`), ...registro.problemasDeConta(), ...(aviso ? [aviso] : [])].join("\n");
+      return respostaJson({
+        contas: lidas,
+        tokens_fora: tokensFora,
+        repetidas,
+        ...(semConta.length > 0 ? { tokens_sem_conta: semConta } : {}),
+        ...(queSairam.length > 0 ? { contas_que_sairam: queSairam } : {}),
+        ...(aviso ? { aviso } : {}),
+        frase,
+      });
     },
   );
 }

@@ -44,6 +44,8 @@ export function registrarPainel(server: McpServer, base: Contexto): void {
             token: z.string(),
             token_caiu: z.boolean(),
             motivo: z.string().optional().describe("Só quando o token do cliente falhou"),
+            sem_conta: z.boolean().optional().describe("true: o token funciona mas não alcança mais nenhuma conta (algo mudou na Meta): é problema, não está em dia"),
+            contas_que_sairam: z.array(z.string()).optional().describe("As contas (@ ou ID) que já estiveram conectadas e este token não devolve mais"),
             contas: z.array(ContaDoPainelSchema),
           }),
         ),

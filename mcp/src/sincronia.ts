@@ -68,23 +68,42 @@ export function gravarContaSalva(contaId: string, caminho: string = CAMINHO_CONF
 export interface ContaSalva {
   id: string;
   arroba: string | null;
+  /** 0.10.1: o identificador curto (um resumo, nunca o valor) do token de onde a conta veio: diz de qual token ela saiu, se sumir. */
+  ref?: string;
 }
 
-/** 0.10.0: as contas que a última descoberta achou (só para mostrar algo se a Meta estiver fora na partida; a verdade é a descoberta). */
-export function lerContasSalvas(caminho: string = CAMINHO_CONFIGURACAO_PADRAO): ContaSalva[] {
-  const lista = lerArquivoDeConfiguracao(caminho).contas;
+function lerListaDeContas(lista: unknown): ContaSalva[] {
   if (!Array.isArray(lista)) return [];
   return lista.flatMap((c): ContaSalva[] => {
     const o = typeof c === "object" && c !== null ? (c as Record<string, unknown>) : {};
-    return typeof o.id === "string" && /^\d+$/.test(o.id) ? [{ id: o.id, arroba: typeof o.arroba === "string" && o.arroba !== "" ? o.arroba : null }] : [];
+    return typeof o.id === "string" && /^\d+$/.test(o.id) ? [{ id: o.id, arroba: typeof o.arroba === "string" && o.arroba !== "" ? o.arroba : null, ...(typeof o.ref === "string" && o.ref !== "" ? { ref: o.ref } : {}) }] : [];
   });
 }
 
-/** 0.10.0: grava `contas: [{id, arroba}]` em configuracao.json, sem mexer no resto. Só grava se mudou. */
-export function gravarContasSalvas(contas: readonly ContaSalva[], caminho: string = CAMINHO_CONFIGURACAO_PADRAO): void {
-  const novas = contas.map((c) => ({ id: c.id, arroba: c.arroba }));
-  if (JSON.stringify(lerContasSalvas(caminho)) === JSON.stringify(novas)) return;
-  gravarArquivoDeConfiguracao(caminho, { ...lerArquivoDeConfiguracao(caminho), contas: novas });
+const paraGravar = (contas: readonly ContaSalva[]) => contas.map((c) => ({ id: c.id, arroba: c.arroba, ...(c.ref ? { ref: c.ref } : {}) }));
+
+/** 0.10.0: as contas que a última descoberta achou (só para mostrar algo se a Meta estiver fora na partida; a verdade é a descoberta). */
+export function lerContasSalvas(caminho: string = CAMINHO_CONFIGURACAO_PADRAO): ContaSalva[] {
+  return lerListaDeContas(lerArquivoDeConfiguracao(caminho).contas);
+}
+
+/** 0.10.1: as contas que o token deixou de devolver e que ainda não voltaram (`contas_que_sairam`): a lista anterior não se perde ao regravar `contas`. */
+export function lerContasQueSairam(caminho: string = CAMINHO_CONFIGURACAO_PADRAO): ContaSalva[] {
+  return lerListaDeContas(lerArquivoDeConfiguracao(caminho).contas_que_sairam);
+}
+
+/**
+ * 0.10.0: grava `contas: [{id, arroba}]` em configuracao.json, sem mexer no resto. Só grava se mudou.
+ * 0.10.1: `queSairam` (as que o token não devolve mais) vai em `contas_que_sairam`, para a próxima partida ainda saber delas.
+ */
+export function gravarContasSalvas(contas: readonly ContaSalva[], caminho: string = CAMINHO_CONFIGURACAO_PADRAO, queSairam: readonly ContaSalva[] = []): void {
+  const novas = paraGravar(contas);
+  const sairam = paraGravar(queSairam);
+  if (JSON.stringify(lerContasSalvas(caminho)) === JSON.stringify(novas) && JSON.stringify(lerContasQueSairam(caminho)) === JSON.stringify(sairam)) return;
+  const dados: Record<string, unknown> = { ...lerArquivoDeConfiguracao(caminho), contas: novas };
+  if (sairam.length > 0) dados.contas_que_sairam = sairam;
+  else delete dados.contas_que_sairam;
+  gravarArquivoDeConfiguracao(caminho, dados);
 }
 
 /** 0.10.0: o número `contas_versao` de configuracao.json (0 se não existir). Sobe a cada vez que a página de contas adiciona ou remove um token. */

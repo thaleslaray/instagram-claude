@@ -83,6 +83,8 @@ export interface ResultadoDaDescoberta {
   erro?: string;
   /** Os nomes de cliente dados pela página (`ref` do token -> nome), lidos de configuracao.json. */
   clientes?: Record<string, string>;
+  /** O IG ID do campo da extensão (IG_ACCOUNT_ID), se houver: quando essa conta some, a frase diz que era a dela. */
+  preferida?: string | null;
 }
 
 /** Como a pergunta "Em qual conta?" mostra cada opção: "@conta (Cliente)" quando o cliente tem nome dado, senão só "@conta". */
@@ -107,6 +109,23 @@ export const nomeSemSufixoTecnico = (usuario: string | null | undefined): string
 
 const nomeDoToken = (t: TokenDoRegistro): string => `token ${t.posicao}${t.usuario ? ` (${t.usuario})` : ""}`;
 
+/** Uma conta que já esteve conectada e o token dela, que continua funcionando, não alcança mais. */
+export interface ContaQueSaiu {
+  id: string;
+  arroba: string | null;
+  /** Posição do token de onde ela saiu (de 1). */
+  token: number;
+  /** O token e o cliente, como a frase os cita: "token 1 (Loja da Ana)". */
+  rotulo_do_token: string;
+  /** Era a conta do campo da extensão (IG_ACCOUNT_ID). */
+  do_campo: boolean;
+}
+
+/** "A @x saiu do token 1 (Loja da Ana): confira no Gerenciador de Negócios da Meta." (e, se era a do campo, diz isso). */
+export function frasePorTerSaido(s: Pick<ContaQueSaiu, "arroba" | "id" | "rotulo_do_token" | "do_campo">): string {
+  return `A ${s.arroba ? `@${s.arroba}` : s.id} saiu do ${s.rotulo_do_token}: confira no Gerenciador de Negócios da Meta.${s.do_campo ? " Ela é a conta do campo da extensão." : ""}`;
+}
+
 export class RegistroDeContas {
   contas: ContaDoRegistro[] = [];
   tokens: TokenDoRegistro[] = [];
@@ -115,6 +134,8 @@ export class RegistroDeContas {
   conhecidasDeAntes: ContaSalva[] = [];
   /** Por que nem os tokens se leram da última vez (null quando leu, ainda que vazio). */
   erroDeLeitura: string | null = null;
+  /** O IG ID do campo da extensão (IG_ACCOUNT_ID), da última descoberta. */
+  contaDoCampo: string | null = null;
   /** Os nomes de cliente dados pela página, por `ref` de token (nunca o token). */
   clientes: Record<string, string> = {};
   /** Verdadeiro só no registro de uma conta (os testes e as cópias sem descoberta): não há token para listar nem partida para repetir. `descobrir` o desliga. */
@@ -233,6 +254,53 @@ export class RegistroDeContas {
     return this.contas[0];
   }
 
+  /** "token 1 (Loja da Ana)": o token e o cliente dele, sem repetir quando o cliente é só "token 1". */
+  rotuloDoToken(t: TokenDoRegistro): string {
+    const cliente = this.nomeDoCliente(t);
+    return cliente === `token ${t.posicao}` ? cliente : `token ${t.posicao} (${cliente})`;
+  }
+
+  /** Os tokens que funcionam mas não alcançam conta nenhuma (a Meta parou de devolver as contas deles, ou nunca devolveu). */
+  tokensSemConta(): TokenDoRegistro[] {
+    return this.tokens.filter((t) => t.ok && t.contas.length === 0);
+  }
+
+  /**
+   * As contas que já estiveram conectadas (nesta partida ou na lista guardada em configuracao.json) e o token delas, que funciona,
+   * não devolve mais. Conta de token que falhou não entra (o motivo já está no token) nem a de token que foi tirado da lista; sem saber
+   * de qual token a conta era (lista guardada antes da 0.10.1), também não entra.
+   */
+  contasQueSairam(): ContaQueSaiu[] {
+    const agora = new Set(this.contas.map((c) => c.id));
+    const saidas: ContaQueSaiu[] = [];
+    for (const antiga of this.conhecidasDeAntes) {
+      if (agora.has(antiga.id) || !antiga.ref) continue;
+      const t = this.tokens.find((x) => x.ref === antiga.ref);
+      if (!t || !t.ok) continue;
+      saidas.push({ id: antiga.id, arroba: antiga.arroba, token: t.posicao, rotulo_do_token: this.rotuloDoToken(t), do_campo: this.contaDoCampo !== null && this.contaDoCampo === antiga.id });
+    }
+    return saidas;
+  }
+
+  /** O que guardar em configuracao.json: as contas de agora (com o token de cada uma) e as que saíram e ainda não voltaram. */
+  paraGuardar(): { contas: ContaSalva[]; saidas: ContaSalva[] } {
+    const contas = this.contas.map((c): ContaSalva => {
+      const ref = this.tokens[c.indiceDoToken]?.ref;
+      return { id: c.id, arroba: c.conta.arroba, ...(ref ? { ref } : {}) };
+    });
+    const ids = new Set(this.contasQueSairam().map((s) => s.id));
+    return { contas, saidas: this.conhecidasDeAntes.filter((c) => ids.has(c.id)) };
+  }
+
+  /** As frases do que está errado nas contas (token sem conta, conta que saiu), na ordem dos tokens. Vazio = nada a dizer. */
+  problemasDeConta(): string[] {
+    const saidas = this.contasQueSairam();
+    const frases: string[] = [];
+    for (const t of this.tokensSemConta()) frases.push(`O ${this.rotuloDoToken(t)} não alcança mais nenhuma conta.`);
+    for (const s of saidas) frases.push(frasePorTerSaido(s));
+    return frases;
+  }
+
   /** As frases dos tokens que falharam, uma por token ("token 2 (Fulano): o motivo"). */
   falhas(): string[] {
     return this.tokens.filter((t) => !t.ok).map((t) => `${nomeDoToken(t)}: ${t.motivo ?? "falhou"}`);
@@ -240,7 +308,10 @@ export class RegistroDeContas {
 
   async #executar(): Promise<void> {
     this.#ultimaTentativa = this.#agora();
-    const anteriores = this.contas.map((c) => ({ id: c.id, arroba: c.conta.arroba }));
+    const anteriores: ContaSalva[] = this.contas.map((c) => {
+      const ref = this.tokens[c.indiceDoToken]?.ref;
+      return { id: c.id, arroba: c.conta.arroba, ...(ref ? { ref } : {}) };
+    });
     let resultado: ResultadoDaDescoberta;
     try {
       resultado = await this.#refazer!();
@@ -261,8 +332,10 @@ export class RegistroDeContas {
     this.repetidas = r.repetidas;
     this.erroDeLeitura = r.erro ?? null;
     if (r.clientes) this.clientes = r.clientes;
+    if (r.preferida !== undefined) this.contaDoCampo = r.preferida;
     const presentes = new Set(r.contas.map((c) => c.id));
-    this.conhecidasDeAntes = [...this.conhecidasDeAntes, ...anteriores].filter((c, i, todas) => !presentes.has(c.id) && todas.findIndex((x) => x.id === c.id) === i);
+    // Quem já estava na lista guardada vale por último: a conta de agora (com o token dela) vale mais que a anotação antiga.
+    this.conhecidasDeAntes = [...anteriores, ...this.conhecidasDeAntes].filter((c, i, todas) => !presentes.has(c.id) && todas.findIndex((x) => x.id === c.id) === i);
     try {
       this.#depois?.(this);
     } catch {
@@ -342,7 +415,7 @@ export async function descobrirContas(o: OpcoesDaDescoberta): Promise<ResultadoD
   }
   const preferida = contas.findIndex((c) => c.id === o.preferida);
   if (preferida > 0) contas.unshift(...contas.splice(preferida, 1));
-  return { contas, tokens, repetidas };
+  return { contas, tokens, repetidas, preferida: o.preferida ?? null };
 }
 
 export type Escolha = { conta: ContaDoRegistro } | { perguntar: ContaDoRegistro[]; erro: string };
@@ -380,6 +453,8 @@ export async function escolherConta(registro: RegistroDeContas, valor?: string |
   const textoDasFalhas = () => (falhas().length > 0 ? ` Ficaram de fora: ${falhas().join("; ")}.` : "");
   if (registro.contas.length === 0) {
     if (registro.tokens.length === 0) throw new Error(registro.erroDeLeitura ?? mensagemSemToken());
+    const problemas = registro.problemasDeConta();
+    if (problemas.length > 0) throw new Error(`Nenhuma conta do Instagram está disponível agora. ${problemas.join(" ")}${textoDasFalhas()} Nada foi feito.`);
     const antes = registro.conhecidasDeAntes.length > 0 ? ` Contas de antes: ${listaDeContas(registro.conhecidasDeAntes.map((c) => ({ id: c.id, conta: { arroba: c.arroba } })))}.` : "";
     throw new Error(`Nenhuma conta do Instagram está disponível agora.${textoDasFalhas()}${antes} Confira o token no campo da extensão e reinicie o Claude Desktop.`);
   }
@@ -396,6 +471,8 @@ export async function escolherConta(registro: RegistroDeContas, valor?: string |
   }
   if (achado) return achado;
   const procurado = pedido.replace(/^@/, "").toLowerCase();
+  const saiu = registro.contasQueSairam().find((c) => c.id === pedido || (c.arroba !== null && c.arroba.toLowerCase() === procurado));
+  if (saiu) throw new Error(`${frasePorTerSaido(saiu)} Nada foi feito.`);
   const deAntes = registro.conhecidasDeAntes.find((c) => c.id === pedido || (c.arroba !== null && c.arroba.toLowerCase() === procurado));
   if (deAntes && falhas().length > 0) {
     throw new Error(`A conta ${deAntes.arroba ? `@${deAntes.arroba}` : deAntes.id} está fora agora, porque o token dela falhou: ${falhas().join("; ")}. Nada foi feito.`);

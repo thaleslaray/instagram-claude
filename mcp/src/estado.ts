@@ -65,7 +65,8 @@ export async function verificarEstado(ctx: ContextoDoEstado, politica: Politica,
   if (!tokenCadastrado) {
     problemas.push(mensagemSemToken());
   } else {
-    await ctx.contas.esperar();
+    // atualizar: a conta que a Meta parou de devolver aparece na hora (no máximo uma descoberta nova a cada 30 s), não só na próxima partida.
+    await ctx.contas.atualizar();
     for (const t of ctx.contas.tokens) {
       const nome = `token ${t.posicao}`;
       const doToken: EstadoDeToken = { token: nome, usuario: t.usuario, ok: t.ok, ...(t.motivo ? { motivo: t.motivo } : {}), contas: [], permissoes: null };
@@ -110,6 +111,8 @@ export async function verificarEstado(ctx: ContextoDoEstado, politica: Politica,
       }
       if (permissoes === null) permissoes = doToken.permissoes;
     }
+    // 0.10.1: token que funciona mas não alcança conta nenhuma, e conta que já esteve conectada e saiu: problema, nunca "saudável".
+    problemas.push(...ctx.contas.problemasDeConta());
     for (const r of ctx.contas.repetidas) avisos.push(`A conta ${r.arroba ? `@${r.arroba}` : r.id} aparece nos tokens ${r.token_mantido} e ${r.token_ignorado}: vale o token ${r.token_mantido}.`);
   }
   const sincronia = (await ctx.sincronia) ?? null;

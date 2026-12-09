@@ -50,6 +50,10 @@ export interface ClienteDoPainel {
   token: string;
   token_caiu: boolean;
   motivo?: string;
+  /** 0.10.1: o token funciona mas não alcança conta nenhuma: o cliente está sem conta (problema, nunca "em dia"). */
+  sem_conta?: boolean;
+  /** 0.10.1: as contas (@ ou ID) que já estiveram conectadas e este token não devolve mais. */
+  contas_que_sairam?: string[];
   contas: ContaDoPainel[];
 }
 
@@ -217,19 +221,32 @@ function pendencias(c: ContaDoPainel): string[] {
 }
 
 
+/** O que mudou do lado da Meta num cliente (sem conta, conta que saiu), em pedaços curtos. */
+function problemasDeConta(cl: ClienteDoPainel): string[] {
+  const partes: string[] = [];
+  if (cl.sem_conta) partes.push(`sem conta (o ${cl.token} não alcança mais nenhuma conta)`);
+  const sairam = cl.contas_que_sairam ?? [];
+  if (sairam.length === 1) partes.push(`a ${sairam[0]!.startsWith("@") ? sairam[0] : `conta ${sairam[0]}`} saiu do ${cl.token}`);
+  else if (sairam.length > 1) partes.push(`${sairam.slice(0, -1).join(", ")} e ${sairam.at(-1)} saíram do ${cl.token}`);
+  return partes;
+}
+
 /** Uma linha por cliente, só com o que pede ação: "Loja da Ana: 4 DMs, 12 comentários · Studio Mia: token caiu · Pet Shop Zé: em dia". */
 export function fraseDoPainel(clientes: readonly ClienteDoPainel[]): string {
   if (clientes.length === 0) return "Nenhuma conta conectada.";
   return clientes
     .map((cl) => {
       if (cl.token_caiu && cl.contas.length === 0) return `${cl.cliente}: token caiu`;
+      const dePerdas = problemasDeConta(cl);
       const comPendencia = cl.contas.map((c) => ({ c, partes: pendencias(c) })).filter((x) => x.partes.length > 0);
       const agendados = cl.contas.reduce((s, c) => s + (c.agendados_24h ?? 0), 0);
       const aAgendar = agendados > 0 ? [`${plural(agendados, "agendado", "agendados")} nas 24 h`] : [];
-      if (comPendencia.length === 0) return `${cl.cliente}: ${["em dia", ...aAgendar].join(", ")}`;
+      // Cliente sem conta, ou com conta que saiu, nunca é "em dia".
+      if (comPendencia.length === 0) return `${cl.cliente}: ${(dePerdas.length > 0 ? [dePerdas.join("; "), ...aAgendar] : ["em dia", ...aAgendar]).join(", ")}`;
       // O que está agendado para as próximas 24 h é informação, não pendência: vai no fim da linha.
-      if (cl.contas.length === 1) return `${cl.cliente}: ${[...comPendencia[0]!.partes, ...aAgendar].join(", ")}`;
-      return `${cl.cliente}: ${comPendencia.map((x) => `${x.c.arroba ? `@${x.c.arroba}` : x.c.id} ${x.partes.join(", ")}`).join("; ")}${aAgendar.length > 0 ? `; ${aAgendar[0]}` : ""}`;
+      const fim = dePerdas.length > 0 ? `; ${dePerdas.join("; ")}` : "";
+      if (cl.contas.length === 1) return `${cl.cliente}: ${[...comPendencia[0]!.partes, ...aAgendar].join(", ")}${fim}`;
+      return `${cl.cliente}: ${comPendencia.map((x) => `${x.c.arroba ? `@${x.c.arroba}` : x.c.id} ${x.partes.join(", ")}`).join("; ")}${aAgendar.length > 0 ? `; ${aAgendar[0]}` : ""}${fim}`;
     })
     .join(" · ");
 }
@@ -255,7 +272,8 @@ export async function lerPainel(base: Contexto, opcoes: { atualizar?: boolean; s
   const registro = base.contas;
   await registro.atualizar();
   const agora = agoraDe(base);
-  const assinatura = JSON.stringify([registro.contas.map((c) => c.id), registro.tokens.map((t) => [t.posicao, t.ok])]);
+  // A assinatura inclui o nome de cada cliente e as contas que saíram: renomear na página ou perder uma conta refaz o painel.
+  const assinatura = JSON.stringify([registro.contas.map((c) => c.id), registro.tokens.map((t) => [t.posicao, t.ok, t.contas.length, registro.nomeDoCliente(t)]), registro.contasQueSairam().map((c) => c.id)]);
   const guardado = guardados.get(base);
   if (!opcoes.atualizar && guardado && guardado.assinatura === assinatura && agora - guardado.em < VALIDADE_DO_PAINEL_MS) return comFichaAtual(base, guardado.resultado, true);
 
@@ -275,10 +293,20 @@ export async function lerPainel(base: Contexto, opcoes: { atualizar?: boolean; s
     }
   }
 
+  const saidas = registro.contasQueSairam();
   const clientes: ClienteDoPainel[] = registro.tokens.map((t) => {
     const contas = registro.contas.filter((c) => c.indiceDoToken === t.posicao - 1).map((c) => ({ ...lidas.get(c.id)!, arroba: c.conta.arroba, tem_ficha: false }));
     const caiu = !t.ok || (contas.length > 0 && contas.every((c) => c.token_caiu));
-    return { cliente: registro.nomeDoCliente(t), token: `token ${t.posicao}`, token_caiu: caiu, ...(!t.ok && t.motivo ? { motivo: t.motivo } : {}), contas };
+    const sairam = saidas.filter((s) => s.token === t.posicao).map((s) => (s.arroba ? `@${s.arroba}` : s.id));
+    return {
+      cliente: registro.nomeDoCliente(t),
+      token: `token ${t.posicao}`,
+      token_caiu: caiu,
+      ...(!t.ok && t.motivo ? { motivo: t.motivo } : {}),
+      ...(t.ok && contas.length === 0 ? { sem_conta: true } : {}),
+      ...(sairam.length > 0 ? { contas_que_sairam: sairam } : {}),
+      contas,
+    };
   });
   const todas = clientes.flatMap((cl) => cl.contas);
   const resultado: ResultadoDoPainel = {
@@ -290,7 +318,7 @@ export async function lerPainel(base: Contexto, opcoes: { atualizar?: boolean; s
       dms: todas.reduce((s, c) => s + (c.dms_sem_resposta ?? 0), 0),
       comentarios: todas.reduce((s, c) => s + (c.comentarios_sem_resposta ?? 0), 0),
       com_pendencia: clientes.filter((cl) => cl.contas.some((c) => !c.em_dia && !c.token_caiu && !c.erro)).length,
-      com_problema: clientes.filter((cl) => cl.token_caiu || cl.contas.some((c) => c.token_caiu || c.erro)).length,
+      com_problema: clientes.filter((cl) => cl.token_caiu || cl.sem_conta || (cl.contas_que_sairam?.length ?? 0) > 0 || cl.contas.some((c) => c.token_caiu || c.erro)).length,
     },
     frase: fraseDoPainel(clientes),
     ...(agendados.aviso ? { aviso_dos_agendados: agendados.aviso } : {}),

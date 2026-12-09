@@ -3,9 +3,9 @@
 
 import { serveStdio, StdioServerTransport } from "@modelcontextprotocol/server/stdio";
 import { escolherCofre } from "./cofre.ts";
-import { descobertaDoContexto, migrarArquivosDeAntes } from "./contas.ts";
+import { descobertaDoContexto, migrarArquivosDeAntes, type RegistroDeContas } from "./contas.ts";
 import { escolherArmazemDeExtras } from "./tokens-extras.ts";
-import { CAMINHO_CONFIGURACAO_PADRAO, gravarContasSalvas, lerContasSalvas, lerContasVersao, lerContaSalva, sincronizarComACodeTab } from "./sincronia.ts";
+import { CAMINHO_CONFIGURACAO_PADRAO, gravarContasSalvas, lerContasQueSairam, lerContasSalvas, lerContasVersao, lerContaSalva, sincronizarComACodeTab } from "./sincronia.ts";
 import { executarReal } from "./sistema.ts";
 import { CAMINHO_AUTORIZACAO_PADRAO } from "./autorizacao.ts";
 import { ambienteDoProcesso, ehBaseLocal, ehExtensao, lerConfig, pastaDeDados, servirAsDuasEras } from "./config.ts";
@@ -36,8 +36,9 @@ function iniciar(): void {
   const pasta = local ? join(tmpdir(), `instagram-mcp-teste-${process.pid}`) : pastaDeDados();
   const caminhoConfiguracao = local ? join(pasta, "configuracao.json") : CAMINHO_CONFIGURACAO_PADRAO;
   const ctx = criarContexto(config, new ClienteGraph({ config, cofre }), cofre, hospedagem, undefined, { caminhoAutorizacao, caminhoConfiguracao, armazemDeExtras: escolherArmazemDeExtras(config) });
-  if (!local) ctx.contas.conhecidasDeAntes = lerContasSalvas();
-  void ctx.contas.descobrir(descobertaDoContexto(ctx, pasta), (registro) => depoisDaDescoberta(registro.contas, config.contaId, pasta, local));
+  // 0.10.1: a lista guardada e as contas que já tinham saído, lidas ANTES da primeira descoberta regravar o arquivo: é com elas que se vê quem sumiu.
+  if (!local) ctx.contas.conhecidasDeAntes = [...lerContasSalvas(), ...lerContasQueSairam()];
+  void ctx.contas.descobrir(descobertaDoContexto(ctx, pasta), (registro) => depoisDaDescoberta(registro, config.contaId, pasta, local));
   // 0.10.0: a página de contas de outra cópia (Desktop e aba Code rodam separadas) sobe `contas_versao`: aqui se confere antes de resolver uma conta.
   ctx.contas.ligarVersao(() => lerContasVersao(caminhoConfiguracao));
   // 0.8.1: a cópia da extensão guarda o token do campo (e o IG ID) onde a cópia da aba Code os acha. Nunca derruba nem imprime o valor.
@@ -72,8 +73,10 @@ function iniciar(): void {
  * 0.10.0: o que se faz depois de achar as contas. Move publicacoes.json e privados.json (de antes, de uma conta só) para `contas/<id>/` da
  * conta que estava configurada (ou a primeira), e guarda a lista em configuracao.json (só na cópia da extensão). Nunca derruba nada.
  */
-function depoisDaDescoberta(contas: ReadonlyArray<{ id: string; conta: { arroba: string | null } }>, configurada: string, pasta: string, local: boolean): void {
-  if (local || contas.length === 0) return;
+function depoisDaDescoberta(registro: RegistroDeContas, configurada: string, pasta: string, local: boolean): void {
+  const contas = registro.contas;
+  // Sem conta e sem token que funcione (a leitura falhou por inteiro): nada a guardar, a lista de antes continua valendo.
+  if (local || (contas.length === 0 && !registro.tokens.some((t) => t.ok))) return;
   try {
     const { conta, movidos } = migrarArquivosDeAntes(contas, configurada === "" ? null : configurada, pasta);
     if (movidos.length > 0) log(`[${NOME_SERVIDOR}] ${movidos.join(" e ")} agora ${movidos.length === 1 ? "mora" : "moram"} na pasta da conta ${conta}.`);
@@ -81,7 +84,10 @@ function depoisDaDescoberta(contas: ReadonlyArray<{ id: string; conta: { arroba:
     log(`[${NOME_SERVIDOR}] não consegui mover os arquivos de antes para a pasta da conta: ${erro instanceof Error ? erro.message : String(erro)}. Tento de novo na próxima partida.`);
   }
   try {
-    if (ehExtensao()) gravarContasSalvas(contas.map((c) => ({ id: c.id, arroba: c.conta.arroba })));
+    if (ehExtensao()) {
+      const guardar = registro.paraGuardar();
+      gravarContasSalvas(guardar.contas, undefined, guardar.saidas);
+    }
   } catch (erro) {
     log(`[${NOME_SERVIDOR}] não consegui guardar a lista de contas: ${erro instanceof Error ? erro.message : String(erro)}`);
   }

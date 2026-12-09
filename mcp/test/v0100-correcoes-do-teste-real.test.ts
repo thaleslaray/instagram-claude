@@ -145,11 +145,11 @@ describe("0.10.0: correções do teste real", () => {
   });
 
   describe("D5, D6 e O1: contas e clientes", () => {
-    it("D5: 1 conta combina; 2 contas combinam", async () => {
+    it("D5/N6: 1 de 2 contas combina (plural no substantivo, singular só no verbo); 2 contas combinam", async () => {
       await ligar(DUAS);
       m.graphFalsa.padrao((p) => ({ corpo: { id: p.caminho.slice(1), username: p.caminho.slice(1) === LOJA.id ? "lojadaana" : "filial_sul", followers_count: 1, media_count: 1 } }));
       const { c } = await cliente();
-      assert.match((await chamar(c, "ig_contas", { busca: "filial" })).structuredContent!.frase as string, /^1 de 2 conta combina /);
+      assert.match((await chamar(c, "ig_contas", { busca: "filial" })).structuredContent!.frase as string, /^1 de 2 contas combina /);
       assert.match((await chamar(c, "ig_contas", { busca: "a" })).structuredContent!.frase as string, /^2 de 2 contas combinam /);
     });
 
