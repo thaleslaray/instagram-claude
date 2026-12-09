@@ -17,9 +17,9 @@ Não guarda: eco das mensagens da própria conta (`is_echo`), mensagem apagada, 
 |---|---|
 | `GET /` e `GET /webhook` | Verificação da Meta: devolve `hub.challenge` se `hub.verify_token` for o `VERIFY_TOKEN`; senão 403 |
 | `POST /` e `POST /webhook` | Confere `X-Hub-Signature-256` (HMAC-SHA256 do corpo bruto com o `APP_SECRET`, comparação em tempo constante; inválida ou ausente = 401), tira os eventos e guarda. Corpo malformado com assinatura válida = 200 |
-| `GET /pull?after=<id>&limite=<n>` | Entrega os eventos com id maior que `after` (padrão 0), no máximo `limite` (padrão 50, teto 100), com `Authorization: Bearer <RELAY_TOKEN>`. Sem `RELAY_TOKEN` configurado = 503; token errado = 401 |
+| `GET /pull?after=<id>&limite=<n>&conta=<id>` | Entrega os eventos com id maior que `after` (padrão 0), no máximo `limite` (padrão 50, teto 100), com `Authorization: Bearer <RELAY_TOKEN>`. Com `conta` (o ID da conta do Instagram), só os eventos dessa conta (o `recipient_id`). Sem `RELAY_TOKEN` configurado = 503; token errado = 401 |
 | `GET /health` | `ok` |
-| `GET /estado`, `GET /regras`, `POST /regras`, `PUT /regras/:id`, `DELETE /regras/:id`, `POST /pausa`, `GET /disparos?after=`, `PUT /token` | Administração das respostas automáticas (0.12.0): `Authorization: Bearer <RELAY_TOKEN>` **e** assinatura `X-Assinatura-Admin` (veja "Rotas de administração") |
+| `GET /estado`, `GET /regras`, `POST /regras`, `PUT /regras/:id`, `DELETE /regras/:id`, `POST /pausa`, `GET /disparos?after=&conta=`, `PUT /tokens`, `PUT /token` | Administração das respostas automáticas (0.12.0; várias contas na 0.10.0 do conector): `Authorization: Bearer <RELAY_TOKEN>` **e** assinatura `X-Assinatura-Admin` (veja "Rotas de administração") |
 
 As rotas `/` e `/webhook` existem juntas porque o endereço cadastrado hoje na Meta é a **raiz** do Worker.
 
@@ -65,7 +65,7 @@ Em `wrangler secret put`, nunca em `vars`:
 | `RELAY_TOKEN` | token longo e aleatório; o mesmo vai no campo "token do webhook" da extensão. Libera `/pull` e as rotas de administração | sim |
 | `VERIFY_TOKEN` | o token de verificação do painel da Meta (já existe no Worker atual) | sim |
 | `ADMIN_SECRET` (0.12.0) | assina as rotas de administração das regras (HMAC) e deriva a chave que cifra o token do Instagram guardado. O mesmo valor vai no campo "segredo de administração" da extensão (`IG_WEBHOOK_ADMIN_SECRET`). **Sem ele, as rotas que escrevem respondem 503** ("configure ADMIN_SECRET") e o token do Instagram não pode ser guardado | só para as regras |
-| `IG_TOKEN` (0.12.0) | o token do Instagram, para as regras responderem. Alternativa ao envio pelo conector (`ig_enviar_token_ao_webhook`, que o guarda cifrado no Worker e **vence** o segredo). Sem token nenhum, as regras que respondem não disparam (o motivo `sem_token` aparece em `GET /estado` e no histórico); as `so_marcar` funcionam | só para as regras |
+| `IG_TOKEN` (0.12.0) | o token do Instagram, para as regras responderem. Só vale num Worker que **ainda não recebeu tokens** do conector (uma conta só, como antes das várias contas): alternativa ao envio pelo conector (`ig_enviar_token_ao_webhook`, que guarda os tokens cifrados no Worker e **vence** o segredo; depois do envio o `IG_TOKEN` deixa de ser usado). Sem token nenhum, as regras que respondem não disparam (o motivo `sem_token` aparece em `GET /estado` e no histórico); as `so_marcar` funcionam | só para as regras |
 
 ```bash
 cd webhook-fila
@@ -78,17 +78,28 @@ npx wrangler secret put ADMIN_SECRET   # 0.12.0: outro valor longo e aleatório,
 
 Para gerar o `RELAY_TOKEN`: `openssl rand -hex 24` (48 caracteres, só letras e números; o conector aceita de 16 a 200 caracteres com letras, números, ponto, hífen e sublinhado). Para o `ADMIN_SECRET`: `openssl rand -hex 32`, e use um valor **diferente** do `RELAY_TOKEN`.
 
-Variáveis opcionais (não são segredo; podem ir em `vars` do `wrangler.jsonc`): `GRAPH_VERSION` (versão da Graph nas respostas das regras; padrão `v27.0`) e `LIMITE_GLOBAL_POR_HORA` (teto de respostas por hora somando todas as regras; padrão 100, de 1 a 1.000).
+Variáveis opcionais (não são segredo; podem ir em `vars` do `wrangler.jsonc`): `GRAPH_VERSION` (versão da Graph nas respostas das regras; padrão `v27.0`) e `LIMITE_GLOBAL_POR_HORA` (teto de respostas por hora somando todas as regras, **para cada conta**; padrão 100, de 1 a 1.000).
 
 > **Pré-requisito de segurança: ative a verificação em duas etapas (2FA) na conta da Cloudflare antes de guardar o token do Instagram no Worker.** O Worker passa a ter o poder de mandar DM por esta conta: quem entrar na Cloudflare (e, para trocar regras, conhecer o `ADMIN_SECRET`) manda mensagem em nome dela. O token fica cifrado no Durable Object (AES-GCM, chave derivada do `ADMIN_SECRET`) e nenhuma rota o devolve, mas o segredo `IG_TOKEN` e o `ADMIN_SECRET` aparecem para quem administra o Worker.
 
 Se mesmo com tudo ligado a Meta chegar a mandar eventos e o log do Worker só mostrar `assinatura invalida (401)`, a chave usada na assinatura não é a do `APP_SECRET`: a documentação de webhooks manda usar a chave secreta do app (Configurações do app > Básico), mas o painel do caso de uso "API setup with Instagram login" também mostra uma chave secreta própria do Instagram. Troque o `APP_SECRET` pela outra e teste de novo.
 
+## Várias contas, um Worker só
+
+Um Worker serve todas as contas de todos os clientes. O conector manda **todos os tokens de uma vez** (`PUT /tokens`, com `ig_enviar_token_ao_webhook`; a página de contas reenvia sozinha quando adiciona ou remove um token) e, com cada token, as contas que ele alcança (o conector as descobre em `/me/assigned_instagram_accounts`; o Worker não faz essa chamada). Cada token é cifrado separado (AES-GCM, uma chave só derivada do `ADMIN_SECRET`) e o Durable Object guarda, por conta, qual token a alcança.
+
+- **Cada evento é respondido com o token da conta que o recebeu**: `POST https://graph.facebook.com/<versão>/<id da conta>/messages`. Conta sem token (ou token que não abre) fica sem resposta (`sem_token` no histórico), nunca com o token de outra conta nem com o segredo `IG_TOKEN`. O caminho "token da conta, por ID" é o mesmo que o agendamento vai usar para publicar.
+- **A regra tem `contas`** (uma ou mais IDs; só dispara para eventos delas). **50 regras por conta** (uma regra de várias contas conta em cada uma) e **teto de respostas por hora por conta** (`LIMITE_GLOBAL_POR_HORA` vale para cada conta; a regra segue com o `por_hora` dela).
+- **Pausa**: `POST /pausa {"pausado": true}` pausa todas as contas; com `"conta": "<id>"`, só ela. Religar sem conta religa todas e zera as pausas por conta; religar uma conta com a pausa geral ligada deixa as outras pausadas.
+- **Migração**: as regras de antes (sem `contas`) valem para qualquer conta até a primeira vez que o Worker recebe os tokens; nesse momento passam todas para a **primeira conta** (a configurada em primeiro, campo `primeira` de `PUT /tokens`). Uma regra criada sem `contas` por um conector de antes vai para a primeira conta.
+- **Convivência com versões antigas**: um Worker de antes das várias contas guarda um token só (`PUT /token`, `IG_TOKEN`); o conector novo reconhece pelo `/estado` (`multicontas: true` só aparece neste) e falha com frase clara quando precisa de várias contas. Um conector de antes, ao mandar o token único para este Worker depois que ele conhece contas, recebe `409` com a frase. Sem nenhuma conta enviada, o Worker se comporta como o de antes: o segredo `IG_TOKEN` e o token do `PUT /token` valem (e o token do login do Instagram, `IGAA...`, continua indo por `graph.instagram.com/<versão>/me/messages`).
+- O histórico e a fila filtram por conta (`/disparos?conta=`, `/pull?conta=`).
+
 ## Respostas automáticas (0.12.0)
 
 Depois de guardar o evento e **responder 200 à Meta** (a Meta exige resposta rápida), o Worker olha cada evento novo, em segundo plano (`ctx.waitUntil`), e dispara as regras que casam. O reenvio do mesmo webhook (mesmo `mid`) não dispara de novo.
 
-**A regra**: `{id, nome, ligada, gatilho, acao, travas, criada_em, disparos}`, no máximo 50.
+**A regra**: `{id, nome, ligada, contas, gatilho, acao, travas, criada_em, disparos}`, no máximo 50 por conta.
 
 | Gatilho | Casa quando |
 |---|---|
@@ -108,13 +119,13 @@ Comentário não é gatilho nesta versão.
 
 Mesmos limites e mesmo JSON que o conector manda (`mensagem.ts` é a cópia adaptada de `mcp/src/botoes-e-cartao.ts`). `{nome}` e `{usuario}` não funcionam (o Worker não sabe o nome de quem escreveu) e são recusados.
 
-**Travas** (`travas`): `uma_vez_por_pessoa` (padrão ligado: só conta o que **deu certo**; um erro da Meta não gasta a vez da pessoa), `por_hora` (por regra; padrão 30, máximo 200), `ate` (validade ISO com fuso) e `so_para` (lista de IGSIDs: modo teste). Valem para todas as regras: o teto global por hora (padrão 100); só se responde a evento **de agora** (mais velho que 24 h é descartado, a janela de resposta da Meta); nunca a eco nem à própria conta; e a **pausa global** (`POST /pausa {"pausado": true}`) desliga todas de uma vez. No máximo **uma mensagem por evento** (a primeira regra, na ordem de criação, que passar nas travas); as regras `so_marcar` valem todas.
+**Travas** (`travas`): `uma_vez_por_pessoa` (padrão ligado: só conta o que **deu certo**; um erro da Meta não gasta a vez da pessoa), `por_hora` (por regra; padrão 30, máximo 200), `ate` (validade ISO com fuso) e `so_para` (lista de IGSIDs: modo teste). Valem para todas as regras: o teto por hora **de cada conta** (padrão 100); só se responde a evento **de agora** (mais velho que 24 h é descartado, a janela de resposta da Meta); nunca a eco nem à própria conta; e a **pausa** (`POST /pausa {"pausado": true}` desliga todas as contas de uma vez; com `"conta"`, só uma). No máximo **uma mensagem por evento** (a primeira regra, na ordem de criação, que passar nas travas); as regras `so_marcar` valem todas.
 
 **Erro da Meta**: uma tentativa só. O código (`code` ou `code/error_subcode`; `rede`, `tempo`, `http_NNN` ou `sem_token`) vai para o histórico e para `ultimo_problema` do `GET /estado`; nada é repetido em loop.
 
-**Histórico** (`GET /disparos?after=<id>&limite=<n>`, 30 dias): regra, pessoa (IGSID), quando e resultado (`ok`, `erro`, `marcado`, `pendente`). **Nunca o texto da DM recebida**, e o log do Worker só tem contagens e códigos.
+**Histórico** (`GET /disparos?after=<id>&limite=<n>&conta=<id>`, 30 dias): regra, conta, pessoa (IGSID), quando e resultado (`ok`, `erro`, `marcado`, `pendente`). **Nunca o texto da DM recebida**, e o log do Worker só tem contagens e códigos.
 
-**O token do Instagram**: `PUT /token` (o conector manda com `ig_enviar_token_ao_webhook`) guarda o token **cifrado** com AES-GCM no Durable Object, com chave derivada (HKDF-SHA256) do `ADMIN_SECRET`; se existir, ele **vence** o segredo `IG_TOKEN` (que o `wrangler` não deixa trocar pela API). Nenhuma rota devolve o token: `GET /estado` diz só se há token, de onde (`segredo` ou `renovado`) e quando foi gravado. Trocar o `ADMIN_SECRET` deixa o token guardado ilegível (o Worker volta a usar o `IG_TOKEN`, se houver): mande o token de novo.
+**O token do Instagram**: `PUT /tokens` (o conector manda com `ig_enviar_token_ao_webhook`) guarda os tokens **cifrados** com AES-GCM no Durable Object, com chave derivada (HKDF-SHA256) do `ADMIN_SECRET`; se existir, ele **vence** o segredo `IG_TOKEN` (que o `wrangler` não deixa trocar pela API). Nenhuma rota devolve o token: `GET /estado` diz só se há token, de onde (`contas`, `segredo` ou `renovado`), quantos tokens e quantos não abrem, as contas que o Worker conhece (com regras e envios na última hora de cada uma) e quando foi gravado. Trocar o `ADMIN_SECRET` deixa o token guardado ilegível (o Worker volta a usar o `IG_TOKEN`, se houver): mande o token de novo.
 
 ### Rotas de administração
 
@@ -127,14 +138,15 @@ Cada assinatura vale **uma vez** (o Durable Object guarda as usadas por 10 minut
 
 | Rota | Faz |
 |---|---|
-| `GET /estado` | pausa, total de regras, token (só presente, origem e quando), `admin_secret_configurado`, limite global e usados na última hora, versão da Graph, último problema |
-| `GET /regras` | `{pausado, regras}` |
-| `POST /regras` | cria (corpo: `nome`, `gatilho`, `acao`, `ligada?`, `travas?`); devolve `{regra}` com `201` |
-| `PUT /regras/:id` | edita: `gatilho` e `acao` trocam inteiros, `travas` troca só as chaves que vierem (`ate: null` e `so_para: null` tiram) |
+| `GET /estado` | `multicontas: true`, pausa (geral e por conta), total de regras, token (só presente, origem e quando), `tokens` (total e ilegíveis), `contas` (id, @, token, regras, usados na última hora, pausada), `admin_secret_configurado`, teto por conta e usados na última hora, versão da Graph, último problema |
+| `GET /regras` | `{pausado, pausadas, regras}` |
+| `POST /regras` | cria (corpo: `nome`, `gatilho`, `acao`, `ligada?`, `travas?`, `contas?`); sem `contas`, vai para a primeira conta (ou fica sem dono, num Worker que ainda não recebeu tokens); devolve `{regra}` com `201` |
+| `PUT /regras/:id` | edita: `gatilho`, `acao` e `contas` trocam inteiros, `travas` troca só as chaves que vierem (`ate: null` e `so_para: null` tiram) |
 | `DELETE /regras/:id` | apaga (o histórico fica) |
-| `POST /pausa` | `{"pausado": true}` ou `{"pausado": false}` |
-| `GET /disparos?after=&limite=` | histórico |
-| `PUT /token` | `{"token": "..."}`: guarda cifrado; nunca devolve o token |
+| `POST /pausa` | `{"pausado": true}` ou `{"pausado": false}`, e `"conta": "<id>"` para uma conta só |
+| `GET /disparos?after=&limite=&conta=` | histórico |
+| `PUT /tokens` | `{"tokens": [{"token": "...", "contas": [{"id": "...", "arroba": "..."}]}], "primeira": "<id>"}`: troca TODOS os tokens e contas (lista vazia apaga); guarda cifrado; devolve só quantos e quando |
+| `PUT /token` | o token único de antes: `{"token": "..."}`. Recusado com `409` depois que o Worker conhece contas |
 
 O Worker valida a regra inteira de novo (não confia no cliente) e responde `400 {"erro": "frase em português"}`.
 
@@ -166,7 +178,7 @@ Casos de uso > Instagram > API setup with Instagram login > passo **Configurar w
 
 Na extensão Instagram do Claude Desktop (Configurações > Extensões > Instagram), preencha os dois campos opcionais: o **endereço do webhook com fila** (o `https://instagram-webhook-minimo.<conta>.workers.dev`) e o **token do webhook com fila** (o `RELAY_TOKEN`). Reinicie o Claude Desktop. Depois, peça "alguém tocou nos botões?" e o Claude chama `ig_eventos_recebidos`.
 
-Para as respostas automáticas, preencha também o **segredo de administração do webhook com fila** (o `ADMIN_SECRET`) e, na aba Code, peça "manda o token do Instagram para o webhook" (`ig_enviar_token_ao_webhook`, com formulário) e depois "cria uma regra: quando alguém mandar 'preço' na DM, responde com o link da loja" (`ig_criar_regra`). Para parar tudo na hora, diga "para o robô" (`ig_pausar_regras`, sem formulário; religar pede o formulário). A lista está em `ig_listar_regras` e o que já foi respondido em `ig_disparos_das_regras`.
+Para as respostas automáticas, preencha também o **segredo de administração do webhook com fila** (o `ADMIN_SECRET`) e, na aba Code, peça "manda os tokens para o webhook" (`ig_enviar_token_ao_webhook`, com formulário: manda os tokens de todos os clientes de uma vez) e depois "cria uma regra no @loja: quando alguém mandar 'preço' na DM, responde com o link da loja" (`ig_criar_regra`, com `contas`). Para parar tudo na hora, diga "para o robô" (`ig_pausar_regras`, sem formulário; com a conta, só ela; religar pede o formulário). Os eventos de cada conta vêm em `ig_eventos_recebidos` (com `conta`, só os dela). A lista está em `ig_listar_regras` e o que já foi respondido em `ig_disparos_das_regras`.
 
 ## Desenvolver e testar
 
