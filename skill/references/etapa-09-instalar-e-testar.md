@@ -10,7 +10,7 @@ Se não estiver lá, ele baixa o `instagram-mcp.mcpb` da última versão em http
 
 ## 9b. Instalar
 
-**A extensão já está instalada?** (Confira com `ls ~/Library/Application\ Support/Claude/Claude\ Extensions/ | grep instagram`.) Duas saídas: só trocar o token (na página de Extensões, abrir Instagram e clicar em **Configurar**, colar o token novo e salvar) ou desinstalar e instalar do zero, como abaixo. A cópia da aba Code (passo 9e) aponta para a pasta da extensão e volta a funcionar sozinha quando a extensão é reinstalada: não precisa refazer o 9e.
+**A extensão já está instalada?** (Confira na página de Extensões, abaixo. No Mac também dá com `ls ~/Library/Application\ Support/Claude/Claude\ Extensions/ | grep instagram`; no Windows, a pasta é `Claude Extensions` dentro de `%APPDATA%\Claude`.) Duas saídas: só trocar o token (na página de Extensões, abrir Instagram e clicar em **Configurar**, colar o token novo e salvar) ou desinstalar e instalar do zero, como abaixo. A cópia da aba Code (passo 9e) aponta para a pasta da extensão e volta a funcionar sozinha quando a extensão é reinstalada: não precisa refazer o 9e.
 
 A página de Extensões fica em **Configurações › Aplicativo de desktop › Gerenciar** (ao lado de Extensões; no menu antigo, Configurações > Extensões).
 

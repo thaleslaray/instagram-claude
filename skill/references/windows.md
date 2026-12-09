@@ -12,6 +12,13 @@ As etapas 1 a 8 acontecem na Meta e no Instagram e funcionam em qualquer sistema
 | Colar o token na extensão (etapa 9b) | Cmd+V | Ctrl+V |
 | Onde o token fica guardado | cofre do Mac | cofre do Windows, pelo Claude Desktop |
 
+## Conferir o token no Windows (etapa 8b)
+
+Você roda no PowerShell (troque `<ID_DA_CONTA>`). Ele avisa `NAO_E_TOKEN` quando o copiado não é o token, sem mostrar o conteúdo:
+
+```powershell
+$T = (Get-Clipboard -Raw).Trim(); if ($T.Length -lt 100 -or -not ($T.StartsWith("EA") -or $T.StartsWith("IGAA"))) { "NAO_E_TOKEN tamanho=$($T.Length)" } else { foreach ($u in "me/permissions", "<ID_DA_CONTA>?fields=id,username", "<ID_DA_CONTA>/conversations?platform=instagram&limit=1&fields=id") { "== $u"; curl.exe -s "https://graph.facebook.com/v27.0/$u" -H "Authorization: Bearer $T"; "" } }; Remove-Variable T
+```
 
 ## Instalar a extensão no Windows
 

@@ -26,12 +26,12 @@ O token é a senha de acesso longa do app à conta. **Vai tudo pela área de tra
 Com o token ainda na área de transferência, **você roda este comando** pela sua ferramenta de terminal (troque `<ID_DA_CONTA>` pelo número). Não peça ao aluno para copiar o comando: copiar qualquer coisa tira o token da área de transferência, e aí o teste falha e ele precisa gerar outro token. O comando lê o token direto da área de transferência e **não mostra o token** na tela nem para você:
 
 ```bash
-T=$(pbpaste); if [ ${#T} -lt 100 ] || [ "${T#EA}" = "$T" ]; then echo "NAO_E_TOKEN tamanho=${#T}"; unset T; exit 0; fi; for u in "me/permissions" "<ID_DA_CONTA>?fields=id,username" "<ID_DA_CONTA>/conversations?platform=instagram&limit=1&fields=id"; do echo "== $u"; curl -s "https://graph.facebook.com/v27.0/$u" -H "Authorization: Bearer $T"; echo; done; unset T
+T=$(pbpaste); if [ ${#T} -lt 100 ] || { [ "${T#EA}" = "$T" ] && [ "${T#IGAA}" = "$T" ]; }; then echo "NAO_E_TOKEN tamanho=${#T}"; else for u in "me/permissions" "<ID_DA_CONTA>?fields=id,username" "<ID_DA_CONTA>/conversations?platform=instagram&limit=1&fields=id"; do echo "== $u"; curl -s "https://graph.facebook.com/v27.0/$u" -H "Authorization: Bearer $T"; echo; done; fi; unset T
 ```
 
 Leia a saída (ela não tem token).
 
-Se aparecer `NAO_E_TOKEN`, o que está copiado não é o token (um token tem centenas de caracteres e começa com "EA"). O caso comum é `tamanho=17`: o aluno copiou o ID da conta depois do token. Peça para ele copiar o token de novo (ou clicar em Gerar token outra vez) e não copiar mais nada; depois rode o comando de novo.
+Se aparecer `NAO_E_TOKEN`, o que está copiado não é o token (um token tem centenas de caracteres e começa com "EA", ou "IGAA" em app antigo com login do Instagram). O caso comum é `tamanho=17`: o aluno copiou o ID da conta depois do token. Peça para ele copiar o token de novo (ou clicar em Gerar token outra vez) e não copiar mais nada; depois rode o comando de novo.
 
 O que esperar:
 1. `me/permissions`: `instagram_basic`, `instagram_manage_messages`, `instagram_manage_comments`, `instagram_content_publish`, `instagram_manage_insights` e `instagram_manage_events`, todas com `status: granted` (mais `public_profile`). As de anúncio **não** aparecem, porque não escolhemos conta de anúncios. É normal.
