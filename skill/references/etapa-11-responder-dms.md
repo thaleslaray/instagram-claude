@@ -93,6 +93,8 @@ São cinco passos curtos. O aluno digita ou cola as senhas **só no Terminal del
 
 **Como usar:** "agende este carrossel para sexta às 19h no @loja". O formulário mostra a conta, a mídia, a legenda e o horário ("sex 11/12 às 19:00 (São Paulo)"), e o aluno diz sim uma vez: na hora de publicar ninguém é perguntado. "O que tenho agendado?" lista o que vai sair, o que saiu (com o link) e o que falhou (com o motivo). Para mudar ou desistir, "muda o horário do post da loja para sábado às 10h" e "cancela o post agendado". Se algo falhar, o Worker tenta de novo 3 vezes (a cada 5 minutos); se a hora passar mais de 1 hora sem ele conseguir publicar (Worker fora do ar, por exemplo), ele **não** publica sozinho e avisa "passou da hora".
 
+**Aviso para a primeira vez:** na primeira vez que o Worker publica ou responde, a Meta pode pedir no app do Instagram uma confirmação ("foi você?") ou um código e a troca de senha. É normal com automação nova: o aluno confirma no app que foi ele. Para evitar, o primeiro agendamento deve usar uma imagem nova (nunca a de um post já publicado) e os testes não devem rodar em rajada.
+
 **Como saber que deu certo:** peça "liste minhas regras" (o Claude mostra o Worker com as contas e os tokens), depois "agende um post de teste para amanhã às 10h" e, em seguida, "cancele esse agendamento". Nada é publicado nesse teste.
 
 ## Como saber que deu certo
@@ -109,4 +111,5 @@ A resposta enviada pelo formulário (aba Code) chega no celular de uma pessoa qu
 | "O Worker ainda não tem o token de @conta" | Peça "manda os tokens para o Worker" (11e, passo 5). |
 | Um agendado aparece como `falhou: Passou da hora` | O Worker ficou mais de 1 hora sem conseguir publicar. Diga o novo horário: "reagenda esse post para hoje às 20h". |
 | Um agendado falhou por token (`código 190`) | O token venceu: gere outro (etapa 8), atualize a extensão e peça de novo "manda os tokens para o Worker". |
+| A Meta pede "foi você?", um código ou a troca de senha logo depois do primeiro agendamento ou da primeira resposta | Normal com automação nova. Confirme no app do Instagram que foi você e siga. Para não repetir: primeiro agendamento com imagem nova (nunca a de um post já publicado) e sem testes em rajada. |
 | A DM de outra pessoa nem aparece na lista | Veja Solicitações e Pedidos ocultos (etapa 9d) e confira o modo Live (11c). |

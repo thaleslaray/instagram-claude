@@ -159,7 +159,9 @@ O Worker publica posts nas horas marcadas, com o Mac desligado. O conector (`ig_
 
 **Quem dispara: um Cron Trigger a cada minuto** (`"triggers": {"crons": ["* * * * *"]}` no `wrangler.jsonc`; o `wrangler deploy` já o liga, não há nada a configurar). Escolhido no lugar do alarme do Durable Object porque é uma linha, não guarda estado que possa se perder e uma rodada que falha é refeita na seguinte. O custo é a precisão: o post sai até 1 minuto depois da hora marcada.
 
-Cada rodada (`scheduled` em `src/index.ts`, `src/publicador.ts`) pega até 10 agendados que já podem andar e leva cada um um passo adiante. Quem pega fica com uma trava de 5 minutos, então duas rodadas ao mesmo tempo nunca pegam o mesmo agendado.
+**De onde saem os pedidos à Meta: de dentro do Durable Object.** O Cron roda num data center qualquer escolhido pela Cloudflare; o objeto, não: ele nasce perto da primeira requisição (no caso do dono, o conector no Brasil) e fica lá. Para a Meta ver sempre o mesmo lugar, o `scheduled` só acorda o objeto (`POST /motor/agendamentos/rodar`) e é o objeto que roda o publicador e fala com a Graph. O mesmo vale para as respostas automáticas: o handler do webhook (que roda perto dos servidores da Meta) grava o evento, responde `200` e só entrega o evento ao objeto (`/motor/processar-eventos`), que decide e envia. As travas, as 3 tentativas, o atraso de 1 h, o limite de 100/24 h e o vídeo em várias rodadas continuam como antes.
+
+Cada rodada (`src/publicador.ts`, chamado de dentro do objeto) pega até 10 agendados que já podem andar e leva cada um um passo adiante. Quem pega fica com uma trava de 5 minutos, então duas rodadas ao mesmo tempo nunca pegam o mesmo agendado.
 
 ```
 agendado → cria o container → espera ficar pronto (FINISHED) → publica → publicado
@@ -174,6 +176,13 @@ agendado → cria o container → espera ficar pronto (FINISHED) → publica →
 - **Rede que cai exatamente na hora de publicar não vira tentativa nova**: o post pode ter saído, e repetir seria postar duas vezes. Fica `falhou` com a frase "olhe o perfil antes de agendar de novo". O mesmo vale se o Worker parar no meio da publicação.
 - **Cancelar** só vale até começar a publicar; um post já publicado não se apaga por aqui (a API do Instagram não apaga).
 - Até 300 agendados ativos; o que saiu ou falhou é esquecido depois de 30 dias. O log do Worker só tem contagens: nunca legenda, endereço de mídia, @ nem token.
+
+## Região do Durable Object (`REGIAO`)
+
+Opcional. Em `vars` do `wrangler.jsonc` (não é segredo): `"vars": {"REGIAO": "sam"}`. Vira o `locationHint` do `get()` do objeto. Códigos: `wnam`, `enam`, `sam` (América do Sul), `weur`, `eeur`, `apac`, `oc`, `afr`, `me` (lista em https://developers.cloudflare.com/durable-objects/reference/data-location/). É só uma dica, não garantia.
+
+- **Só vale na criação do objeto.** Se o objeto `principal` já existe, mudar `REGIAO` não o move. Sem a variável, ele nasce perto da primeira requisição.
+- Para conferir onde ele está: `GET /estado` traz `regiao_do_objeto` (código do data center, lido de dentro do objeto em `cdn-cgi/trace`; `null` se não respondeu, e o `/estado` nunca falha por isso), `regiao_do_ultimo_pedido_a_meta` (a mesma região, depois que o objeto fez algum pedido à Meta desde que acordou; `null` antes), `ultimo_pedido_a_meta_em` e `regiao_pedida` (o valor de `REGIAO`).
 
 ## Publicar
 
