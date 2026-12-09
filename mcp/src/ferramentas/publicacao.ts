@@ -457,7 +457,7 @@ function formularioDaPublicacao(oQueVai: string, c: CorpoDePublicacao, avisos: s
 
 // ---------------------------------------------------------------- registro das ferramentas
 
-export function registrarPublicacao(server: McpServer, ctx: Contexto): void {
+export function registrarPublicacao(server: McpServer, _base: Contexto): void {
   registrarEscrita(
     server,
     "ig_publicar_post",
@@ -470,7 +470,7 @@ export function registrarPublicacao(server: McpServer, ctx: Contexto): void {
         "COMPLEMENTO DE LEGENDA (0.10.0): `enquete` (de 2 a 4 opções de até 25 caracteres, `{opcoes, duracao_estendida?}`) OU `pergunta_nos_comentarios: true` (um só por mídia; a legenda, obrigatória, é a pergunta; só se grava na criação e não dá para mudar nem tirar depois). O formulário mostra o complemento. A doc da Meta lista este recurso só para o login com Facebook: neste login a Meta pode recusar, e o erro vem traduzido.",
       inputSchema: EntradaPost,
     },
-    async (a, mcp, escrever) => {
+    async (a, mcp, escrever, ctx) => {
       // Passo 1: validar no Mac (sem Graph, sem cota, sem clique).
       const erros: string[] = [];
       const preparado = await prepararItem(ctx, a.imagem, "Imagem", { permiteVideo: false, alt: a.texto_alternativo });
@@ -537,7 +537,7 @@ export function registrarPublicacao(server: McpServer, ctx: Contexto): void {
         "COMPLEMENTO DE LEGENDA (0.10.0): `enquete` (de 2 a 4 opções de até 25 caracteres, `{opcoes, duracao_estendida?}`) OU `pergunta_nos_comentarios: true` (um só por mídia; a legenda, obrigatória, é a pergunta; só se grava na criação e não dá para mudar nem tirar depois). O formulário mostra o complemento. A doc da Meta lista este recurso só para o login com Facebook: neste login a Meta pode recusar, e o erro vem traduzido.",
       inputSchema: EntradaCarrossel,
     },
-    async (a, mcp, escrever) => {
+    async (a, mcp, escrever, ctx) => {
       const erros: string[] = [];
       if (a.itens.length < MIN_ITENS_DO_CARROSSEL || a.itens.length > MAX_ITENS_DO_CARROSSEL) {
         erros.push(`Carrossel aceita de ${MIN_ITENS_DO_CARROSSEL} a ${MAX_ITENS_DO_CARROSSEL} itens (recebi ${a.itens.length}).`);
@@ -611,7 +611,7 @@ export function registrarPublicacao(server: McpServer, ctx: Contexto): void {
         "COMPLEMENTO DE LEGENDA (0.10.0): `enquete` (de 2 a 4 opções de até 25 caracteres, `{opcoes, duracao_estendida?}`) OU `pergunta_nos_comentarios: true` (um só por mídia; a legenda, obrigatória, é a pergunta; só se grava na criação e não dá para mudar nem tirar depois). O formulário mostra o complemento. A doc da Meta lista este recurso só para o login com Facebook: neste login a Meta pode recusar, e o erro vem traduzido.",
       inputSchema: EntradaReels,
     },
-    async (a, mcp, escrever) => {
+    async (a, mcp, escrever, ctx) => {
       const erros: string[] = [];
       if (a.capa !== undefined && a.capa_ms !== undefined) erros.push("Use capa OU capa_ms, não os dois.");
       const video = await prepararItem(ctx, a.video, "Vídeo", { permiteVideo: true, permiteImagem: false, tipoDaUrl: "video", usoDoVideo: "reels" });
@@ -688,7 +688,7 @@ export function registrarPublicacao(server: McpServer, ctx: Contexto): void {
         "Foto sai na hora; vídeo responde com estado \"processando\" e o trabalho_id, o servidor publica sozinho no fim e ig_status_publicacao mostra o andamento.",
       inputSchema: EntradaStory,
     },
-    async (a, mcp, escrever) => {
+    async (a, mcp, escrever, ctx) => {
       const erros: string[] = [];
       if (a.texto_alternativo !== undefined) erros.push("Story não aceita texto_alternativo: a API do Instagram só tem texto alternativo para foto de feed e carrossel.");
       if (a.colaboradores !== undefined) erros.push("Story não aceita colaboradores: a API do Instagram só convida colaboradores em post, carrossel e Reels.");
@@ -740,7 +740,7 @@ export function registrarPublicacao(server: McpServer, ctx: Contexto): void {
         "Mostra quantas publicações a conta já fez nas últimas 24 h e quantas ainda pode fazer. A cota da Meta demora para subir depois de publicar, então o servidor também conta as publicações dele e usa o maior dos dois números.",
       inputSchema: z.strictObject({}),
     },
-    async (_args, mcp) => {
+    async (_args, mcp, ctx) => {
       const cota = await lerCota(ctx, estadoDePublicacao(ctx), mcp.mcpReq.signal);
       return respostaJson({
         usadas: cota.usadas,
@@ -763,7 +763,7 @@ export function registrarPublicacao(server: McpServer, ctx: Contexto): void {
         "Mostra em que passo está uma publicação (hospedando, criando_containers, processando na Meta, publicando, publicado ou falhou), com o status de cada container e, quando publicada, o link. Use o trabalho_id que ig_publicar_post, ig_publicar_carrossel, ig_publicar_reels ou ig_publicar_story devolveu.",
       inputSchema: EntradaStatus,
     },
-    async ({ trabalho_id }, mcp) => {
+    async ({ trabalho_id }, mcp, ctx) => {
       const estado = estadoDePublicacao(ctx);
       const t = estado.trabalhos.obter(trabalho_id);
       if (!t) throw new Error(`Não conheço o trabalho ${trabalho_id}: ele pode ter terminado há mais de um dia ou o servidor reiniciou (os trabalhos ficam só na memória).`);

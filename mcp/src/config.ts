@@ -8,7 +8,10 @@ export const BASE_PADRAO = "https://graph.facebook.com";
 export const VERSAO_PADRAO = "v27.0";
 
 export interface Config {
-  /** IG ID da conta profissional (com SUAT, `/me` é o usuário do sistema, nunca a conta). */
+  /**
+   * 0.10.0: o IG ID da conta que aparece primeiro (`IG_ACCOUNT_ID` ou o `conta_id` que a extensão guardou), ou "" quando não há
+   * preferência. As contas de verdade vêm da descoberta na partida (contas.ts); com SUAT, `/me` é o usuário do sistema, nunca a conta.
+   */
   contaId: string;
   /** Versão da Graph usada em todo caminho, por exemplo `v27.0`. */
   graphVersao: string;
@@ -77,13 +80,9 @@ export function pastaDeDados(
 export const ambienteDoProcesso = (): Record<string, string | undefined> => process.env;
 
 export function lerConfig(env: Ambiente = process.env, contaSalva: string | null = null): Config {
+  // 0.10.0: o IG ID deixou de ser obrigatório (as contas são descobertas pelo token). Preenchido, só põe aquela conta em primeiro.
   const contaId = lerCampo(env, "IG_ACCOUNT_ID") || (contaSalva ?? "");
-  if (contaId === "") {
-    throw new ErroConfig(
-      "IG_ACCOUNT_ID não configurado: informe o IG ID da conta profissional (só números) na configuração do MCP, ou preencha o campo da extensão Instagram no Claude Desktop e reinicie o Claude Desktop (a extensão guarda o ID para esta cópia).",
-    );
-  }
-  if (!/^\d+$/.test(contaId)) {
+  if (contaId !== "" && !/^\d+$/.test(contaId)) {
     throw new ErroConfig(`IG_ACCOUNT_ID inválido (${contaId}): deve ter só números, como 17841400000000000.`);
   }
 
@@ -94,6 +93,9 @@ export function lerConfig(env: Ambiente = process.env, contaSalva: string | null
 
   return { contaId, graphVersao, graphBase: lerBase(env.IG_GRAPH_BASE) };
 }
+
+/** 0.10.0: a pasta de uma conta dentro da pasta de dados (`contas/<id>/`): publicacoes.json e privados.json moram aqui. */
+export const pastaDaConta = (contaId: string, pasta: string = pastaDeDados()): string => join(pasta, "contas", contaId);
 
 /**
  * A instalação é a extensão do Claude Desktop (`.mcpb`)? O manifest define `IG_INSTALACAO=extensao`.

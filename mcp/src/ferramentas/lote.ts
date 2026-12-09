@@ -204,7 +204,7 @@ function preparar(ctx: Contexto, item: Item, signal: AbortSignal, modelo?: strin
   }
 }
 
-export function registrarLote(server: McpServer, ctx: Contexto): void {
+export function registrarLote(server: McpServer, _base: Contexto): void {
   registrarEscrita(
     server,
     "ig_responder_lote",
@@ -231,7 +231,7 @@ export function registrarLote(server: McpServer, ctx: Contexto): void {
         respostas_rapidas: RespostasRapidasSchema.optional().describe(`${DESCRICAO_DAS_RESPOSTAS_RAPIDAS}. Valem para todos os itens de DM e de privado que não têm os seus`),
       }),
     },
-    async ({ itens, texto_comum, botoes: botoesComuns, cartao: cartaoComum, respostas_rapidas: respostasComuns }, mcp, escrever) => {
+    async ({ itens, texto_comum, botoes: botoesComuns, cartao: cartaoComum, respostas_rapidas: respostasComuns }, mcp, escrever, ctx) => {
       // Sem formulário não há lote (e nenhum pedido é criado nem nada é lido antes).
       if (!clienteTemFormulario(server, mcp)) return { isError: true, content: [{ type: "text", text: mensagemSemFormulario("ig_responder_lote", ctx.config.contaId) }] };
 

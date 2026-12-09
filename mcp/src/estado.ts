@@ -7,12 +7,29 @@ import { TokenAusente } from "./graph.ts";
 import type { Politica } from "./perfis.ts";
 import { limpar } from "./segredos.ts";
 
+export interface EstadoDeToken {
+  /** "token 1", "token 2": a posição na lista (o valor nunca aparece). */
+  token: string;
+  /** O nome do usuário do sistema da Meta (`/me`). */
+  usuario: string | null;
+  ok: boolean;
+  /** Só quando falhou: o motivo. */
+  motivo?: string;
+  /** As contas do Instagram que ele alcança. */
+  contas: Array<{ id: string; username: string | null }>;
+  permissoes: { concedidas: string[] } | { erro: string } | null;
+}
+
 export interface EstadoDoToken {
   /** true quando o token está cadastrado, a conta conferiu e as permissões foram lidas. */
   saudavel: boolean;
   keychain: { token_cadastrado: boolean };
+  /** A primeira conta da lista. */
   conta: { id: string; username: string } | { erro: string } | null;
+  /** As permissões do primeiro token. */
   permissoes: { concedidas: string[] } | { erro: string } | null;
+  /** 0.10.0: um bloco por token (sem o valor): o usuário do sistema, as contas que ele alcança e as permissões. */
+  tokens: EstadoDeToken[];
   graph_versao: string;
   perfil: string;
   grupos_so_leitura: string[];
@@ -28,7 +45,7 @@ function texto(erro: unknown): string {
 }
 
 /** Só o que a checagem usa do Contexto (o doctor monta isto sem criar o resto). */
-export type ContextoDoEstado = Pick<Contexto, "config" | "graph" | "cofre" | "conta"> & Partial<Pick<Contexto, "sincronia">>;
+export type ContextoDoEstado = Pick<Contexto, "config" | "graph" | "cofre" | "conta" | "contas"> & Partial<Pick<Contexto, "sincronia">>;
 
 export async function verificarEstado(ctx: ContextoDoEstado, politica: Politica, signal?: AbortSignal): Promise<EstadoDoToken> {
   const opcoes = signal ? { signal } : {};
@@ -41,33 +58,55 @@ export async function verificarEstado(ctx: ContextoDoEstado, politica: Politica,
   }
   let conta: EstadoDoToken["conta"] = null;
   let permissoes: EstadoDoToken["permissoes"] = null;
+  const tokens: EstadoDeToken[] = [];
   if (!tokenCadastrado) {
     problemas.push(mensagemSemToken());
   } else {
-    try {
-      const c = await ctx.graph.get<{ id?: string; username?: string }>(ctx.config.contaId, { fields: "id,username" }, opcoes);
-      if (c.id !== ctx.config.contaId || !c.username) {
-        conta = { erro: `A Meta devolveu o ID ${c.id ?? "(vazio)"} para IG_ACCOUNT_ID=${ctx.config.contaId}.` };
-        problemas.push("A conta devolvida pela Meta não é a configurada.");
-      } else {
-        conta = { id: c.id, username: c.username };
-        ctx.conta.arroba = c.username;
+    await ctx.contas.esperar();
+    for (const t of ctx.contas.tokens) {
+      const nome = `token ${t.posicao}`;
+      const doToken: EstadoDeToken = { token: nome, usuario: t.usuario, ok: t.ok, ...(t.motivo ? { motivo: t.motivo } : {}), contas: [], permissoes: null };
+      tokens.push(doToken);
+      if (!t.ok) {
+        problemas.push(`${nome}${t.usuario ? ` (${t.usuario})` : ""}: ${t.motivo ?? "falhou"}`);
+        continue;
       }
-    } catch (erro) {
-      if (!(erro instanceof TokenAusente)) conta = { erro: texto(erro) };
-      problemas.push(`Conta: ${texto(erro)}`);
+      for (const c of ctx.contas.contas.filter((x) => x.indiceDoToken === t.posicao - 1)) {
+        if (ctx.contas.sintetico) {
+          // Sem descoberta (uma conta só, vinda da configuração): confere o ID com a Meta, como sempre.
+          try {
+            const r = await c.graph.get<{ id?: string; username?: string }>(c.id, { fields: "id,username" }, opcoes);
+            if (r.id !== c.id || !r.username) {
+              if (conta === null) conta = { erro: `A Meta devolveu o ID ${r.id ?? "(vazio)"} para IG_ACCOUNT_ID=${c.id}.` };
+              problemas.push("A conta devolvida pela Meta não é a configurada.");
+            } else {
+              if (conta === null) conta = { id: r.id, username: r.username };
+              doToken.contas.push({ id: r.id, username: r.username });
+              c.conta.arroba = r.username;
+            }
+          } catch (erro) {
+            if (!(erro instanceof TokenAusente) && conta === null) conta = { erro: texto(erro) };
+            problemas.push(`Conta: ${texto(erro)}`);
+          }
+        } else {
+          doToken.contas.push({ id: c.id, username: c.conta.arroba });
+          if (conta === null) conta = c.conta.arroba ? { id: c.id, username: c.conta.arroba } : { erro: "A Meta não devolveu o @ desta conta." };
+        }
+      }
+      try {
+        const corpo = await t.graph.get<{ data?: Array<{ permission?: string; status?: string }> }>("me/permissions", {}, opcoes);
+        const concedidas = (corpo.data ?? [])
+          .filter((p) => p.status === "granted" && typeof p.permission === "string")
+          .map((p) => p.permission as string)
+          .sort();
+        doToken.permissoes = { concedidas };
+      } catch (erro) {
+        doToken.permissoes = { erro: texto(erro) };
+        problemas.push(`Permissões${ctx.contas.tokens.length > 1 ? ` (${nome})` : ""}: ${texto(erro)}`);
+      }
+      if (permissoes === null) permissoes = doToken.permissoes;
     }
-    try {
-      const corpo = await ctx.graph.get<{ data?: Array<{ permission?: string; status?: string }> }>("me/permissions", {}, opcoes);
-      const concedidas = (corpo.data ?? [])
-        .filter((p) => p.status === "granted" && typeof p.permission === "string")
-        .map((p) => p.permission as string)
-        .sort();
-      permissoes = { concedidas };
-    } catch (erro) {
-      permissoes = { erro: texto(erro) };
-      problemas.push(`Permissões: ${texto(erro)}`);
-    }
+    for (const r of ctx.contas.repetidas) problemas.push(`A conta ${r.arroba ? `@${r.arroba}` : r.id} aparece nos tokens ${r.token_mantido} e ${r.token_ignorado}: vale o token ${r.token_mantido}.`);
   }
   const sincronia = (await ctx.sincronia) ?? null;
   return {
@@ -76,6 +115,7 @@ export async function verificarEstado(ctx: ContextoDoEstado, politica: Politica,
     keychain: { token_cadastrado: tokenCadastrado },
     conta,
     permissoes,
+    tokens,
     graph_versao: ctx.config.graphVersao,
     perfil: politica.perfil,
     grupos_so_leitura: [...politica.soLeitura].sort(),

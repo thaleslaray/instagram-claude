@@ -13,6 +13,18 @@ const EstadoSchema = z.object({
   keychain: z.object({ token_cadastrado: z.boolean() }),
   conta: z.union([z.object({ id: z.string(), username: z.string() }), z.object({ erro: z.string() })]).nullable(),
   permissoes: z.union([z.object({ concedidas: z.array(z.string()) }), z.object({ erro: z.string() })]).nullable(),
+  tokens: z
+    .array(
+      z.object({
+        token: z.string().describe('"token 1", "token 2": a posição do token na lista (o valor nunca aparece)'),
+        usuario: z.string().nullable().describe("O nome do usuário do sistema da Meta (`/me`)"),
+        ok: z.boolean(),
+        motivo: z.string().optional().describe("Só quando o token falhou (vencido, revogado): por quê. As contas dos outros tokens continuam"),
+        contas: z.array(z.object({ id: z.string(), username: z.string().nullable() })).describe("As contas do Instagram que este token alcança"),
+        permissoes: z.union([z.object({ concedidas: z.array(z.string()) }), z.object({ erro: z.string() })]).nullable(),
+      }),
+    )
+    .describe("Um bloco por token, sem o valor dele"),
   graph_versao: z.string(),
   perfil: z.string().describe("Perfil de ferramentas ativo (IG_PERFIL)"),
   grupos_so_leitura: z.array(z.string()),
@@ -45,7 +57,7 @@ export function registrarEstado(server: McpServer, ctx: Contexto, politica: Poli
     {
       title: "Estado do token e da conta",
       description:
-        "Confere se o token está cadastrado no cofre do computador (Keychain no Mac, arquivo cifrado no Windows), qual conta ele abre, quais permissões a Meta concedeu, a versão da Graph e o perfil de ferramentas ativo. " +
+        "Confere se o token está cadastrado no cofre do computador (Keychain no Mac, arquivo cifrado no Windows) e mostra um bloco por token (o nome do usuário do sistema da Meta, as contas do Instagram que ele alcança e as permissões concedidas; o token que falhou diz por quê), a versão da Graph e o perfil de ferramentas ativo. " +
         "Na cópia da extensão traz também `keychain_sincronizado` (o token do campo foi guardado onde a aba Code o procura) e, se falhou, `aviso_keychain`. " +
         "Nunca mostra o token. Use quando uma ferramenta falhar por permissão ou token, ou para saber o que este servidor pode fazer. " +
         "Traz também `este_app` ({formulario, cartao}: o que o app que está conversando declarou) e, num app sem formulário, uma frase dizendo que as ações de escrita estão na cópia `instagram` do Claude Code (aba Code) e o comando para ligá-la. " +

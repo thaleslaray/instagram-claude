@@ -315,7 +315,7 @@ export async function enviarDmAutorizado(ctx: Contexto, autorizacao: string, arg
   }
 }
 
-export function registrarDmsEscrita(server: McpServer, ctx: Contexto): void {
+export function registrarDmsEscrita(server: McpServer, _base: Contexto): void {
   registrarEscrita(
     server,
     "ig_responder_dm",
@@ -337,7 +337,7 @@ export function registrarDmsEscrita(server: McpServer, ctx: Contexto): void {
         respostas_rapidas: RespostasRapidasSchema.optional().describe(DESCRICAO_DAS_RESPOSTAS_RAPIDAS),
       }),
     },
-    async ({ botoes, cartao, respostas_rapidas, ...args }, mcp, escrever) => {
+    async ({ botoes, cartao, respostas_rapidas, ...args }, mcp, escrever, ctx) => {
       const enfeites = conferirEnfeites({ botoes, cartao, respostas_rapidas });
       const pediuEnfeite = botoes !== undefined || cartao !== undefined || respostas_rapidas !== undefined;
       // 0.6.0: com uma autorização ativa (dada pelo dono no formulário, com limite e prazo), a resposta sai direto, contando nela.
@@ -375,7 +375,7 @@ export function registrarDmsEscrita(server: McpServer, ctx: Contexto): void {
         url: z.string().min(1).max(2000).optional().describe("Endereço https público da mídia (ou use `arquivo`); é usado como está, sem upload"),
       }),
     },
-    async (args, mcp, escrever) => {
+    async (args, mcp, escrever, ctx) => {
       if ((args.arquivo === undefined) === (args.url === undefined)) throw new Error("Passe `arquivo` OU `url`, um dos dois.");
       const tipo: TipoDeAnexo = args.tipo;
       if (!TIPOS.includes(tipo)) throw new Error(`Tipo inválido: ${String(tipo)}.`);
@@ -457,7 +457,7 @@ export function registrarDmsEscrita(server: McpServer, ctx: Contexto): void {
         resultado: z.record(z.string(), z.unknown()),
       }),
     },
-    async (args, mcp) => {
+    async (args, mcp, ctx) => {
       const remover = args.remover === true;
       if (remover === (args.reacao !== undefined)) throw new Error("Passe `reacao` (para reagir) OU `remover: true` (para tirar a reação), um dos dois.");
       const alvo = await exigirJanelaAberta(ctx, args.usuario_id, mcp.mcpReq.signal);

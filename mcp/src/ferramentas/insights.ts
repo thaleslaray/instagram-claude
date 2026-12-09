@@ -308,7 +308,7 @@ function textoErro10EmStory(erro: unknown): boolean {
   return erro instanceof ErroGraph && erro.code === 10 && !/\b(instagram_|pages_)[a-z_]+/.test(erro.detalhe.mensagem_meta);
 }
 
-export function registrarInsights(server: McpServer, ctx: Contexto): void {
+export function registrarInsights(server: McpServer, _base: Contexto): void {
   registrarLeitura(
     server,
     "ig_insights_conta",
@@ -323,7 +323,7 @@ export function registrarInsights(server: McpServer, ctx: Contexto): void {
       inputSchema: EntradaInsightsConta,
       outputSchema: SaidaConta,
     },
-    async (args, mcp) => {
+    async (args, mcp, ctx) => {
       const plano = planejarConta(args);
       if (plano.erros.length > 0) throw new Error(plano.erros.join(" "));
       const corpo = await ctx.graph.get<unknown>(`${ctx.config.contaId}/insights`, plano.params, { signal: mcp.mcpReq.signal });
@@ -355,7 +355,7 @@ export function registrarInsights(server: McpServer, ctx: Contexto): void {
       inputSchema: EntradaInsightsMidia,
       outputSchema: SaidaMidia,
     },
-    async (args, mcp) => {
+    async (args, mcp, ctx) => {
       const opcoes = { signal: mcp.mcpReq.signal };
       const info = await ctx.graph.get<{ media_product_type?: string }>(args.midia_id, { fields: "media_product_type" }, opcoes);
       const tipo = typeof info.media_product_type === "string" ? info.media_product_type : undefined;

@@ -14,6 +14,11 @@
 // ou o cartão que o dono aprovou no formulário e que valem para todos os envios de DM e de privado. Arquivos antigos (sem esses
 // campos) continuam valendo: `privado` falso, sem modelo, sem botões.
 //
+// 0.10.0: várias contas. A autorização é UMA, com limite e prazo únicos, mas a contagem é por conta (500 em cada, por exemplo): o
+// arquivo passa à `versao: 2`, com `{respondidas, reservas}` por conta marcada. O arquivo da `versao: 1` é lido e convertido para a conta
+// atual (a primeira), sem perder o que já foi respondido. `daConta(id)` devolve uma visão da autorização com os olhos de uma conta só:
+// é o que as ferramentas de cada conta usam, com a mesma interface de antes.
+//
 // Vencida ou parada: o arquivo é apagado. Esgotada: o arquivo fica, só como aviso de que acabou, até o prazo.
 
 import { randomBytes } from "node:crypto";
@@ -107,14 +112,20 @@ interface Reserva {
   ts: number;
 }
 
-/** O que fica no arquivo. */
+/** O que cada conta marcada tem no arquivo: o que já respondeu e as vagas reservadas. */
+interface DaConta {
+  respondidas: Resposta[];
+  reservas: Reserva[];
+}
+
+/** O que fica no arquivo (`versao: 2`; a 1 tinha `respondidas` e `reservas` soltas, de uma conta só). */
 interface Gravado extends Escopo {
-  versao: 1;
+  versao: 2;
   id: string;
   criadaEm: number;
   ateMs: number;
-  respondidas: Resposta[];
-  reservas: Reserva[];
+  /** Só as contas marcadas, pelo IG ID. */
+  contas: Record<string, DaConta>;
   /** Só "esgotada" fica no arquivo: parada e vencida apagam o arquivo. */
   fim?: "esgotada";
 }
@@ -123,6 +134,10 @@ interface Gravado extends Escopo {
 export interface Retrato extends Escopo {
   id: string;
   ativa: boolean;
+  /** 0.10.0: os IDs das contas que a autorização libera. */
+  contas: string[];
+  /** 0.10.0: a contagem de cada conta (o limite vale para cada uma). `usadas` e `restantes` abaixo são a soma, ou os da conta, numa visão de uma conta. */
+  por_conta: Array<{ conta: string; usadas: number; restantes: number }>;
   /** Por que acabou (só quando não está ativa). */
   encerrada_por?: MotivoDoFim;
   usadas: number;
@@ -156,25 +171,49 @@ const TRAVA_VELHA_MS = 10_000;
 /** Quanto esperar pela trava antes de desistir (as transações duram milissegundos). */
 const ESPERA_MAXIMA_DA_TRAVA_MS = 15_000;
 
-const usadasDe = (g: Gravado): number => g.respondidas.length;
-const reservasValidas = (g: Gravado, agora: number): Reserva[] => g.reservas.filter((r) => agora - r.ts < RESERVA_VALIDA_MS);
+const VAZIA: DaConta = { respondidas: [], reservas: [] };
+const daContaDe = (g: Gravado, conta: string): DaConta => g.contas[conta] ?? VAZIA;
+const usadasDaConta = (g: Gravado, conta: string): number => daContaDe(g, conta).respondidas.length;
+/** A soma das contas (com uma conta só, é o número dela). */
+const usadasDe = (g: Gravado): number => Object.values(g.contas).reduce((soma, c) => soma + c.respondidas.length, 0);
+const esgotadaNaConta = (g: Gravado, conta: string): boolean => usadasDaConta(g, conta) >= g.limite;
+const reservasValidas = (g: Gravado, conta: string, agora: number): Reserva[] => daContaDe(g, conta).reservas.filter((r) => agora - r.ts < RESERVA_VALIDA_MS);
 const vencida = (g: Gravado, agora: number): boolean => agora >= g.ateMs;
 
 const ehTexto = (v: unknown): v is string => typeof v === "string";
 const ehNumero = (v: unknown): v is number => typeof v === "number" && Number.isFinite(v);
 
-/** O que foi lido do arquivo: confere o formato inteiro. Arquivo fora do formato é tratado como "sem autorização" (nunca libera nada). */
-function lerGravado(bruto: unknown): Gravado | null {
+/**
+ * O que foi lido do arquivo: confere o formato inteiro. Arquivo fora do formato é tratado como "sem autorização" (nunca libera nada).
+ * A `versao: 1` (uma conta só) vira `versao: 2` na memória, na conta padrão; sem conta padrão (a partida ainda não achou nenhuma), devolve
+ * null e o arquivo fica como está.
+ */
+function lerGravado(bruto: unknown, contaPadrao: string | null): Gravado | null {
   if (typeof bruto !== "object" || bruto === null) return null;
   const g = bruto as Record<string, unknown>;
   const posts = g.posts === "todos" || (Array.isArray(g.posts) && g.posts.every(ehTexto)) ? (g.posts as Publicacoes) : null;
-  if (g.versao !== 1 || !ehTexto(g.id) || typeof g.dm !== "boolean" || typeof g.comentarios !== "boolean" || posts === null) return null;
+  if ((g.versao !== 1 && g.versao !== 2) || !ehTexto(g.id) || typeof g.dm !== "boolean" || typeof g.comentarios !== "boolean" || posts === null) return null;
   if (!ehTexto(g.instrucoes) || !(g.modelo === null || ehTexto(g.modelo)) || !ehNumero(g.limite) || !ehNumero(g.horas) || !ehNumero(g.criadaEm) || !ehNumero(g.ateMs)) return null;
-  if (!Array.isArray(g.respondidas) || !Array.isArray(g.reservas)) return null;
   const tipoValido = (t: unknown) => t === "dm" || t === "comentario" || t === "privado";
-  const respondidas = g.respondidas.every((r: unknown) => typeof r === "object" && r !== null && tipoValido((r as Resposta).t) && ehTexto((r as Resposta).id) && ehNumero((r as Resposta).quando) && ((r as Resposta).pessoa === undefined || ehTexto((r as Resposta).pessoa)));
-  const reservas = g.reservas.every((r: unknown) => typeof r === "object" && r !== null && tipoValido((r as Reserva).t) && ehTexto((r as Reserva).id) && ehNumero((r as Reserva).ts) && ((r as Reserva).pessoa === undefined || ehTexto((r as Reserva).pessoa)));
-  if (!respondidas || !reservas) return null;
+  const respostasValidas = (lista: unknown): lista is Resposta[] =>
+    Array.isArray(lista) && lista.every((r: unknown) => typeof r === "object" && r !== null && tipoValido((r as Resposta).t) && ehTexto((r as Resposta).id) && ehNumero((r as Resposta).quando) && ((r as Resposta).pessoa === undefined || ehTexto((r as Resposta).pessoa)));
+  const reservasValidasNoArquivo = (lista: unknown): lista is Reserva[] =>
+    Array.isArray(lista) && lista.every((r: unknown) => typeof r === "object" && r !== null && tipoValido((r as Reserva).t) && ehTexto((r as Reserva).id) && ehNumero((r as Reserva).ts) && ((r as Reserva).pessoa === undefined || ehTexto((r as Reserva).pessoa)));
+  let contas: Record<string, DaConta>;
+  if (g.versao === 1) {
+    if (!respostasValidas(g.respondidas) || !reservasValidasNoArquivo(g.reservas)) return null;
+    if (contaPadrao === null) return null;
+    contas = { [contaPadrao]: { respondidas: g.respondidas, reservas: g.reservas } };
+  } else {
+    if (typeof g.contas !== "object" || g.contas === null || Array.isArray(g.contas)) return null;
+    contas = {};
+    for (const [id, c] of Object.entries(g.contas as Record<string, unknown>)) {
+      const o = typeof c === "object" && c !== null ? (c as Record<string, unknown>) : {};
+      if (!/^\d+$/.test(id) || !respostasValidas(o.respondidas) || !reservasValidasNoArquivo(o.reservas)) return null;
+      contas[id] = { respondidas: o.respondidas, reservas: o.reservas };
+    }
+    if (Object.keys(contas).length === 0) return null;
+  }
   if (g.fim !== undefined && g.fim !== "esgotada") return null;
   // 0.9.0: campos novos. Ausentes (arquivo da 0.8) valem como desligados; presentes, precisam ter a forma certa.
   if (g.privado !== undefined && typeof g.privado !== "boolean") return null;
@@ -195,33 +234,62 @@ function lerGravado(bruto: unknown): Gravado | null {
   } catch {
     return null;
   }
-  return { ...g, privado: g.privado ?? false, modelo_privado: g.modelo_privado ?? null, botoes, cartao, respostas_rapidas: respostasRapidas } as unknown as Gravado;
+  const { respondidas: _r, reservas: _s, ...resto } = g;
+  return { ...resto, versao: 2, contas, privado: g.privado ?? false, modelo_privado: g.modelo_privado ?? null, botoes, cartao, respostas_rapidas: respostasRapidas } as unknown as Gravado;
+}
+
+/** O que as visões de uma conta (`daConta`) dividem com a autorização inteira: a fila de transações e a última autorização vista. */
+interface EstadoCompartilhado {
+  /** Transações deste processo, uma depois da outra (a trava de arquivo cuida das outras cópias). */
+  fila: Promise<void>;
+  /** A última autorização que este processo viu, para dizer como acabou quando o arquivo some. */
+  ultimo: Retrato | undefined;
 }
 
 export class Autorizacoes {
   readonly caminho: string;
   readonly #registro: RegistroAcoes;
   readonly #agora: () => number;
-  /** Transações deste processo, uma depois da outra (a trava de arquivo cuida das outras cópias). */
-  #fila: Promise<void> = Promise.resolve();
-  /** A última autorização que este processo viu, para dizer como acabou quando o arquivo some. */
-  #ultimo: Retrato | undefined;
+  /** A conta de quem chama sem dizer qual (a primeira, ou a única). Com uma conta só, é ela; antes de a partida achar alguma, null. */
+  readonly #contaPadrao: () => string | null;
+  readonly #estado: EstadoCompartilhado;
+  /** Numa visão de uma conta (`daConta`): qual. Na autorização inteira, undefined. */
+  readonly #fixa: string | undefined;
 
-  constructor(registro: RegistroAcoes, caminho: string = CAMINHO_AUTORIZACAO_PADRAO, agora: () => number = Date.now) {
+  constructor(registro: RegistroAcoes, caminho: string = CAMINHO_AUTORIZACAO_PADRAO, agora: () => number = Date.now, contaPadrao: () => string | null = () => null, compartilhado?: EstadoCompartilhado, fixa?: string) {
     this.#registro = registro;
     this.caminho = caminho;
     this.#agora = agora;
+    this.#contaPadrao = contaPadrao;
+    this.#estado = compartilhado ?? { fila: Promise.resolve(), ultimo: undefined };
+    this.#fixa = fixa;
   }
 
   /**
-   * Cria a autorização (a anterior, se houver e ainda ativa, acaba agora). `pedido` é o id do formulário que a liberou.
-   * O texto das instruções e o do modelo vão só para o arquivo; o registro leva os tamanhos.
+   * 0.10.0: a autorização vista por uma conta só. Mesma interface: `ativa()` só vale se a conta está marcada e ainda tem vaga, e
+   * `reservar`, `confirmarEnvio`, `liberar` e `conferir` contam só nela. É o que cada ferramenta recebe em `ctx.autorizacoes`.
    */
-  async criar(dados: EscopoDeEntrada & { pedido?: string }): Promise<Retrato> {
+  daConta(conta: string): Autorizacoes {
+    return new Autorizacoes(this.#registro, this.caminho, this.#agora, this.#contaPadrao, this.#estado, conta);
+  }
+
+  /** A conta de uma operação: a pedida, a desta visão ou a padrão. */
+  #conta(explicita?: string): string {
+    const c = explicita ?? this.#fixa ?? this.#contaPadrao();
+    if (c === null) throw new Error("Não sei de qual conta é esta autorização: a partida ainda não achou nenhuma conta.");
+    return c;
+  }
+
+  /**
+   * Cria a autorização (a anterior, se houver e ainda ativa, acaba agora). `pedido` é o id do formulário que a liberou; `contas` são os
+   * IDs das contas liberadas (padrão: a conta padrão). O texto das instruções e o do modelo vão só para o arquivo; o registro leva os tamanhos.
+   */
+  async criar(dados: EscopoDeEntrada & { pedido?: string; contas?: readonly string[] }): Promise<Retrato> {
+    const marcadas = dados.contas !== undefined && dados.contas.length > 0 ? [...new Set(dados.contas)] : [this.#conta()];
     return this.#transacao((g, agora) => {
       const anteriorAtiva = g !== undefined && g.fim === undefined && !vencida(g, agora);
       const nova: Gravado = {
-        versao: 1,
+        versao: 2,
         id: randomBytes(4).toString("hex"),
         dm: dados.dm,
         comentarios: dados.comentarios,
@@ -237,14 +305,13 @@ export class Autorizacoes {
         horas: dados.horas,
         criadaEm: agora,
         ateMs: agora + dados.horas * 3_600_000,
-        respondidas: [],
-        reservas: [],
+        contas: Object.fromEntries(marcadas.map((id) => [id, { respondidas: [], reservas: [] }])),
       };
       const retrato = this.#retrato(nova, agora);
-      this.#ultimo = retrato;
+      this.#estado.ultimo = retrato;
       return {
         gravar: nova,
-        resultado: retrato,
+        resultado: this.#visao(retrato, nova, agora),
         eventos: [
           ...(anteriorAtiva ? [{ evento: "autorizacao_encerrada", autorizacao: g.id, motivo: "substituida", usadas: usadasDe(g), limite: g.limite }] : []),
           {
@@ -265,6 +332,8 @@ export class Autorizacoes {
             ...(nova.botoes !== null ? { botoes: nova.botoes.length } : {}),
             ...(nova.cartao !== null ? { cartao: nova.cartao.length } : {}),
             ...(nova.respostas_rapidas !== null ? { respostas_rapidas: nova.respostas_rapidas.length } : {}),
+            // 0.10.0: quantas contas (os IDs vão ao registro; os @ são dado do dono).
+            ...(marcadas.length > 1 ? { contas: marcadas } : {}),
             ...(anteriorAtiva ? { substituiu: g.id } : {}),
           },
         ],
@@ -280,7 +349,7 @@ export class Autorizacoes {
     return this.ativa();
   }
 
-  /** A autorização ativa agora (venceu e esgotou são conferidos aqui), ou undefined. */
+  /** A autorização ativa agora (venceu e esgotou são conferidos aqui), ou undefined. Numa visão de uma conta: só se ela está marcada e tem vaga. */
   async ativa(): Promise<Retrato | undefined> {
     const r = await this.#atual();
     return r?.ativa ? r : undefined;
@@ -294,64 +363,71 @@ export class Autorizacoes {
   /**
    * Confere limite, prazo, escopo e "uma por pessoa" e RESERVA a vaga desta pessoa (sem reservar, dois envios em paralelo
    * passariam do limite, e duas cópias do servidor também). Quem reservou chama `confirmarEnvio` se o envio deu certo, ou
-   * `liberar` se não deu. No tipo `comentario`, `usuarioId` é o id do comentário.
+   * `liberar` se não deu. No tipo `comentario`, `usuarioId` é o id do comentário. O limite conta por conta.
    */
-  async reservar(usuarioId: string, tipo: TipoDeItem = "dm", pessoa?: string): Promise<Reservado> {
+  async reservar(usuarioId: string, tipo: TipoDeItem = "dm", pessoa?: string, contaDoPedido?: string): Promise<Reservado> {
+    const conta = this.#conta(contaDoPedido);
     return this.#transacao<Reservado>((g, agora) => {
       // Venceu desde a última vez que alguém olhou: apaga o arquivo e recusa.
       if (g && g.fim === undefined && vencida(g, agora)) {
-        this.#ultimo = { ...this.#retrato(g, agora), ativa: false, encerrada_por: "vencida" };
+        this.#estado.ultimo = { ...this.#retrato(g, agora), ativa: false, encerrada_por: "vencida" };
         return { gravar: null, resultado: { ok: false, motivo: FRASE_DO_FIM.vencida, definitivo: true }, eventos: this.#eventoDeVencida(g, agora) };
       }
-      const motivo = this.#negar(g, agora, tipo, usuarioId, pessoa);
+      const motivo = this.#negar(g, agora, tipo, usuarioId, pessoa, conta);
       if (motivo) return { resultado: motivo };
-      const novo: Gravado = { ...g!, reservas: [...reservasValidas(g!, agora), { t: tipo, id: usuarioId, ts: agora, ...(pessoa !== undefined ? { pessoa } : {}) }] };
+      const dela = daContaDe(g!, conta);
+      const novo: Gravado = { ...g!, contas: { ...g!.contas, [conta]: { ...dela, reservas: [...reservasValidas(g!, conta, agora), { t: tipo, id: usuarioId, ts: agora, ...(pessoa !== undefined ? { pessoa } : {}) }] } } };
       return { gravar: novo, resultado: { ok: true, id: g!.id } };
     });
   }
 
   /** Só confere, sem reservar (para pular um item antes de gastar chamadas na Meta). Não trava o arquivo. */
-  async conferir(usuarioId: string, tipo: TipoDeItem = "dm", pessoa?: string): Promise<Reservado> {
+  async conferir(usuarioId: string, tipo: TipoDeItem = "dm", pessoa?: string, contaDoPedido?: string): Promise<Reservado> {
+    const conta = this.#conta(contaDoPedido);
     const agora = this.#agora();
     const g = await this.#lerArquivo();
     // Venceu: a limpeza (apagar o arquivo, registrar) é de `#atual`.
     if (g && vencida(g, agora)) await this.#atual();
-    return this.#negar(g, agora, tipo, usuarioId, pessoa) ?? { ok: true, id: g!.id };
+    return this.#negar(g, agora, tipo, usuarioId, pessoa, conta) ?? { ok: true, id: g!.id };
   }
 
-  /** O envio deu certo: conta na autorização e marca a pessoa como respondida. Ao bater o limite, a autorização acaba. */
-  async confirmarEnvio(usuarioId: string, username: string | null, tipo: TipoDeItem = "dm", autorizacao?: string, pessoa?: string): Promise<Retrato | undefined> {
+  /** O envio deu certo: conta na autorização e marca a pessoa como respondida. Ao bater o limite em todas as contas, a autorização acaba. */
+  async confirmarEnvio(usuarioId: string, username: string | null, tipo: TipoDeItem = "dm", autorizacao?: string, pessoa?: string, contaDoPedido?: string): Promise<Retrato | undefined> {
+    const conta = this.#conta(contaDoPedido);
     return this.#transacao((g, agora) => {
-      if (!g || (autorizacao !== undefined && g.id !== autorizacao)) return { resultado: undefined };
-      const reservas = g.reservas.filter((r) => !(r.t === tipo && r.id === usuarioId));
-      const respondidas = g.respondidas.some((r) => r.t === tipo && r.id === usuarioId) ? g.respondidas : [...g.respondidas, { t: tipo, id: usuarioId, username, quando: agora, ...(pessoa !== undefined ? { pessoa } : {}) }];
-      const novo: Gravado = { ...g, reservas, respondidas };
+      if (!g || (autorizacao !== undefined && g.id !== autorizacao) || g.contas[conta] === undefined) return { resultado: undefined };
+      const dela = g.contas[conta]!;
+      const reservas = dela.reservas.filter((r) => !(r.t === tipo && r.id === usuarioId));
+      const respondidas = dela.respondidas.some((r) => r.t === tipo && r.id === usuarioId) ? dela.respondidas : [...dela.respondidas, { t: tipo, id: usuarioId, username, quando: agora, ...(pessoa !== undefined ? { pessoa } : {}) }];
+      const novo: Gravado = { ...g, contas: { ...g.contas, [conta]: { respondidas, reservas } } };
       const eventos: Array<Record<string, unknown>> = [];
-      if (novo.fim === undefined && usadasDe(novo) >= novo.limite) {
+      if (novo.fim === undefined && Object.keys(novo.contas).every((id) => esgotadaNaConta(novo, id))) {
         novo.fim = "esgotada";
-        novo.reservas = [];
+        novo.contas = Object.fromEntries(Object.entries(novo.contas).map(([id, c]) => [id, { ...c, reservas: [] }]));
         eventos.push({ evento: "autorizacao_encerrada", autorizacao: novo.id, motivo: "esgotada", usadas: usadasDe(novo), limite: novo.limite });
       }
-      return { gravar: novo, resultado: this.#retrato(novo, agora), eventos };
+      return { gravar: novo, resultado: this.#visao(this.#retrato(novo, agora), novo, agora), eventos };
     });
   }
 
   /** O envio não deu certo: a pessoa pode ser tentada de novo e a vaga volta. */
-  async liberar(usuarioId: string, tipo: TipoDeItem = "dm", autorizacao?: string): Promise<void> {
+  async liberar(usuarioId: string, tipo: TipoDeItem = "dm", autorizacao?: string, contaDoPedido?: string): Promise<void> {
+    const conta = this.#conta(contaDoPedido);
     await this.#transacao((g) => {
-      if (!g || (autorizacao !== undefined && g.id !== autorizacao)) return { resultado: undefined };
-      return { gravar: { ...g, reservas: g.reservas.filter((r) => !(r.t === tipo && r.id === usuarioId)) }, resultado: undefined };
+      if (!g || (autorizacao !== undefined && g.id !== autorizacao) || g.contas[conta] === undefined) return { resultado: undefined };
+      const dela = g.contas[conta]!;
+      return { gravar: { ...g, contas: { ...g.contas, [conta]: { ...dela, reservas: dela.reservas.filter((r) => !(r.t === tipo && r.id === usuarioId)) } } }, resultado: undefined };
     });
   }
 
-  /** Encerra a autorização ativa na hora e apaga o arquivo. Devolve como ficou, ou undefined se não havia nenhuma ativa. */
+  /** Encerra a autorização ativa na hora e apaga o arquivo (a de todas as contas). Devolve como ficou, ou undefined se não havia nenhuma ativa. */
   async parar(): Promise<Retrato | undefined> {
     return this.#transacao((g, agora) => {
       if (!g) return { resultado: undefined };
       // Esgotada ou vencida: já tinha acabado. Só limpa o arquivo.
       if (g.fim !== undefined || vencida(g, agora)) return { gravar: null, resultado: undefined, eventos: this.#eventoDeVencida(g, agora) };
       const resultado: Retrato = { ...this.#retrato(g, agora), ativa: false, encerrada_por: "parada" };
-      this.#ultimo = resultado;
+      this.#estado.ultimo = resultado;
       return { gravar: null, resultado, eventos: [{ evento: "autorizacao_encerrada", autorizacao: g.id, motivo: "parada", usadas: usadasDe(g), limite: g.limite }] };
     });
   }
@@ -359,33 +435,44 @@ export class Autorizacoes {
   // ---- por dentro ----
 
   /** Por que este item não pode ser respondido agora; undefined se pode. */
-  #negar(g: Gravado | undefined, agora: number, tipo: TipoDeItem, usuarioId: string, pessoa?: string): Extract<Reservado, { ok: false }> | undefined {
+  #negar(g: Gravado | undefined, agora: number, tipo: TipoDeItem, usuarioId: string, pessoa: string | undefined, conta: string): Extract<Reservado, { ok: false }> | undefined {
     if (!g) return { ok: false, motivo: "não há autorização ativa", definitivo: true };
     if (g.fim !== undefined) return { ok: false, motivo: FRASE_DO_FIM[g.fim], definitivo: true };
     if (vencida(g, agora)) return { ok: false, motivo: FRASE_DO_FIM.vencida, definitivo: true };
+    if (g.contas[conta] === undefined) return { ok: false, motivo: "esta conta não está nesta autorização", definitivo: true };
     if (tipo === "dm" && !g.dm) return { ok: false, motivo: "esta autorização não libera responder DMs", definitivo: false };
     if (tipo === "comentario" && !g.comentarios) return { ok: false, motivo: "esta autorização não libera responder comentários", definitivo: false };
     if (tipo === "privado" && !g.privado) return { ok: false, motivo: "esta autorização não libera responder no privado", definitivo: false };
-    if (g.respondidas.some((r) => r.t === tipo && r.id === usuarioId) || reservasValidas(g, agora).some((r) => r.t === tipo && r.id === usuarioId)) {
+    const dela = daContaDe(g, conta);
+    const emReserva = reservasValidas(g, conta, agora);
+    if (dela.respondidas.some((r) => r.t === tipo && r.id === usuarioId) || emReserva.some((r) => r.t === tipo && r.id === usuarioId)) {
       return { ok: false, motivo: "já respondida nesta autorização", definitivo: false };
     }
     // Uma DM por PESSOA no privado: quem comentou várias vezes recebe só a primeira.
-    if (tipo === "privado" && pessoa !== undefined && (g.respondidas.some((r) => r.t === "privado" && r.pessoa === pessoa) || reservasValidas(g, agora).some((r) => r.t === "privado" && r.pessoa === pessoa))) {
+    if (tipo === "privado" && pessoa !== undefined && (dela.respondidas.some((r) => r.t === "privado" && r.pessoa === pessoa) || emReserva.some((r) => r.t === "privado" && r.pessoa === pessoa))) {
       return { ok: false, motivo: MOTIVO_MESMA_PESSOA, definitivo: false };
     }
-    const emUso = reservasValidas(g, agora).length;
-    if (usadasDe(g) + emUso >= g.limite) return { ok: false, motivo: `o limite de ${g.limite} respostas desta autorização foi atingido`, definitivo: usadasDe(g) >= g.limite };
+    if (usadasDaConta(g, conta) + emReserva.length >= g.limite) return { ok: false, motivo: `o limite de ${g.limite} respostas desta autorização foi atingido`, definitivo: usadasDaConta(g, conta) >= g.limite };
     return undefined;
   }
 
+  /** A autorização inteira, com a soma das contas. */
   #retrato(g: Gravado, agora: number): Retrato {
-    const usadas = usadasDe(g);
-    const lista = (t: TipoDeItem) => g.respondidas.filter((r) => r.t === t).map((r) => ({ usuario_id: r.id, username: r.username, quando: new Date(r.quando).toISOString() }));
+    const todas = Object.values(g.contas);
+    const lista = (t: TipoDeItem) =>
+      todas
+        .flatMap((c) => c.respondidas)
+        .filter((r) => r.t === t)
+        .sort((a, b) => a.quando - b.quando)
+        .map((r) => ({ usuario_id: r.id, username: r.username, quando: new Date(r.quando).toISOString() }));
     const ativa = g.fim === undefined && !vencida(g, agora);
+    const porConta = Object.keys(g.contas).map((conta) => ({ conta, usadas: usadasDaConta(g, conta), restantes: Math.max(0, g.limite - usadasDaConta(g, conta)) }));
     return {
       id: g.id,
       ativa,
       ...(g.fim !== undefined ? { encerrada_por: g.fim } : vencida(g, agora) ? { encerrada_por: "vencida" as const } : {}),
+      contas: Object.keys(g.contas),
+      por_conta: porConta,
       dm: g.dm,
       comentarios: g.comentarios,
       privado: g.privado,
@@ -398,10 +485,35 @@ export class Autorizacoes {
       respostas_rapidas: g.respostas_rapidas === null ? null : g.respostas_rapidas.map((r) => ({ ...r })),
       limite: g.limite,
       horas: g.horas,
-      usadas,
-      restantes: Math.max(0, g.limite - usadas),
+      usadas: usadasDe(g),
+      restantes: porConta.reduce((soma, c) => soma + c.restantes, 0),
       criada_em: new Date(g.criadaEm).toISOString(),
       ate: new Date(g.ateMs).toISOString(),
+      respondidos: lista("dm"),
+      comentarios_respondidos: lista("comentario"),
+      privados_respondidos: lista("privado"),
+    };
+  }
+
+  /**
+   * Como esta visão enxerga um retrato: a autorização inteira (sem conta fixa) ou só a conta dela. Na visão da conta, usadas, restantes e as
+   * listas são as dela; `ativa` pede que ela esteja marcada e ainda tenha vaga; sem estar marcada, não é "ativa" nem "encerrada".
+   */
+  #visao(r: Retrato, g: Gravado, agora: number): Retrato {
+    if (this.#fixa === undefined) return r;
+    const conta = this.#fixa;
+    const dela = g.contas[conta];
+    if (dela === undefined) return { ...r, ativa: false, usadas: 0, restantes: 0, respondidos: [], comentarios_respondidos: [], privados_respondidos: [], por_conta: [] };
+    const lista = (t: TipoDeItem) => dela.respondidas.filter((x) => x.t === t).map((x) => ({ usuario_id: x.id, username: x.username, quando: new Date(x.quando).toISOString() }));
+    const usadas = dela.respondidas.length;
+    const acabouNela = g.fim === undefined && !vencida(g, agora) && usadas >= g.limite;
+    return {
+      ...r,
+      ativa: r.ativa && !acabouNela,
+      ...(acabouNela ? { encerrada_por: "esgotada" as const } : {}),
+      usadas,
+      restantes: Math.max(0, g.limite - usadas),
+      por_conta: r.por_conta.filter((c) => c.conta === conta),
       respondidos: lista("dm"),
       comentarios_respondidos: lista("comentario"),
       privados_respondidos: lista("privado"),
@@ -428,8 +540,8 @@ export class Autorizacoes {
       log(`[instagram-mcp] ${this.caminho} está ilegível: tratei como "sem autorização". Apague-o ou peça uma nova.`);
       return undefined;
     }
-    const g = lerGravado(bruto);
-    if (!g) log(`[instagram-mcp] ${this.caminho} está fora do formato: tratei como "sem autorização". Apague-o ou peça uma nova.`);
+    const g = lerGravado(bruto, this.#contaPadrao());
+    if (!g) log(`[instagram-mcp] ${this.caminho} está fora do formato (ou é de antes de a conta ser conhecida): tratei como "sem autorização". Apague-o ou peça uma nova.`);
     return g ?? undefined;
   }
 
@@ -439,28 +551,29 @@ export class Autorizacoes {
     const g = await this.#lerArquivo();
     if (g && !(vencida(g, agora))) {
       const r = this.#retrato(g, agora);
-      this.#ultimo = r;
-      return r;
+      this.#estado.ultimo = r;
+      return this.#visao(r, g, agora);
     }
     if (g) {
       // Venceu (ativa ou esgotada): limpa o arquivo, se ainda é a mesma autorização.
       return this.#transacao((atual, t) => {
-        if (!atual || atual.id !== g.id) return { resultado: this.#ultimo };
+        if (!atual || atual.id !== g.id) return { resultado: this.#estado.ultimo };
         const r: Retrato = { ...this.#retrato(atual, t), ativa: false, encerrada_por: atual.fim ?? "vencida" };
-        this.#ultimo = r;
+        this.#estado.ultimo = r;
         return { gravar: null, resultado: r, eventos: this.#eventoDeVencida(atual, t) };
       });
     }
     // Sem arquivo: parada (por esta ou por outra cópia), vencida e apagada, ou nunca houve.
-    if (this.#ultimo?.ativa) this.#ultimo = { ...this.#ultimo, ativa: false, encerrada_por: agora >= Date.parse(this.#ultimo.ate) ? "vencida" : "parada" };
-    return this.#ultimo;
+    const ultimo = this.#estado.ultimo;
+    if (ultimo?.ativa) this.#estado.ultimo = { ...ultimo, ativa: false, encerrada_por: agora >= Date.parse(ultimo.ate) ? "vencida" : "parada" };
+    return this.#estado.ultimo;
   }
 
   /** Uma transação: trava, lê, muda, escreve de forma atômica e solta. Os eventos vão ao registro depois de soltar a trava. */
   async #transacao<T>(corpo: (g: Gravado | undefined, agora: number) => { gravar?: Gravado | null; resultado: T; eventos?: Array<Record<string, unknown>> }): Promise<T> {
-    const anterior = this.#fila;
+    const anterior = this.#estado.fila;
     let soltar!: () => void;
-    this.#fila = new Promise<void>((pronto) => (soltar = pronto));
+    this.#estado.fila = new Promise<void>((pronto) => (soltar = pronto));
     await anterior;
     let eventos: Array<Record<string, unknown>> = [];
     try {

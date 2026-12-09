@@ -6,7 +6,7 @@
 // - Erros da Meta viram ErroGraph com frase em português (erros.ts).
 
 import { ehBaseLocal, type Config } from "./config.ts";
-import { CONTA_TOKEN, mensagemSemToken, type Cofre } from "./cofre.ts";
+import { CONTA_TOKEN, mensagemSemToken, separarTokens, type Cofre } from "./cofre.ts";
 import { ErroGraph, traduzirErroMeta } from "./erros.ts";
 import { limpar } from "./segredos.ts";
 
@@ -85,6 +85,14 @@ export class ClienteGraph {
     this.#tempoLimiteMs = opcoes.tempoLimiteMs ?? 30_000;
   }
 
+  /**
+   * O token deste cliente. Cada cliente é de UM token (0.10.0: um por portfólio da Meta, ver contas.ts); se o cofre guarda uma lista,
+   * vale o primeiro dela. Nunca sai daqui nem entra em mensagem.
+   */
+  async #token(): Promise<string | undefined> {
+    return separarTokens((await this.#cofre.ler(CONTA_TOKEN)) ?? "").tokens[0];
+  }
+
   /** URL completa de um caminho da Graph, sempre na versão configurada. Nunca leva o token. */
   url(caminho: string, params: Parametros = {}): URL {
     const limpo = caminho.replace(/^\/+/, "");
@@ -115,7 +123,7 @@ export class ClienteGraph {
    */
   async enviarParaRupload(uri: string, bytes: Buffer, opcoes: OpcoesPedido = {}): Promise<void> {
     const alvo = this.#conferirRupload(uri);
-    const token = await this.#cofre.ler(CONTA_TOKEN);
+    const token = await this.#token();
     if (!token) throw new TokenAusente();
     const tempo = AbortSignal.timeout(TEMPO_DO_RUPLOAD_MS);
     const init: RequestInit = {
@@ -211,7 +219,7 @@ export class ClienteGraph {
   }
 
   async #pedido<T>(metodo: "GET" | "POST" | "DELETE", caminho: string, params: Parametros, corpo: Record<string, unknown> | FormData | undefined, opcoes: OpcoesPedido): Promise<T> {
-    const token = await this.#cofre.ler(CONTA_TOKEN);
+    const token = await this.#token();
     if (!token) throw new TokenAusente();
 
     const url = this.url(caminho, params);

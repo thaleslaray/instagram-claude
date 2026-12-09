@@ -391,7 +391,7 @@ describe("autorização de comentário: um sim só, o texto é o modelo aprovado
       const { tools } = await c.listTools();
       const t = tools.find((x) => x.name === EM_MASSA)!;
       const schema = t.inputSchema as { properties: Record<string, unknown> };
-      assert.deepEqual(Object.keys(schema.properties), ["comentarios", "itens"]);
+      assert.deepEqual(Object.keys(schema.properties), ["comentarios", "itens", "conta"]);
       guardar(comentario(1), comentario(2), comentario(3));
       await listarTudo(c);
       // `texto` num item, e `modelo` e `texto` soltos na chamada: nada disso muda o que sai (com modelo, o texto do Claude não vale).

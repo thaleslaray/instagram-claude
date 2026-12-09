@@ -108,7 +108,7 @@ export function paraTimestamp(texto: string, fimDoDia: boolean): number {
   return Math.floor(ms / 1000) + (!tem_hora && fimDoDia ? 86_399 : 0);
 }
 
-export function registrarMidias(server: McpServer, ctx: Contexto): void {
+export function registrarMidias(server: McpServer, _base: Contexto): void {
   registrarLeitura(
     server,
     "ig_listar_midias",
@@ -126,7 +126,7 @@ export function registrarMidias(server: McpServer, ctx: Contexto): void {
       }),
       outputSchema: listaDe(MidiaSchema),
     },
-    async ({ limite, depois, desde, ate }, mcp) => {
+    async ({ limite, depois, desde, ate }, mcp, ctx) => {
       const since = desde !== undefined ? paraTimestamp(desde, false) : undefined;
       const until = ate !== undefined ? paraTimestamp(ate, true) : undefined;
       if (since !== undefined && until !== undefined && since > until) throw new Error("`desde` vem depois de `ate`: inverta as datas.");
@@ -148,7 +148,7 @@ export function registrarMidias(server: McpServer, ctx: Contexto): void {
       inputSchema: z.strictObject({ midia_id: z.string().regex(/^\d{1,30}$/, "o ID da mídia só tem números").describe("ID da mídia") }),
       outputSchema: MidiaSchema.extend({ aviso: z.string().optional() }),
     },
-    async ({ midia_id }, mcp) => {
+    async ({ midia_id }, mcp, ctx) => {
       const { dados, aviso } = await ctx.graph.getComReserva<Record<string, unknown>>(midia_id, CAMPOS_MIDIA, {}, { signal: mcp.mcpReq.signal });
       return respostaJson(semVazios(MidiaSchema.extend({ aviso: z.string().optional() }).parse({ ...dados, aviso: aviso ?? undefined })));
     },
@@ -165,7 +165,7 @@ export function registrarMidias(server: McpServer, ctx: Contexto): void {
       inputSchema: z.strictObject({}),
       outputSchema: listaDe(StorySchema),
     },
-    async (_args, mcp) => {
+    async (_args, mcp, ctx) => {
       const r = await ctx.graph.get<{ data?: Array<Record<string, unknown>> }>(`${ctx.config.contaId}/stories`, { fields: CAMPOS_STORY.join(",") }, { signal: mcp.mcpReq.signal });
       const itens = z.array(StorySchema).parse(Array.isArray(r.data) ? r.data : []);
       return respostaJson({ itens, quantidade: itens.length });
@@ -183,7 +183,7 @@ export function registrarMidias(server: McpServer, ctx: Contexto): void {
       inputSchema: z.strictObject(EntradaLista),
       outputSchema: listaDe(MarcacaoSchema),
     },
-    async ({ limite, depois }, mcp) => {
+    async ({ limite, depois }, mcp, ctx) => {
       const b = buscadorComReserva<Record<string, unknown>>(ctx, `${ctx.config.contaId}/tags`, CAMPOS_MARCACAO, {}, depois ?? null, mcp.mcpReq.signal);
       const r = await paginaNoTeto(limite, b.buscar, (p) => {
         const itens = z.array(MarcacaoSchema).parse(p.itens.map(({ caption, ...resto }) => semVazios({ ...resto, conteudo_de_terceiros: typeof caption === "string" && caption !== "" ? { caption } : undefined })));
@@ -193,5 +193,5 @@ export function registrarMidias(server: McpServer, ctx: Contexto): void {
     },
   );
 
-  registrarPerfilPublico(server, ctx);
+  registrarPerfilPublico(server, _base);
 }

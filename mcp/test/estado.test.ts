@@ -49,6 +49,15 @@ describe("ig_estado_do_token", () => {
       keychain: { token_cadastrado: true },
       conta: { id: CONTA_TESTE.id, username: CONTA_TESTE.username },
       permissoes: { concedidas: ["instagram_business_basic", "instagram_business_manage_messages"] },
+      tokens: [
+        {
+          token: "token 1",
+          usuario: null,
+          ok: true,
+          contas: [{ id: CONTA_TESTE.id, username: CONTA_TESTE.username }],
+          permissoes: { concedidas: ["instagram_business_basic", "instagram_business_manage_messages"] },
+        },
+      ],
       graph_versao: "v27.0",
       perfil: "atendimento",
       grupos_so_leitura: [],

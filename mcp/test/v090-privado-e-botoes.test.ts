@@ -248,7 +248,11 @@ describe("0.9.0: botões, cartão e resposta no privado (formulário e autoriza�
       return [];
     }
   };
-  const lerArquivoDaAutorizacao = () => JSON.parse(readFileSync(m.caminhoAutorizacao, "utf8")) as Record<string, any>;
+  // 0.10.0: o arquivo é da versão 2 (o que cada conta respondeu e reservou); `respondidas` e `reservas` aqui são as da conta de teste.
+  const lerArquivoDaAutorizacao = () => {
+    const a = JSON.parse(readFileSync(m.caminhoAutorizacao, "utf8")) as Record<string, any>;
+    return { ...a, respondidas: a.contas?.[CONTA_TESTE.id]?.respondidas, reservas: a.contas?.[CONTA_TESTE.id]?.reservas } as Record<string, any>;
+  };
 
   /** Abre o formulário de uma ferramenta de escrita e devolve a abertura. */
   async function abrir(c: Cliente, nome: string, args: Record<string, unknown>): Promise<Resultado> {

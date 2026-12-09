@@ -76,7 +76,7 @@ function ehContaNaoComercial(erro: unknown): erro is ErroGraph {
   return erro instanceof ErroGraph && (erro.code === 110 || erro.error_subcode === 2207013);
 }
 
-export function registrarPerfilPublico(server: McpServer, ctx: Contexto): void {
+export function registrarPerfilPublico(server: McpServer, _base: Contexto): void {
   registrarLeitura(
     server,
     "ig_perfil_publico",
@@ -96,7 +96,7 @@ export function registrarPerfilPublico(server: McpServer, ctx: Contexto): void {
       }),
       outputSchema: PerfilSchema,
     },
-    async ({ usuario, midias, depois, antes }, mcp) => {
+    async ({ usuario, midias, depois, antes }, mcp, ctx) => {
       const arroba = validarArroba(usuario);
       if (depois !== undefined && antes !== undefined) throw new Error("Use `depois` ou `antes`, não os dois.");
       const bruto = depois ?? antes;

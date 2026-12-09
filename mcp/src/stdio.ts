@@ -2,11 +2,12 @@
 // Entrada do servidor por stdio. stdout é do protocolo: todo log vai para stderr.
 
 import { serveStdio, StdioServerTransport } from "@modelcontextprotocol/server/stdio";
-import { escolherCofre } from "./cofre.ts";
-import { lerContaSalva, sincronizarComACodeTab } from "./sincronia.ts";
+import { escolherCofre, lerTokensDoCofre } from "./cofre.ts";
+import { contaDosArquivosAntigos, descobrirContas, moverArquivosParaConta } from "./contas.ts";
+import { gravarContasSalvas, lerContasSalvas, lerContaSalva, sincronizarComACodeTab } from "./sincronia.ts";
 import { executarReal } from "./sistema.ts";
 import { CAMINHO_AUTORIZACAO_PADRAO } from "./autorizacao.ts";
-import { ambienteDoProcesso, ehBaseLocal, lerConfig, servirAsDuasEras } from "./config.ts";
+import { ambienteDoProcesso, ehBaseLocal, ehExtensao, lerConfig, pastaDeDados, servirAsDuasEras } from "./config.ts";
 import { criarContexto, partida } from "./contexto.ts";
 import { ClienteGraph } from "./graph.ts";
 import { tmpdir } from "node:os";
@@ -27,6 +28,15 @@ function iniciar(): void {
   // nada de teste lê, muda ou apaga o arquivo de verdade do dono. Com a Meta de verdade, a pasta do usuário.
   const caminhoAutorizacao = ehBaseLocal(config.graphBase) ? join(tmpdir(), `instagram-mcp-teste-${process.pid}`, "autorizacao.json") : CAMINHO_AUTORIZACAO_PADRAO;
   const ctx = criarContexto(config, new ClienteGraph({ config, cofre }), cofre, hospedagem, undefined, { caminhoAutorizacao });
+  // 0.10.0: as contas vêm da descoberta: para cada token do cofre, /me e /me/assigned_instagram_accounts. As ferramentas esperam por ela.
+  // Com a Graph falsa, as pastas por conta e a lista guardada ficam numa pasta temporária ou de fora: nada toca a pasta de dados do dono.
+  const local = ehBaseLocal(config.graphBase);
+  const pasta = local ? join(tmpdir(), `instagram-mcp-teste-${process.pid}`) : pastaDeDados();
+  if (!local) ctx.contas.conhecidasDeAntes = lerContasSalvas();
+  void ctx.contas.descobrir(
+    async () => descobrirContas({ config, tokens: await lerTokensDoCofre(cofre), preferida: config.contaId || null, pasta }),
+    (registro) => depoisDaDescoberta(registro.contas, config.contaId, pasta, local),
+  );
   // 0.8.1: a cópia da extensão guarda o token do campo (e o IG ID) onde a cópia da aba Code os acha. Nunca derruba nem imprime o valor.
   ctx.sincronia = sincronizarComACodeTab(config, { executar: executarReal, env: ambienteDoProcesso() });
   // 0.11.0: o webhook com fila. O campo da extensão manda; sem ele vale o que a extensão guardou (com a Graph falsa, nunca lê os arquivos do dono).
@@ -43,15 +53,38 @@ function iniciar(): void {
     transporte.onerror = (erro) => log(`[${NOME_SERVIDOR}] ${erro.message}`);
     void fabrica().connect(transporte);
   }
-  log(`[${NOME_SERVIDOR}] no ar por stdio (conta ${config.contaId}, Graph ${config.graphVersao}, perfil ${politica.perfil}, protocolo ${moderno ? "2026 e 2025" : "2025"})`);
+  log(`[${NOME_SERVIDOR}] no ar por stdio (Graph ${config.graphVersao}, perfil ${politica.perfil}, protocolo ${moderno ? "2026 e 2025" : "2025"})`);
   void partida(ctx);
   // 0.8.0: a autorização sobrevive a reinício. Retoma a que está no prazo (a vencida o arquivo apaga).
-  void ctx.autorizacoes.retomar().then(
+  // (O arquivo da versão 1 só se lê depois de achar a conta dele, por isso depois da descoberta.)
+  void ctx.contas.esperar().catch(() => undefined).then(() => ctx.autorizacoes.retomar()).then(
     (a) => {
       if (a) log(`[${NOME_SERVIDOR}] autorização ${a.id} retomada: ${a.usadas} de ${a.limite} respostas usadas, vale até ${a.ate}`);
     },
     (erro) => log(`[${NOME_SERVIDOR}] não consegui ler a autorização: ${erro instanceof Error ? erro.message : String(erro)}`),
   );
+}
+
+/**
+ * 0.10.0: o que se faz depois de achar as contas. Move publicacoes.json e privados.json (de antes, de uma conta só) para `contas/<id>/` da
+ * conta que estava configurada (ou a primeira), e guarda a lista em configuracao.json (só na cópia da extensão). Nunca derruba nada.
+ */
+function depoisDaDescoberta(contas: ReadonlyArray<{ id: string; conta: { arroba: string | null } }>, configurada: string, pasta: string, local: boolean): void {
+  if (local || contas.length === 0) return;
+  try {
+    const destino = contaDosArquivosAntigos(configurada === "" ? null : configurada, contas);
+    if (destino !== null) {
+      const movidos = moverArquivosParaConta(pasta, destino);
+      if (movidos.length > 0) log(`[${NOME_SERVIDOR}] ${movidos.join(" e ")} agora ${movidos.length === 1 ? "mora" : "moram"} na pasta da conta ${destino}.`);
+    }
+  } catch (erro) {
+    log(`[${NOME_SERVIDOR}] não consegui mover os arquivos de antes para a pasta da conta: ${erro instanceof Error ? erro.message : String(erro)}. Tento de novo na próxima partida.`);
+  }
+  try {
+    if (ehExtensao()) gravarContasSalvas(contas.map((c) => ({ id: c.id, arroba: c.conta.arroba })));
+  } catch (erro) {
+    log(`[${NOME_SERVIDOR}] não consegui guardar a lista de contas: ${erro instanceof Error ? erro.message : String(erro)}`);
+  }
 }
 
 try {

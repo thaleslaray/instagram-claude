@@ -74,8 +74,8 @@ const ItemDoMenuSchema = z.looseObject({
 
 const LOCALE = z.string().describe("Idioma e país, como pt_BR ou en_US");
 
-export function registrarConfiguracaoDm(server: McpServer, ctx: Contexto): void {
-  const conta = () => nomeDaConta(ctx);
+export function registrarConfiguracaoDm(server: McpServer, _base: Contexto): void {
+  const conta = (ctx: Contexto) => nomeDaConta(ctx);
 
   // ================== ice breakers ==================
   registrarLeitura(
@@ -88,7 +88,7 @@ export function registrarConfiguracaoDm(server: McpServer, ctx: Contexto): void 
         "Não aparece no computador (a Meta diz que o recurso não existe no desktop).",
       inputSchema: z.strictObject({}),
     },
-    async (_args, mcp) => {
+    async (_args, mcp, ctx) => {
       const r = await ctx.graph.get<unknown>(PERFIL, { fields: "ice_breakers" }, { signal: mcp.mcpReq.signal });
       const conjuntos = lerIceBreakers(r);
       return respostaJson({
@@ -115,19 +115,19 @@ export function registrarConfiguracaoDm(server: McpServer, ctx: Contexto): void 
         por_idioma: z.array(z.strictObject({ locale: LOCALE, perguntas: z.array(PerguntaSchema) })).optional().describe("Opcional: um conjunto de perguntas por idioma"),
       }),
     },
-    async ({ perguntas, por_idioma }, _mcp, escrever) => {
+    async ({ perguntas, por_idioma }, _mcp, escrever, ctx) => {
       const conjuntos = conferirIceBreakers(perguntas, por_idioma);
       const corpo: CorpoDeConfiguracao = { metodo: "POST", caminho: PERFIL, mensagem: corpoDeIceBreakers(conjuntos) };
       const total = conjuntos.reduce((s, c) => s + c.perguntas.length, 0);
       const previa = (): Previa => ({
-        titulo: `Definir os ice breakers em nome de ${conta()}`,
-        conta: conta(),
+        titulo: `Definir os ice breakers em nome de ${conta(ctx)}`,
+        conta: conta(ctx),
         alvo: "perguntas de abertura da conversa",
         detalhes: conjuntos.flatMap((c) => [`${rotuloDoIdioma(c.locale)}:`, ...linhasDasPerguntas(c.perguntas)]),
         registro: `definiu ${total} ${total === 1 ? "ice breaker" : "ice breakers"} em ${conjuntos.length} ${conjuntos.length === 1 ? "idioma" : "idiomas"}`,
         botao: "Definir",
         formulario: {
-          blocos: [[`Trocar as perguntas de abertura da conversa de ${conta()} por:`], ...conjuntos.map((c) => [...(conjuntos.length > 1 ? [`${rotuloDoIdioma(c.locale)}:`] : []), ...linhasDasPerguntas(c.perguntas)])],
+          blocos: [[`Trocar as perguntas de abertura da conversa de ${conta(ctx)} por:`], ...conjuntos.map((c) => [...(conjuntos.length > 1 ? [`${rotuloDoIdioma(c.locale)}:`] : []), ...linhasDasPerguntas(c.perguntas)])],
           avisos: ["Substitui as perguntas que estão no ar hoje."],
           campo: "Definir ice breakers",
         },
@@ -147,17 +147,17 @@ export function registrarConfiguracaoDm(server: McpServer, ctx: Contexto): void 
         'Pede o sim do dono da conta no formulário do app (a caixa começa desmarcada) e SÓ apaga depois dele. Só existe na aba Code: na conversa comum não aparece e responde "Bloqueado".',
       inputSchema: z.strictObject({}),
     },
-    async (_args, _mcp, escrever) => {
+    async (_args, _mcp, escrever, ctx) => {
       const corpo: CorpoDeConfiguracao = { metodo: "DELETE", caminho: PERFIL, mensagem: corpoDeApagar("ice_breakers") };
       const previa = (): Previa => ({
-        titulo: `Apagar os ice breakers em nome de ${conta()}`,
-        conta: conta(),
+        titulo: `Apagar os ice breakers em nome de ${conta(ctx)}`,
+        conta: conta(ctx),
         alvo: "perguntas de abertura da conversa",
         registro: "apagou os ice breakers",
         detalhes: ["Ação sem volta: as perguntas atuais somem."],
         botao: "Apagar",
         irreversivel: true,
-        formulario: { blocos: [[`Apagar todas as perguntas de abertura da conversa de ${conta()}.`, "Apagar não tem volta."]], campo: "Apagar ice breakers" },
+        formulario: { blocos: [[`Apagar todas as perguntas de abertura da conversa de ${conta(ctx)}.`, "Apagar não tem volta."]], campo: "Apagar ice breakers" },
       });
       return escrever("ig_apagar_ice_breakers", corpo, previa, (c) => enviar(ctx, c));
     },
@@ -172,7 +172,7 @@ export function registrarConfiguracaoDm(server: McpServer, ctx: Contexto): void 
       description: "Lê o menu fixo (persistent menu) da conversa da conta: os itens de cada idioma (`default` é o padrão), com o título e o link (`web_url`) ou o payload (`postback`). Leitura livre, sem formulário.",
       inputSchema: z.strictObject({}),
     },
-    async (_args, mcp) => {
+    async (_args, mcp, ctx) => {
       const r = await ctx.graph.get<unknown>(PERFIL, { fields: "persistent_menu" }, { signal: mcp.mcpReq.signal });
       const conjuntos = lerMenu(r);
       return respostaJson({ menus: conjuntos, total_de_conjuntos: conjuntos.length, ...(conjuntos.length === 0 ? { aviso: "Nenhum menu fixo configurado." } : {}) });
@@ -195,20 +195,20 @@ export function registrarConfiguracaoDm(server: McpServer, ctx: Contexto): void 
         por_idioma: z.array(z.strictObject({ locale: LOCALE, itens: z.array(ItemDoMenuSchema) })).optional().describe("Opcional: um menu por idioma"),
       }),
     },
-    async ({ itens, por_idioma }, _mcp, escrever) => {
+    async ({ itens, por_idioma }, _mcp, escrever, ctx) => {
       const conjuntos = conferirMenu(itens, por_idioma);
       const corpo: CorpoDeConfiguracao = { metodo: "POST", caminho: PERFIL, mensagem: corpoDoMenu(conjuntos) };
       const total = conjuntos.reduce((s, c) => s + c.itens.length, 0);
       const longo = conjuntos.some((c) => c.itens.length > ITENS_RECOMENDADOS_NO_MENU);
       const previa = (): Previa => ({
-        titulo: `Definir o menu fixo em nome de ${conta()}`,
-        conta: conta(),
+        titulo: `Definir o menu fixo em nome de ${conta(ctx)}`,
+        conta: conta(ctx),
         alvo: "menu fixo da conversa",
         detalhes: conjuntos.flatMap((c) => [`${rotuloDoIdioma(c.locale)}:`, ...linhasDoMenu(c.itens)]),
         registro: `definiu o menu fixo com ${total} ${total === 1 ? "item" : "itens"} em ${conjuntos.length} ${conjuntos.length === 1 ? "idioma" : "idiomas"}`,
         botao: "Definir",
         formulario: {
-          blocos: [[`Trocar o menu fixo da conversa de ${conta()} por:`], ...conjuntos.map((c) => [...(conjuntos.length > 1 ? [`${rotuloDoIdioma(c.locale)}:`] : []), ...linhasDoMenu(c.itens)])],
+          blocos: [[`Trocar o menu fixo da conversa de ${conta(ctx)} por:`], ...conjuntos.map((c) => [...(conjuntos.length > 1 ? [`${rotuloDoIdioma(c.locale)}:`] : []), ...linhasDoMenu(c.itens)])],
           avisos: ["Substitui o menu que está no ar hoje.", ...(longo ? [`Mais de ${ITENS_RECOMENDADOS_NO_MENU} itens: a Meta recomenda até ${ITENS_RECOMENDADOS_NO_MENU}.`] : [])],
           campo: "Definir menu fixo",
         },
@@ -228,17 +228,17 @@ export function registrarConfiguracaoDm(server: McpServer, ctx: Contexto): void 
         'Pede o sim do dono da conta no formulário do app (a caixa começa desmarcada) e SÓ apaga depois dele. Só existe na aba Code: na conversa comum não aparece e responde "Bloqueado".',
       inputSchema: z.strictObject({}),
     },
-    async (_args, _mcp, escrever) => {
+    async (_args, _mcp, escrever, ctx) => {
       const corpo: CorpoDeConfiguracao = { metodo: "DELETE", caminho: PERFIL, mensagem: corpoDeApagar("persistent_menu") };
       const previa = (): Previa => ({
-        titulo: `Apagar o menu fixo em nome de ${conta()}`,
-        conta: conta(),
+        titulo: `Apagar o menu fixo em nome de ${conta(ctx)}`,
+        conta: conta(ctx),
         alvo: "menu fixo da conversa",
         registro: "apagou o menu fixo",
         detalhes: ["Ação sem volta: o menu atual some."],
         botao: "Apagar",
         irreversivel: true,
-        formulario: { blocos: [[`Apagar o menu fixo da conversa de ${conta()}.`, "Apagar não tem volta."]], campo: "Apagar menu fixo" },
+        formulario: { blocos: [[`Apagar o menu fixo da conversa de ${conta(ctx)}.`, "Apagar não tem volta."]], campo: "Apagar menu fixo" },
       });
       return escrever("ig_apagar_menu", corpo, previa, (c) => enviar(ctx, c));
     },
@@ -258,7 +258,7 @@ export function registrarConfiguracaoDm(server: McpServer, ctx: Contexto): void 
         limite: z.number().int().min(1).max(100).optional().describe("Opcional: quantas mensagens trazer"),
       }),
     },
-    async ({ flow_id, limite }, mcp) => {
+    async ({ flow_id, limite }, mcp, ctx) => {
       const r = await ctx.graph.get<unknown>(FLUXOS, { flow_id, limit: limite }, { signal: mcp.mcpReq.signal });
       const fluxos = lerFluxos(r);
       return respostaJson({ fluxos, total: fluxos.length, ...(fluxos.length === 0 ? { aviso: "Nenhuma mensagem de boas-vindas." } : {}) });
@@ -282,19 +282,19 @@ export function registrarConfiguracaoDm(server: McpServer, ctx: Contexto): void 
         respostas_rapidas: RespostasRapidasSchema.describe(DESCRICAO_DAS_RESPOSTAS_RAPIDAS),
       }),
     },
-    async (args, _mcp, escrever) => {
+    async (args, _mcp, escrever, ctx) => {
       const b = conferirBoasVindas(args);
       const corpo: CorpoDeConfiguracao = { metodo: "POST", caminho: FLUXOS, mensagem: corpoDeCriarBoasVindas(b) };
       const previa = (): Previa => ({
-        titulo: `Criar a mensagem de boas-vindas ${entreAspas(b.nome, 60)} em nome de ${conta()}`,
-        conta: conta(),
+        titulo: `Criar a mensagem de boas-vindas ${entreAspas(b.nome, 60)} em nome de ${conta(ctx)}`,
+        conta: conta(ctx),
         alvo: "mensagem de boas-vindas para anúncios",
         texto: b.texto,
         detalhes: linhasDasRespostasRapidas(b.respostas_rapidas),
         registro: `criou a mensagem de boas-vindas ${entreAspas(b.nome, 60)}`,
         botao: "Criar",
         formulario: {
-          blocos: [[`Criar a mensagem de boas-vindas ${entreAspas(b.nome, 60)} de ${conta()}:`], linhasDaMensagem(b.texto, b.respostas_rapidas)],
+          blocos: [[`Criar a mensagem de boas-vindas ${entreAspas(b.nome, 60)} de ${conta(ctx)}:`], linhasDaMensagem(b.texto, b.respostas_rapidas)],
           avisos: [AVISO_DE_ANUNCIO],
           campo: "Criar boas-vindas",
         },
@@ -304,7 +304,7 @@ export function registrarConfiguracaoDm(server: McpServer, ctx: Contexto): void 
   );
 
   /** Lê a mensagem pelo id: o nome e se está num anúncio. Sem achar, recusa antes do formulário. */
-  async function acharFluxo(flowId: string, signal: AbortSignal) {
+  async function acharFluxo(ctx: Contexto, flowId: string, signal: AbortSignal) {
     const r = await ctx.graph.get<unknown>(FLUXOS, { flow_id: flowId }, { signal });
     const achado = lerFluxos(r).find((f) => f.id === flowId) ?? lerFluxos(r)[0];
     if (!achado) throw new Error(`Não achei a mensagem de boas-vindas ${flowId}. Veja os ids em ig_listar_boas_vindas. Nada foi enviado.`);
@@ -327,22 +327,22 @@ export function registrarConfiguracaoDm(server: McpServer, ctx: Contexto): void 
         respostas_rapidas: RespostasRapidasSchema.optional().describe(`${DESCRICAO_DAS_RESPOSTAS_RAPIDAS}. As novas respostas (junto com \`texto\`)`),
       }),
     },
-    async ({ flow_id, ...args }, mcp, escrever) => {
+    async ({ flow_id, ...args }, mcp, escrever, ctx) => {
       const e = conferirEdicaoDeBoasVindas(args);
-      const fluxo = await acharFluxo(flow_id, mcp.mcpReq.signal);
+      const fluxo = await acharFluxo(ctx, flow_id, mcp.mcpReq.signal);
       if (fluxo.usado_em_anuncio === true) throw new Error(`A mensagem ${entreAspas(fluxo.nome ?? flow_id, 60)} está ligada a um anúncio e a Meta não deixa editar. Crie outra com ig_criar_boas_vindas ou tire-a do anúncio. Nada foi enviado.`);
       const corpo: CorpoDeConfiguracao = { metodo: "POST", caminho: FLUXOS, query: { flow_id }, mensagem: corpoDeEditarBoasVindas(e) };
       const nomeAtual = entreAspas(fluxo.nome ?? flow_id, 60);
       const previa = (): Previa => ({
-        titulo: `Editar a mensagem de boas-vindas ${nomeAtual} em nome de ${conta()}`,
-        conta: conta(),
+        titulo: `Editar a mensagem de boas-vindas ${nomeAtual} em nome de ${conta(ctx)}`,
+        conta: conta(ctx),
         alvo: "mensagem de boas-vindas para anúncios",
         ...(e.texto !== undefined ? { texto: e.texto } : {}),
         detalhes: [...(e.nome !== undefined ? [`Novo nome: ${e.nome}`] : []), ...(e.respostas_rapidas ? linhasDasRespostasRapidas(e.respostas_rapidas) : [])],
         registro: `editou a mensagem de boas-vindas ${nomeAtual}`,
         botao: "Editar",
         formulario: {
-          blocos: [[`Editar a mensagem de boas-vindas ${nomeAtual} de ${conta()}:`], [...(e.nome !== undefined ? [`Novo nome: ${e.nome}`] : []), ...(e.texto !== undefined && e.respostas_rapidas ? linhasDaMensagem(e.texto, e.respostas_rapidas) : [])]],
+          blocos: [[`Editar a mensagem de boas-vindas ${nomeAtual} de ${conta(ctx)}:`], [...(e.nome !== undefined ? [`Novo nome: ${e.nome}`] : []), ...(e.texto !== undefined && e.respostas_rapidas ? linhasDaMensagem(e.texto, e.respostas_rapidas) : [])]],
           avisos: [AVISO_DE_ANUNCIO],
           campo: "Editar boas-vindas",
         },
@@ -362,20 +362,20 @@ export function registrarConfiguracaoDm(server: McpServer, ctx: Contexto): void 
         'Pede o sim do dono da conta no formulário do app (a caixa começa desmarcada) e SÓ apaga depois dele. Só existe na aba Code: na conversa comum não aparece e responde "Bloqueado".',
       inputSchema: z.strictObject({ flow_id: IdSchema.describe("O id da mensagem (de ig_listar_boas_vindas)") }),
     },
-    async ({ flow_id }, mcp, escrever) => {
-      const fluxo = await acharFluxo(flow_id, mcp.mcpReq.signal);
+    async ({ flow_id }, mcp, escrever, ctx) => {
+      const fluxo = await acharFluxo(ctx, flow_id, mcp.mcpReq.signal);
       const nome = entreAspas(fluxo.nome ?? flow_id, 60);
       if (fluxo.usado_em_anuncio === true) throw new Error(`A mensagem ${nome} está ligada a um anúncio e a Meta não deixa apagar. Tire-a do anúncio primeiro. Nada foi enviado.`);
       const corpo: CorpoDeConfiguracao = { metodo: "DELETE", caminho: FLUXOS, query: { flow_id }, mensagem: {} };
       const previa = (): Previa => ({
-        titulo: `Apagar a mensagem de boas-vindas ${nome} em nome de ${conta()}`,
-        conta: conta(),
+        titulo: `Apagar a mensagem de boas-vindas ${nome} em nome de ${conta(ctx)}`,
+        conta: conta(ctx),
         alvo: "mensagem de boas-vindas para anúncios",
         registro: `apagou a mensagem de boas-vindas ${nome}`,
         detalhes: ["Ação sem volta: a mensagem some."],
         botao: "Apagar",
         irreversivel: true,
-        formulario: { blocos: [[`Apagar a mensagem de boas-vindas ${nome} de ${conta()}.`, "Apagar não tem volta."]], campo: "Apagar boas-vindas" },
+        formulario: { blocos: [[`Apagar a mensagem de boas-vindas ${nome} de ${conta(ctx)}.`, "Apagar não tem volta."]], campo: "Apagar boas-vindas" },
       });
       return escrever("ig_apagar_boas_vindas", corpo, previa, (c) => enviar(ctx, c));
     },

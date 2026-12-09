@@ -165,10 +165,10 @@ describe("0.8.1: IG ID do campo no arquivo de configuração", () => {
     assert.equal(lerConfig({}, lerContaSalva(caminho)).contaId, ID);
   });
 
-  it("o ID do ambiente vence o do arquivo; sem nenhum dos dois, o erro de sempre", () => {
+  it("o ID do ambiente vence o do arquivo; sem nenhum dos dois, não há conta preferida (0.10.0: as contas vêm do token)", () => {
     assert.equal(lerConfig({ IG_ACCOUNT_ID: "123" }, ID).contaId, "123");
-    assert.throws(() => lerConfig({}, null), /IG_ACCOUNT_ID não configurado/);
-    assert.throws(() => lerConfig({ IG_ACCOUNT_ID: "${user_config.IG_ACCOUNT_ID}" }, null), /IG_ACCOUNT_ID não configurado/);
+    assert.equal(lerConfig({}, null).contaId, "");
+    assert.equal(lerConfig({ IG_ACCOUNT_ID: "${user_config.IG_ACCOUNT_ID}" }, null).contaId, "");
   });
 
   it("arquivo ausente, quebrado ou com ID que não é número vale como ausente; só regrava se mudou", () => {

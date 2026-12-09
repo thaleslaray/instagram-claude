@@ -14,9 +14,9 @@ describe("config", () => {
     assert.equal(VERSAO_PADRAO, "v27.0");
   });
 
-  it("IG_ACCOUNT_ID é obrigatório e só números", () => {
-    assert.throws(() => lerConfig({}), ErroConfig);
-    assert.throws(() => lerConfig({ IG_ACCOUNT_ID: "  " }), /IG_ACCOUNT_ID não configurado/);
+  it("IG_ACCOUNT_ID é opcional (0.10.0: as contas vêm do token) e, se vier, só números", () => {
+    assert.equal(lerConfig({}).contaId, "");
+    assert.equal(lerConfig({ IG_ACCOUNT_ID: "  " }).contaId, "");
     assert.throws(() => lerConfig({ IG_ACCOUNT_ID: "me" }), /só números/);
   });
 

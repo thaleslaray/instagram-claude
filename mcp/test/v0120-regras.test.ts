@@ -499,7 +499,7 @@ describe("0.12.0: as ferramentas das regras (Worker de verdade em memória)", ()
       }
       for (const n of ["ig_criar_regra", "ig_editar_regra", "ig_apagar_regra", "ig_pausar_regras", "ig_enviar_token_ao_webhook"]) assert.equal(tools.find((x) => x.name === n)!.annotations?.readOnlyHint, false, n);
       assert.equal(tools.find((x) => x.name === "ig_apagar_regra")!.annotations?.destructiveHint, true);
-      assert.match(INSTRUCOES, /RESPOSTAS AUTOMÁTICAS \(0\.12\.0\)/);
+      assert.match(INSTRUCOES, /RESPOSTAS AUTOMÁTICAS:/);
       assert.match(INSTRUCOES, /"para o robô".*ig_pausar_regras com pausar true NA HORA/);
       assert.match(INSTRUCOES, /respondido_por_regra/);
     });

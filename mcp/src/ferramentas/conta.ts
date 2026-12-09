@@ -3,7 +3,10 @@
 import type { McpServer } from "@modelcontextprotocol/server";
 import * as z from "zod/v4";
 import type { Contexto } from "../contexto.ts";
-import { registrarLeitura, respostaJson } from "../respostas.ts";
+import { mensagemSemToken } from "../cofre.ts";
+import { LISTA_LONGA_DE_CONTAS, listaDeContas } from "../contas.ts";
+import { registrarLeitura, respostaErro, respostaJson } from "../respostas.ts";
+import { limpar } from "../segredos.ts";
 
 export const CAMPOS_CONTA = [
   "id",
@@ -33,7 +36,7 @@ export const ContaSchema = z.object({
 
 export type Conta = z.infer<typeof ContaSchema>;
 
-export function registrarConta(server: McpServer, ctx: Contexto): void {
+export function registrarConta(server: McpServer, base: Contexto): void {
   registrarLeitura(
     server,
     "ig_conta",
@@ -46,11 +49,76 @@ export function registrarConta(server: McpServer, ctx: Contexto): void {
       inputSchema: z.strictObject({}),
       outputSchema: ContaSchema,
     },
-    async (_args, mcp) => {
+    async (_args, mcp, ctx) => {
       const { dados, aviso } = await ctx.graph.getComReserva<Record<string, unknown>>(ctx.config.contaId, CAMPOS_CONTA, {}, { signal: mcp.mcpReq.signal });
       const conta = ContaSchema.parse({ ...dados, ...(aviso ? { aviso } : {}) });
       ctx.conta.arroba = conta.username;
       return respostaJson(conta);
+    },
+  );
+
+  // ---- ig_contas (0.10.0) ----
+  registrarLeitura(
+    server,
+    "ig_contas",
+    {
+      title: "Contas do Instagram conectadas",
+      description:
+        "Lista as contas profissionais do Instagram que este conector alcança, com @, ID, seguidores, número de publicações e de qual token cada uma vem (\"token 1\", \"token 2\"), e embaixo os tokens que falharam (vencido, revogado) e as contas que aparecem em dois tokens. " +
+        "Quando há mais de uma conta, TODA outra ferramenta pede o parâmetro `conta` (o @, com ou sem \"@\", ou o ID): use esta para saber quais existem. Esta é a única que não pede `conta`. " +
+        'Exemplos: "quais contas eu tenho conectadas?", "qual o ID da conta @fulano?".',
+      inputSchema: z.strictObject({}),
+      outputSchema: z.object({
+        contas: z.array(
+          z.object({
+            arroba: z.string().nullable().describe("@ da conta, sem a arroba"),
+            id: z.string(),
+            seguidores: z.number().int().optional(),
+            midias: z.number().int().optional(),
+            token: z.string().describe('De qual token vem: "token 1", "token 2"... (a posição na lista do campo da extensão)'),
+            erro: z.string().optional().describe("Só quando a leitura desta conta falhou"),
+          }),
+        ),
+        tokens_fora: z.array(z.object({ token: z.string(), usuario: z.string().nullable(), motivo: z.string() })),
+        repetidas: z.array(z.object({ conta: z.string(), valeu: z.string(), ignorado: z.string() })),
+        aviso: z.string().optional(),
+        frase: z.string(),
+      }),
+    },
+    async (_args, mcp) => {
+      const registro = base.contas;
+      await registro.esperar();
+      if (registro.contas.length === 0 && registro.tokens.length === 0) return respostaErro(mensagemSemToken());
+      const lidas = [] as Array<{ arroba: string | null; id: string; seguidores?: number; midias?: number; token: string; erro?: string }>;
+      for (const c of registro.contas) {
+        const token = `token ${c.indiceDoToken + 1}`;
+        try {
+          await base.espacador.esperar(mcp.mcpReq.signal);
+          const d = await c.graph.get<{ username?: unknown; followers_count?: unknown; media_count?: unknown }>(c.id, { fields: "id,username,followers_count,media_count" }, { signal: mcp.mcpReq.signal });
+          if (typeof d.username === "string" && d.username !== "") c.conta.arroba = d.username;
+          lidas.push({
+            arroba: c.conta.arroba,
+            id: c.id,
+            ...(typeof d.followers_count === "number" ? { seguidores: d.followers_count } : {}),
+            ...(typeof d.media_count === "number" ? { midias: d.media_count } : {}),
+            token,
+          });
+        } catch (erro) {
+          lidas.push({ arroba: c.conta.arroba, id: c.id, token, erro: limpar(erro instanceof Error ? erro.message : String(erro)) });
+        }
+      }
+      const tokensFora = registro.tokens.filter((t) => !t.ok).map((t) => ({ token: `token ${t.posicao}`, usuario: t.usuario, motivo: t.motivo ?? "falhou" }));
+      const repetidas = registro.repetidas.map((r) => ({ conta: r.arroba ? `@${r.arroba}` : r.id, valeu: `token ${r.token_mantido}`, ignorado: `token ${r.token_ignorado}` }));
+      const aviso = lidas.length > LISTA_LONGA_DE_CONTAS ? `A lista está longa (${lidas.length} contas). Para achar uma, procure pelo @ aqui.` : undefined;
+      const linhas = lidas.map((c) => `${c.arroba ? `@${c.arroba}` : c.id} (${c.id}${c.seguidores !== undefined ? `, ${c.seguidores.toLocaleString("pt-BR")} seguidores` : ""}${c.midias !== undefined ? `, ${c.midias.toLocaleString("pt-BR")} publicações` : ""}, ${c.token})${c.erro ? ` não li: ${c.erro}` : ""}`);
+      const frase = [
+        lidas.length === 0 ? "Nenhuma conta disponível." : `${lidas.length === 1 ? "1 conta conectada" : `${lidas.length} contas conectadas`}: ${listaDeContas(registro.contas)}.`,
+        ...linhas.map((l) => `- ${l}`),
+        ...tokensFora.map((t) => `${t.token}${t.usuario ? ` (${t.usuario})` : ""} ficou fora: ${t.motivo}`),
+        ...repetidas.map((r) => `${r.conta} aparece em dois tokens: valeu o ${r.valeu}, o ${r.ignorado} foi deixado de lado.`),
+        ...(aviso ? [aviso] : []),
+      ].join("\n");
+      return respostaJson({ contas: lidas, tokens_fora: tokensFora, repetidas, ...(aviso ? { aviso } : {}), frase });
     },
   );
 }

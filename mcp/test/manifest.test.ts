@@ -6,12 +6,13 @@ import { conectarCliente, montar } from "./ajuda.ts";
 const manifesto = JSON.parse(readFileSync(new URL("../mcpb/manifest.json", import.meta.url), "utf8"));
 
 describe("mcpb/manifest.json", () => {
-  it("obrigatórios só o token (campo seguro) e o ID; a chave pública do Uploadcare vem depois, opcional e sem ser segredo", () => {
+  it("obrigatório só o token (campo seguro, um ou mais); o ID é opcional; a chave pública do Uploadcare vem depois, opcional e sem ser segredo", () => {
     const uc = manifesto.user_config;
     assert.deepEqual(Object.keys(uc), ["IG_TOKEN", "IG_ACCOUNT_ID", "IG_UPLOADCARE_PUBLIC_KEY", "IG_WEBHOOK_URL", "IG_WEBHOOK_TOKEN", "IG_WEBHOOK_ADMIN_SECRET"]);
     assert.equal(uc.IG_TOKEN.sensitive, true);
     assert.equal(uc.IG_TOKEN.required, true);
-    assert.equal(uc.IG_ACCOUNT_ID.required, true);
+    assert.equal(uc.IG_ACCOUNT_ID.required, false, "0.10.0: o IG ID é opcional (só põe a conta em primeiro)");
+    assert.equal(uc.IG_TOKEN.title, "Token do Instagram (um ou mais)");
     assert.notEqual(uc.IG_ACCOUNT_ID.sensitive, true);
     const chave = uc.IG_UPLOADCARE_PUBLIC_KEY;
     assert.equal(chave.required, false);

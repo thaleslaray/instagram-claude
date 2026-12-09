@@ -472,7 +472,9 @@ describe("0.8.0: um sim só, para tudo", () => {
             }),
         ),
       );
-      const arquivo = JSON.parse(readFileSync(m.caminhoAutorizacao, "utf8")) as { respondidas: Array<{ id: string }>; fim?: string };
+      const gravado = JSON.parse(readFileSync(m.caminhoAutorizacao, "utf8")) as { contas: Record<string, { respondidas: Array<{ id: string }> }>; fim?: string };
+      // 0.10.0: o arquivo é da versão 2, com o que cada conta respondeu.
+      const arquivo = { respondidas: gravado.contas[IG]!.respondidas, fim: gravado.fim };
       assert.equal(saidas.reduce((soma, x) => soma + x.ok, 0), 25, "a soma do que cada processo conseguiu é o limite");
       assert.equal(arquivo.respondidas.length, 25);
       assert.equal(new Set(arquivo.respondidas.map((r) => r.id)).size, 25, "ninguém respondido duas vezes");

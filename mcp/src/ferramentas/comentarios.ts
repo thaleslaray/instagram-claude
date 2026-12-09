@@ -116,7 +116,7 @@ type CorpoDeRespostaPrivada = { caminho: string; mensagem: { recipient: { commen
  * que existe, não oculto, e a prévia. Não envia nada.
  */
 export async function prepararRespostaDeComentario(ctx: Contexto, { comentario_id, texto: textoDoItem }: { comentario_id: string; texto?: string }, signal?: AbortSignal, jaLido?: ComentarioCru, opcoes: { modelo?: string } = {}): Promise<Preparo<CorpoDeResposta>> {
-  const conta = () => nomeDaConta(ctx);
+  const conta = (ctx: Contexto) => nomeDaConta(ctx);
   const modelo = opcoes.modelo;
   // 0.8.3: com `modelo` (mensagem igual para todos) o texto sai depois de ler quem comentou; sem ele, é o do item, conferido já.
   if (modelo === undefined) conferirTextoDeComentario(textoDoItem ?? "");
@@ -139,8 +139,8 @@ export async function prepararRespostaDeComentario(ctx: Contexto, { comentario_i
     corpo,
     pessoa: { usuario, nome: null },
     previa: (c): Previa => ({
-      titulo: `Responder comentário em nome de ${conta()}`,
-      conta: conta(),
+      titulo: `Responder comentário em nome de ${conta(ctx)}`,
+      conta: conta(ctx),
       alvo: `comentário ${comentario_id}`,
       texto: c.mensagem.message,
       conteudo_de_terceiros: doOriginal(original),
@@ -172,7 +172,7 @@ export async function prepararRespostaNoPrivado(
   signal?: AbortSignal,
   opcoes: { modelo?: string; semArrobaNoComeco?: boolean; /** 0.9.0: o envio autorizado já tem o comentário (da listagem ou de uma leitura): não lê de novo. */ jaLido?: ComentarioCru; /** 0.9.0: botões OU cartão, já conferidos (`conferirEnfeites`). */ enfeites?: Enfeites } = {},
 ): Promise<Preparo<CorpoDeRespostaPrivada>> {
-  const conta = () => nomeDaConta(ctx);
+  const conta = (ctx: Contexto) => nomeDaConta(ctx);
   const modelo = opcoes.modelo;
   const enfeites = opcoes.enfeites ?? {};
   const comBotoes = enfeites.botoes !== undefined;
@@ -215,8 +215,8 @@ export async function prepararRespostaNoPrivado(
     corpo,
     pessoa: { usuario, nome: null },
     previa: (c): Previa => ({
-      titulo: `Responder no privado em nome de ${conta()}`,
-      conta: conta(),
+      titulo: `Responder no privado em nome de ${conta(ctx)}`,
+      conta: conta(ctx),
       alvo: `autor do comentário ${comentario_id}`,
       ...(comCartao ? {} : { texto: textoDaMensagem(c.mensagem.message) }),
       conteudo_de_terceiros: doOriginal(original),
@@ -483,7 +483,17 @@ export async function enviarPrivadoAutorizado(ctx: Contexto, autorizacao: Retrat
 /** Garante que o @ da conta é conhecido (a conferência da partida pode ter falhado). Devolve se o @ é conhecido. */
 export async function conferirArrobaDaConta(ctx: Contexto): Promise<boolean> {
   if (ctx.conta.arroba) return true;
-  await partida(ctx, () => {});
+  if (ctx.contas.sintetico) {
+    await partida(ctx, () => {});
+  } else {
+    // 0.10.0: com a descoberta, o @ vem de `assigned_instagram_accounts`; se a Meta não o deu, lê o perfil desta conta.
+    try {
+      const c = await ctx.graph.get<{ username?: unknown }>(ctx.config.contaId, { fields: "username" });
+      if (typeof c.username === "string" && c.username !== "") ctx.conta.arroba = c.username;
+    } catch {
+      // sem o @, quem chamou recusa com a própria frase
+    }
+  }
   return ctx.conta.arroba !== null;
 }
 
@@ -494,9 +504,9 @@ export class LimiteDePrivadosPorHora extends Error {
   }
 }
 
-export function registrarComentarios(server: McpServer, ctx: Contexto): void {
-  const conta = () => nomeDaConta(ctx);
-  const lerComentario = (id: string, campos: string, signal?: AbortSignal) => lerComentarioDe(ctx, id, campos, signal);
+export function registrarComentarios(server: McpServer, _base: Contexto): void {
+  const conta = (ctx: Contexto) => nomeDaConta(ctx);
+  const lerComentario = (ctx: Contexto, id: string, campos: string, signal?: AbortSignal) => lerComentarioDe(ctx, id, campos, signal);
 
   // ---------- leitura ----------
   registrarLeitura(
@@ -518,7 +528,7 @@ export function registrarComentarios(server: McpServer, ctx: Contexto): void {
         proximo: z.string().nullable(),
       }),
     },
-    async (args, mcp) => {
+    async (args, mcp, ctx) => {
       const { dados } = await paginaNoTeto(
         args.limite,
         (limite) => ctx.graph.pagina<ComentarioCru>(`${args.midia_id}/comments`, { fields: CAMPOS_LISTA_COMENTARIOS }, limite, args.depois ?? null, { signal: mcp.mcpReq.signal }),
@@ -546,7 +556,7 @@ export function registrarComentarios(server: McpServer, ctx: Contexto): void {
       inputSchema: z.strictObject({ comentario_id: IdSchema.describe("ID do comentário") }),
       outputSchema: ComentarioSchema,
     },
-    async (args, mcp) => respostaJson(formatar(await lerComentario(args.comentario_id, CAMPOS_COMENTARIO, mcp.mcpReq.signal))),
+    async (args, mcp, ctx) => respostaJson(formatar(await lerComentario(ctx, args.comentario_id, CAMPOS_COMENTARIO, mcp.mcpReq.signal))),
   );
 
   registrarLeitura(
@@ -563,7 +573,7 @@ export function registrarComentarios(server: McpServer, ctx: Contexto): void {
       }),
       outputSchema: z.object({ respostas: z.array(ComentarioSchema), proximo: z.string().nullable() }),
     },
-    async (args, mcp) => {
+    async (args, mcp, ctx) => {
       const { dados } = await paginaNoTeto(
         args.limite,
         (limite) => ctx.graph.pagina<ComentarioCru>(`${args.comentario_id}/replies`, { fields: CAMPOS_RESPOSTAS }, limite, args.depois ?? null, { signal: mcp.mcpReq.signal }),
@@ -591,7 +601,7 @@ export function registrarComentarios(server: McpServer, ctx: Contexto): void {
         respostas_rapidas: z.unknown().optional().describe("NÃO aceito aqui: resposta pública não tem resposta rápida (só DM e privado)"),
       }),
     },
-    async ({ botoes, cartao, respostas_rapidas, ...args }, mcp, escrever) => {
+    async ({ botoes, cartao, respostas_rapidas, ...args }, mcp, escrever, ctx) => {
       recusarEnfeitesEmComentario({ botoes, cartao, respostas_rapidas });
       const p = await prepararRespostaDeComentario(ctx, args, mcp.mcpReq.signal);
       return escrever("ig_responder_comentario", p.corpo, p.previa, p.enviar, p.edicao);
@@ -609,14 +619,14 @@ export function registrarComentarios(server: McpServer, ctx: Contexto): void {
         "Se os comentários do post estiverem desligados, a Meta recusa e o erro vem traduzido.",
       inputSchema: z.strictObject({ midia_id: IdSchema.describe("ID da mídia"), texto: TextoDeComentarioSchema.describe("Texto do comentário (até 2.200 caracteres)") }),
     },
-    async ({ midia_id, texto }, mcp, escrever) => {
+    async ({ midia_id, texto }, mcp, escrever, ctx) => {
       conferirTextoDeComentario(texto);
       // A mídia precisa existir: se a Meta disser que não, o erro traduzido sobe e nenhum pedido é aberto.
       const midia = await ctx.graph.get<{ id?: string; caption?: string }>(midia_id, { fields: "id,caption" }, { signal: mcp.mcpReq.signal });
       const corpo = { caminho: `${midia_id}/comments`, mensagem: { message: texto } };
       const previa = (c: typeof corpo): Previa => ({
-        titulo: `Comentar em post em nome de ${conta()}`,
-        conta: conta(),
+        titulo: `Comentar em post em nome de ${conta(ctx)}`,
+        conta: conta(ctx),
         alvo: `mídia ${midia_id}`,
         texto: c.mensagem.message,
         botao: "Enviar",
@@ -658,7 +668,7 @@ export function registrarComentarios(server: McpServer, ctx: Contexto): void {
         respostas_rapidas: RespostasRapidasSchema.optional().describe(DESCRICAO_DAS_RESPOSTAS_RAPIDAS),
       }),
     },
-    async ({ botoes, cartao, respostas_rapidas, ...args }, mcp, escrever) => {
+    async ({ botoes, cartao, respostas_rapidas, ...args }, mcp, escrever, ctx) => {
       const enfeites = conferirEnfeites({ botoes, cartao, respostas_rapidas });
       if (enfeites.cartao === undefined && args.texto === undefined) throw new Error("Falta o `texto` da DM (ou mande um `cartao`).");
       const p = await prepararRespostaNoPrivado(ctx, args, mcp.mcpReq.signal, { enfeites });
@@ -678,12 +688,12 @@ export function registrarComentarios(server: McpServer, ctx: Contexto): void {
         "Para só tirar da vista, prefira ig_esconder_comentario, que dá para desfazer.",
       inputSchema: z.strictObject({ comentario_id: IdSchema.describe("ID do comentário") }),
     },
-    async ({ comentario_id }, mcp, escrever) => {
-      const original = await lerComentario(comentario_id, CAMPOS_COMENTARIO, mcp.mcpReq.signal);
+    async ({ comentario_id }, mcp, escrever, ctx) => {
+      const original = await lerComentario(ctx, comentario_id, CAMPOS_COMENTARIO, mcp.mcpReq.signal);
       const corpo = { caminho: comentario_id };
       const previa = (): Previa => ({
-        titulo: `Apagar comentário em nome de ${conta()}`,
-        conta: conta(),
+        titulo: `Apagar comentário em nome de ${conta(ctx)}`,
+        conta: conta(ctx),
         alvo: `comentário ${comentario_id}`,
         // O comentário é de outra pessoa: não é "texto enviado", então vai em conteudo_de_terceiros.
         conteudo_de_terceiros: doOriginal(original),
@@ -703,6 +713,7 @@ export function registrarComentarios(server: McpServer, ctx: Contexto): void {
   // ---------- escritas sem prévia (dá para desfazer) ----------
   /** Lê o estado, muda direto, e grava o estado anterior e o novo. Não cria pedido de confirmação. */
   async function mudarComRegistro(
+    ctx: Contexto,
     ferramenta: string,
     alvo: string,
     campo: "hidden" | "is_comment_enabled",
@@ -746,8 +757,8 @@ export function registrarComentarios(server: McpServer, ctx: Contexto): void {
       inputSchema: z.strictObject({ comentario_id: IdSchema.describe("ID do comentário"), esconder: z.boolean().describe("true esconde, false mostra") }),
       outputSchema: SaidaDeEstado,
     },
-    async ({ comentario_id, esconder }, mcp) =>
-      mudarComRegistro("ig_esconder_comentario", comentario_id, "hidden", esconder, `ig_esconder_comentario com esconder: ${!esconder}`, () => ctx.graph.post(comentario_id, undefined, { hide: esconder }, { signal: mcp.mcpReq.signal }), mcp.mcpReq.signal),
+    async ({ comentario_id, esconder }, mcp, ctx) =>
+      mudarComRegistro(ctx, "ig_esconder_comentario", comentario_id, "hidden", esconder, `ig_esconder_comentario com esconder: ${!esconder}`, () => ctx.graph.post(comentario_id, undefined, { hide: esconder }, { signal: mcp.mcpReq.signal }), mcp.mcpReq.signal),
   );
 
   registrarEscritaDireta(
@@ -762,7 +773,7 @@ export function registrarComentarios(server: McpServer, ctx: Contexto): void {
       inputSchema: z.strictObject({ midia_id: IdSchema.describe("ID da mídia"), ligado: z.boolean().describe("true liga, false desliga") }),
       outputSchema: SaidaDeEstado,
     },
-    async ({ midia_id, ligado }, mcp) =>
-      mudarComRegistro("ig_ligar_comentarios", midia_id, "is_comment_enabled", ligado, `ig_ligar_comentarios com ligado: ${!ligado}`, () => ctx.graph.post(midia_id, undefined, { comment_enabled: ligado }, { signal: mcp.mcpReq.signal }), mcp.mcpReq.signal),
+    async ({ midia_id, ligado }, mcp, ctx) =>
+      mudarComRegistro(ctx, "ig_ligar_comentarios", midia_id, "is_comment_enabled", ligado, `ig_ligar_comentarios com ligado: ${!ligado}`, () => ctx.graph.post(midia_id, undefined, { comment_enabled: ligado }, { signal: mcp.mcpReq.signal }), mcp.mcpReq.signal),
   );
 }

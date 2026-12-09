@@ -29,6 +29,13 @@ export async function rodarDoctor(entrada: EntradaDoctor): Promise<number> {
   if (estado.permissoes) {
     linha("concedidas" in estado.permissoes, "concedidas" in estado.permissoes ? `permissões: ${estado.permissoes.concedidas.join(", ") || "(nenhuma)"}` : `permissões: ${estado.permissoes.erro}`);
   }
+  // 0.10.0: com mais de um token ou mais de uma conta, uma linha por token (sem o valor): o nome do usuário do sistema e as contas dele.
+  if (estado.tokens.length > 1 || (estado.tokens[0]?.contas.length ?? 0) > 1) {
+    for (const t of estado.tokens) {
+      const nome = `${t.token}${t.usuario ? ` (${t.usuario})` : ""}`;
+      linha(t.ok, t.ok ? `${nome}: ${t.contas.length === 1 ? "1 conta" : `${t.contas.length} contas`}: ${t.contas.map((c) => (c.username ? `@${c.username}` : c.id)).join(", ") || "(nenhuma)"}` : `${nome}: ${t.motivo ?? "falhou"}`);
+    }
+  }
   escrever(`INFO   Graph ${estado.graph_versao}, perfil ${estado.perfil}${estado.grupos_so_leitura.length ? `, só leitura em ${estado.grupos_so_leitura.join(", ")}` : ""}`);
 
   if (entrada.uploadcare) escrever("INFO   Uploadcare: chave pública configurada (foto do computador liberada)");

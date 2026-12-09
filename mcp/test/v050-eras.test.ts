@@ -16,7 +16,7 @@ import { servirAsDuasEras } from "../src/config.ts";
 import { esquecerSegredos } from "../src/segredos.ts";
 import { montar, type Montagem } from "./ajuda.ts";
 import { CAPACIDADE_DE_FORMULARIO, chamar, conectarComFormulario, formularioDe, textoDe, voltar, aceitar, type FormularioPedido, type OpcoesClienteComFormulario } from "./formulario-ajuda.ts";
-import { CONTA_TESTE } from "./graph-falsa.ts";
+import { CONTA_TESTE, rotasDeDescoberta } from "./graph-falsa.ts";
 import { JanelaFalsa } from "./janela-falsa.ts";
 
 const IG = CONTA_TESTE.id;
@@ -153,6 +153,8 @@ describe("o servidor de verdade (stdio, Graph falsa em 127.0.0.1)", () => {
     esquecerSegredos();
     m = await montar();
     rotasDeDm(m);
+    // 0.10.0: o servidor de verdade descobre as contas do token na partida.
+    rotasDeDescoberta(m.graphFalsa, { "token-de-teste-MARCADO-9f3a1c": { contas: [{ id: IG, username: CONTA_TESTE.username }] } });
   });
   afterEach(async () => {
     for (const f of limpar.splice(0).reverse()) await f();

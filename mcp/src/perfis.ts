@@ -21,6 +21,8 @@ export type Perfil = (typeof PERFIS)[number];
 export const GRUPO_DA_FERRAMENTA: Readonly<Record<string, Grupo>> = {
   ig_estado_do_token: "sistema",
   ig_conta: "conta",
+  // 0.10.0: a lista das contas conectadas (leitura).
+  ig_contas: "conta",
   ig_listar_midias: "midias",
   ig_ver_midia: "midias",
   ig_listar_stories: "midias",

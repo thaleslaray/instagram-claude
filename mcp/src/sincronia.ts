@@ -9,7 +9,7 @@
 import { chmodSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { gravarNoKeychain } from "./cadastro.ts";
-import { CofreKeychain, CONTA_TOKEN, type Cofre } from "./cofre.ts";
+import { CofreKeychain, CONTA_TOKEN, SEPARADOR_DE_TOKENS, separarTokens, type Cofre } from "./cofre.ts";
 import { CofreWindows, gravarNoCofreDoWindows } from "./cofre-windows.ts";
 import { ehBaseLocal, ehExtensao, lerCampo, pastaDeDados, type Config } from "./config.ts";
 import { log as logar } from "./log.ts";
@@ -65,6 +65,28 @@ export function gravarContaSalva(contaId: string, caminho: string = CAMINHO_CONF
   gravarArquivoDeConfiguracao(caminho, { ...lerArquivoDeConfiguracao(caminho), conta_id: contaId });
 }
 
+export interface ContaSalva {
+  id: string;
+  arroba: string | null;
+}
+
+/** 0.10.0: as contas que a última descoberta achou (só para mostrar algo se a Meta estiver fora na partida; a verdade é a descoberta). */
+export function lerContasSalvas(caminho: string = CAMINHO_CONFIGURACAO_PADRAO): ContaSalva[] {
+  const lista = lerArquivoDeConfiguracao(caminho).contas;
+  if (!Array.isArray(lista)) return [];
+  return lista.flatMap((c): ContaSalva[] => {
+    const o = typeof c === "object" && c !== null ? (c as Record<string, unknown>) : {};
+    return typeof o.id === "string" && /^\d+$/.test(o.id) ? [{ id: o.id, arroba: typeof o.arroba === "string" && o.arroba !== "" ? o.arroba : null }] : [];
+  });
+}
+
+/** 0.10.0: grava `contas: [{id, arroba}]` em configuracao.json, sem mexer no resto. Só grava se mudou. */
+export function gravarContasSalvas(contas: readonly ContaSalva[], caminho: string = CAMINHO_CONFIGURACAO_PADRAO): void {
+  const novas = contas.map((c) => ({ id: c.id, arroba: c.arroba }));
+  if (JSON.stringify(lerContasSalvas(caminho)) === JSON.stringify(novas)) return;
+  gravarArquivoDeConfiguracao(caminho, { ...lerArquivoDeConfiguracao(caminho), contas: novas });
+}
+
 /** 0.11.0: o endereço do webhook com fila que a extensão guardou (o token fica no cofre, nunca aqui), ou null. */
 export function lerWebhookUrlSalva(caminho: string = CAMINHO_CONFIGURACAO_PADRAO): string | null {
   const url = lerArquivoDeConfiguracao(caminho).webhook_url;
@@ -104,8 +126,10 @@ export async function sincronizarComACodeTab(config: Config, deps: DependenciasS
   const dizer = deps.log ?? logar;
   if (!ehExtensao(env) || ehBaseLocal(config.graphBase)) return null;
   if (plataforma !== "darwin" && plataforma !== "win32") return null;
-  const token = lerCampo(env, "IG_TOKEN");
-  if (token === "" || !token.startsWith("EAA")) return null;
+  // 0.10.0: o campo pode ter vários tokens. O cofre guarda a lista (vírgula), só com os que começam com EAA.
+  const lista = separarTokens(lerCampo(env, "IG_TOKEN"), { exigirEAA: true }).tokens;
+  if (lista.length === 0) return null;
+  const token = lista.join(SEPARADOR_DE_TOKENS);
 
   let resultado: ResultadoSincronia;
   try {
@@ -119,7 +143,7 @@ export async function sincronizarComACodeTab(config: Config, deps: DependenciasS
     } catch {
       // Não deu para ler: tenta gravar; a gravação confere sozinha.
     }
-    if (atual !== token) {
+    if (atual === null || separarTokens(atual).tokens.join(SEPARADOR_DE_TOKENS) !== token) {
       if (plataforma === "darwin") await gravarNoKeychain(CONTA_TOKEN, token, { executar: deps.executar });
       else await gravarNoCofreDoWindows(token, { executar: deps.executar, ...(deps.caminhoTokenWindows ? { caminho: deps.caminhoTokenWindows } : {}) });
     }
@@ -130,7 +154,8 @@ export async function sincronizarComACodeTab(config: Config, deps: DependenciasS
   }
 
   try {
-    gravarContaSalva(config.contaId, deps.caminhoConfiguracao);
+    // 0.10.0: sem IG_ACCOUNT_ID não há "conta preferida" para guardar (as contas vêm da descoberta).
+    if (config.contaId !== "") gravarContaSalva(config.contaId, deps.caminhoConfiguracao);
   } catch (erro) {
     dizer(`[instagram-mcp] não consegui guardar o IG ID da conta: ${limpar(erro instanceof Error ? erro.message : String(erro))}`);
     resultado = { ...resultado, aviso: [resultado.aviso, AVISO_SEM_ID].filter(Boolean).join(" ") };

@@ -118,6 +118,8 @@ export async function abrirJanela(executar: Executor, previa: Previa): Promise<R
 export interface DependenciasDeEscrita {
   pedidos: Pedidos;
   executar: Executor;
+  /** 0.10.0: com mais de uma conta, "No @conta: ", que abre o corpo do formulário. */
+  prefixoDoFormulario?: string;
 }
 
 /** Diz se o app do Claude (cliente MCP) declarou suporte a MCP Apps. */
@@ -356,12 +358,12 @@ export function camposDoFormulario(previa: Previa, edicao: EdicaoDeTexto<unknown
 }
 
 /** A primeira chamada com formulário: cria o pedido e devolve o `input_required`. Nada acontece antes do aceite. */
-function abrirFormulario<Corpo>(pedidos: Pedidos, formulario: ComFormulario, ferramenta: string, corpo: Corpo, previa: Previa, enviar: Enviar<Corpo>, edicao: EdicaoDeTexto<Corpo> | undefined): CallToolResult {
+function abrirFormulario<Corpo>(pedidos: Pedidos, formulario: ComFormulario, ferramenta: string, corpo: Corpo, previa: Previa, enviar: Enviar<Corpo>, edicao: EdicaoDeTexto<Corpo> | undefined, prefixo = ""): CallToolResult {
   const { estadoDoFormulario } = pedidos.criar(ferramenta, corpo, previa, enviar, edicao, { formulario: { argumentos: formulario.argumentos } });
   const comCampo = edicao !== undefined && previa.texto !== undefined;
   const resultado: InputRequiredResult = inputRequired({
     inputRequests: {
-      [CHAVE_DO_FORMULARIO]: inputRequired.elicit({ message: textoDoFormulario(previa, ferramenta, comCampo), requestedSchema: camposDoFormulario(previa, edicao as EdicaoDeTexto<unknown> | undefined, ferramenta) }),
+      [CHAVE_DO_FORMULARIO]: inputRequired.elicit({ message: `${prefixo}${textoDoFormulario(previa, ferramenta, comCampo)}`, requestedSchema: camposDoFormulario(previa, edicao as EdicaoDeTexto<unknown> | undefined, ferramenta) }),
     },
     requestState: estadoDoFormulario!,
   });
@@ -434,7 +436,7 @@ export function executarEscrita<Corpo>(
       // Formulário: sem miniatura (ele não mostra imagem); o resto da prévia passa pela mesma conferência de segredos.
       const { miniaturas: _miniaturas, ...paraOFormulario } = previa;
       conferirPrevia(paraOFormulario);
-      return abrirFormulario(dep.pedidos, formulario, ferramenta, corpo, paraOFormulario, enviar, edicao);
+      return abrirFormulario(dep.pedidos, formulario, ferramenta, corpo, paraOFormulario, enviar, edicao, dep.prefixoDoFormulario);
     }
 
     conferirPrevia(previa);

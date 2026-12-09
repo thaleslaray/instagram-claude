@@ -1,8 +1,9 @@
 // Estado compartilhado por todas as instâncias do servidor (fica no escopo do módulo,
 // fora do createServer): configuração, cliente da Graph e o @ da conta.
 
-import type { Cofre } from "./cofre.ts";
+import { mensagemSemToken, type Cofre } from "./cofre.ts";
 import type { Config } from "./config.ts";
+import { RegistroDeContas } from "./contas.ts";
 import { Autorizacoes, CAMINHO_AUTORIZACAO_PADRAO, ComentariosVistos, ConversasVistas } from "./autorizacao.ts";
 import { Pedidos } from "./confirmacao.ts";
 import { criarContadorPorHora, criarEspacador, criarEspacadorDeComentario, criarEspacadorDeEnvio, criarEspacadorDeEnvioDeMidia, type ContadorPorHora, type Espacador } from "./espacador.ts";
@@ -20,6 +21,10 @@ import { executarReal, type Executor } from "./sistema.ts";
 
 export interface Contexto {
   config: Config;
+  /**
+   * 0.10.0: o cliente da Graph da PRIMEIRA conta. As ferramentas não o usam direto: cada chamada recebe um Contexto derivado, com o
+   * cliente do token da conta escolhida (`contextoDaConta`, em contas.ts).
+   */
   graph: ClienteGraph;
   /** O cofre do token. Só o estado o lê, para saber se há token cadastrado; o valor nunca sai dele. */
   cofre: Cofre;
@@ -27,6 +32,10 @@ export interface Contexto {
     /** @ da conta, conferido na partida ou no primeiro ig_conta. */
     arroba: string | null;
   };
+  /** 0.10.0: as contas descobertas na partida (uma por IG ID), os tokens e o que falhou. */
+  contas: RegistroDeContas;
+  /** 0.10.0: com mais de uma conta, o Contexto da chamada leva "No @conta: ", que abre o corpo de todo formulário. */
+  prefixoDoFormulario?: string;
   /** Hospedagem de foto do computador no Uploadcare; null quando falta a chave pública (opcional). */
   hospedagem: Hospedagem | null;
   /** LEITURA: espaça em 500 ms as chamadas da Conversations API (limite de 2 por segundo). */
@@ -98,11 +107,15 @@ export function criarContexto(
   opcoes: OpcoesContexto = {},
 ): Contexto {
   const registro = new RegistroAcoes(opcoes.caminhoRegistro);
+  const conta = { arroba: null as string | null };
+  // Por padrão, uma conta só: a do config e o cliente que veio. A partida de verdade troca por `contas.descobrir` (stdio.ts).
+  const contas = RegistroDeContas.unica(config.contaId, graph, conta);
   return {
     config,
     graph,
     cofre,
-    conta: { arroba: null },
+    conta,
+    contas,
     hospedagem,
     espacador,
     espacadorEnvio: opcoes.espacadorEnvio ?? criarEspacadorDeEnvio(),
@@ -111,7 +124,7 @@ export function criarContexto(
     privadosPorHora: opcoes.privadosPorHora ?? criarContadorPorHora(),
     pedidos: new Pedidos(registro, opcoes.agora),
     registro,
-    autorizacoes: new Autorizacoes(registro, opcoes.caminhoAutorizacao ?? CAMINHO_AUTORIZACAO_PADRAO, opcoes.agora),
+    autorizacoes: new Autorizacoes(registro, opcoes.caminhoAutorizacao ?? CAMINHO_AUTORIZACAO_PADRAO, opcoes.agora, () => contas.primeira()?.id ?? null),
     conversasVistas: new ConversasVistas(opcoes.agora),
     comentariosVistos: new ComentariosVistos(opcoes.agora),
     caminhoPrivados: opcoes.caminhoPrivados ?? CAMINHO_PRIVADOS_PADRAO,
@@ -128,10 +141,12 @@ export type ResultadoPartida =
   | { estado: "erro"; mensagem: string };
 
 /**
- * Partida: `GET /{ig}?fields=id,username` para conferir o IG ID e guardar o @.
+ * Partida. Com a descoberta ligada (a instalação de verdade), espera as contas e diz quantas ficaram; sem ela (um registro de uma conta,
+ * como nos testes), confere `GET /{ig}?fields=id,username` e guarda o @, como sempre.
  * Nunca derruba o servidor: sem token ou com erro, as ferramentas explicam o problema na hora.
  */
 export async function partida(ctx: Contexto, log: (linha: string) => void = logar): Promise<ResultadoPartida> {
+  if (!ctx.contas.sintetico) return partidaComDescoberta(ctx, log);
   try {
     const conta = await ctx.graph.get<{ id?: string; username?: string }>(ctx.config.contaId, { fields: "id,username" });
     if (conta.id !== ctx.config.contaId) {
@@ -151,4 +166,20 @@ export async function partida(ctx: Contexto, log: (linha: string) => void = loga
     log(`[instagram-mcp] partida sem conferir a conta: ${mensagem}`);
     return { estado: "erro", mensagem };
   }
+}
+
+async function partidaComDescoberta(ctx: Contexto, log: (linha: string) => void): Promise<ResultadoPartida> {
+  await ctx.contas.esperar();
+  const { contas, tokens } = ctx.contas;
+  if (tokens.length === 0) {
+    const erro = ctx.contas.erroDeLeitura;
+    log(`[instagram-mcp] ${erro ?? mensagemSemToken()}`);
+    return erro ? { estado: "erro", mensagem: erro } : { estado: "sem_token" };
+  }
+  for (const falha of ctx.contas.falhas()) log(`[instagram-mcp] ${falha}`);
+  for (const r of ctx.contas.repetidas) log(`[instagram-mcp] a conta ${r.arroba ? `@${r.arroba}` : r.id} aparece nos tokens ${r.token_mantido} e ${r.token_ignorado}: vale o token ${r.token_mantido}.`);
+  if (contas.length === 0) return { estado: "erro", mensagem: ctx.contas.falhas().join("; ") || "Nenhuma conta do Instagram foi encontrada." };
+  log(`[instagram-mcp] ${contas.length === 1 ? "conta conferida" : `${contas.length} contas conferidas`}: ${contas.map((c) => `@${c.conta.arroba ?? "?"}`).join(", ")} (Graph ${ctx.config.graphVersao})`);
+  const primeira = contas[0]!;
+  return primeira.conta.arroba ? { estado: "ok", arroba: primeira.conta.arroba } : { estado: "erro", mensagem: "A Meta não devolveu o username." };
 }

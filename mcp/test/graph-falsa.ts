@@ -197,5 +197,31 @@ export const CONTA_TESTE = {
   profile_picture_url: "https://scontent.cdninstagram.com/v/foto.jpg",
 };
 
+/** Uma conta no formato de `/me/assigned_instagram_accounts`. */
+export interface ContaDoToken {
+  id: string;
+  username: string;
+}
+
+/**
+ * 0.10.0: as rotas da descoberta de contas (`/me` e `/me/assigned_instagram_accounts`), uma resposta por token (o servidor identifica o
+ * token pelo cabeçalho Authorization). Um token com `erro` responde o erro da Meta nas duas rotas. Token que não está na lista: 190.
+ */
+export function rotasDeDescoberta(graphFalsa: GraphFalsa, porToken: Record<string, { usuario?: string; contas: ContaDoToken[] } | { erro: RespostaFalsa }>): void {
+  const doPedido = (pedido: PedidoRegistrado) => porToken[String(pedido.cabecalhos.authorization ?? "").replace(/^Bearer /, "")];
+  graphFalsa.rota("GET", "/me", (pedido) => {
+    const t = doPedido(pedido);
+    if (!t) return erroMeta(190, "token desconhecido");
+    if ("erro" in t) return t.erro;
+    return { corpo: { id: "1", name: t.usuario ?? "Usuário do sistema" } };
+  });
+  graphFalsa.rota("GET", "/me/assigned_instagram_accounts", (pedido) => {
+    const t = doPedido(pedido);
+    if (!t) return erroMeta(190, "token desconhecido");
+    if ("erro" in t) return t.erro;
+    return { corpo: { data: t.contas } };
+  });
+}
+
 /** Token marcado só para testes (não tem formato de token real). */
 export const TOKEN_TESTE = "token-de-teste-MARCADO-9f3a1c";

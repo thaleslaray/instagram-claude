@@ -7,6 +7,7 @@
 // Nada de .env nem parâmetro de ferramenta. `IG_TESTE_TOKEN` só vale com a Graph falsa em 127.0.0.1.
 
 import { ehBaseLocal, ehExtensao, ErroConfig, lerCampo, type Config } from "./config.ts";
+import { log as logar } from "./log.ts";
 import { registrar } from "./segredos.ts";
 import { CofreWindows } from "./cofre-windows.ts";
 import { executarReal, type Executor } from "./sistema.ts";
@@ -25,6 +26,52 @@ export const MENSAGEM_SEM_TOKEN_NA_EXTENSAO = "Token não cadastrado: abra as co
 
 /** A frase de "sem token" que serve à instalação (extensão ou terminal). */
 export const mensagemSemToken = (): string => (ehExtensao() ? MENSAGEM_SEM_TOKEN_NA_EXTENSAO : MENSAGEM_SEM_TOKEN);
+
+/**
+ * 0.10.0: o item do cofre (Keychain, DPAPI) e o campo da extensão guardam a LISTA de tokens, um por portfólio da Meta. Quem lê separa por
+ * vírgula, espaço ou linha. Um token só é uma lista de um (igual ao de antes). Ao gravar, o separador é a vírgula: o comando
+ * `security -i` não aceita quebra de linha dentro do valor.
+ */
+export const SEPARADOR_DE_TOKENS = ",";
+
+export interface ListaDeTokens {
+  tokens: string[];
+  /** O que foi descartado ou juntado, em português e SEM nenhum valor de token. */
+  avisos: string[];
+}
+
+/**
+ * Separa e confere uma lista de tokens (vírgula, ponto e vírgula, espaço ou linha). Tira os repetidos. Com `exigirEAA`, quem não começa
+ * com EAA é descartado (com aviso, sem mostrar o valor). Todo token que fica é registrado para a limpeza de segredos.
+ */
+export function separarTokens(texto: string, opcoes: { exigirEAA?: boolean } = {}): ListaDeTokens {
+  const exigirEAA = opcoes.exigirEAA ?? false;
+  const tokens: string[] = [];
+  const avisos: string[] = [];
+  let invalidos = 0;
+  let repetidos = 0;
+  for (const item of texto.split(/[\s,;]+/)) {
+    if (item === "") continue;
+    if (exigirEAA && !item.startsWith("EAA")) {
+      invalidos++;
+      continue;
+    }
+    if (tokens.includes(item)) {
+      repetidos++;
+      continue;
+    }
+    tokens.push(item);
+    registrar(item);
+  }
+  if (invalidos > 0) avisos.push(`${invalidos === 1 ? "1 item do campo" : `${invalidos} itens do campo`} não ${invalidos === 1 ? "parece" : "parecem"} ${invalidos === 1 ? "um token" : "tokens"} da Meta (todo token começa com EAA) e ${invalidos === 1 ? "foi ignorado" : "foram ignorados"}.`);
+  if (repetidos > 0) avisos.push(`${repetidos === 1 ? "1 token estava repetido" : `${repetidos} tokens estavam repetidos`} no campo e ${repetidos === 1 ? "foi contado" : "foram contados"} uma vez só.`);
+  return { tokens, avisos };
+}
+
+/** Os tokens guardados no cofre, na ordem. Vazio quando ainda não foi cadastrado nenhum. */
+export async function lerTokensDoCofre(cofre: Cofre): Promise<string[]> {
+  return separarTokens((await cofre.ler(CONTA_TOKEN)) ?? "").tokens;
+}
 
 /** Nomes de conta e de serviço do Keychain: letras minúsculas, números, hífen. Nada que vire opção do `security`. */
 const NOME_SEGURO = /^[A-Za-z0-9][A-Za-z0-9._-]*$/;
@@ -89,17 +136,22 @@ function campoDoDesktop(env: Ambiente, nome: string): string | null {
   return lerCampo(env, nome) || null;
 }
 
-/** O token vindo do campo seguro do `.mcpb`. Sem ele, devolve null e o Keychain decide. */
+/**
+ * O token (ou os tokens, 0.10.0) vindo do campo seguro do `.mcpb`. Sem ele, devolve null e o Keychain decide.
+ * Cada token precisa começar com EAA: o que não começa é descartado com um aviso no log (sem o valor); se nenhum serve, a partida falha.
+ */
 export function cofreDosCamposDoDesktop(env: Ambiente): CofreEmMemoria | null {
-  const token = campoDoDesktop(env, "IG_TOKEN");
-  if (token === null) return null;
-  if (!token.startsWith("EAA")) {
+  const campo = campoDoDesktop(env, "IG_TOKEN");
+  if (campo === null) return null;
+  const { tokens, avisos } = separarTokens(campo, { exigirEAA: true });
+  if (tokens.length === 0) {
     throw new ErroConfig(
       "O campo \"Token do Instagram\" não parece um token da Meta (todo token começa com EAA). " +
         "Gere de novo no painel da Meta e cole no campo da extensão, em Configurações > Extensões.",
     );
   }
-  return new CofreEmMemoria(token);
+  for (const aviso of avisos) logar(`[instagram-mcp] ${aviso}`);
+  return new CofreEmMemoria(tokens.join(SEPARADOR_DE_TOKENS));
 }
 
 /**
@@ -119,7 +171,7 @@ export function escolherCofre(config: Config, env: Ambiente = process.env, execu
           "Tire essa variável da configuração: o token de verdade fica no campo da extensão e no cofre do computador.",
       );
     }
-    return new CofreEmMemoria(tokenTeste);
+    return new CofreEmMemoria(separarTokens(tokenTeste).tokens.join(SEPARADOR_DE_TOKENS) || tokenTeste);
   }
   const servico = env.IG_KEYCHAIN_SERVICO;
   if (servico !== undefined && servico !== "") {
