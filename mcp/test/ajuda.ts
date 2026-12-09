@@ -31,6 +31,10 @@ export interface Montagem {
   caminhoEventos: string;
   /** Caminho do configuracao.json da montagem (pasta temporária, nunca o do dono). */
   caminhoConfiguracao: string;
+  /** 0.10.0: o navegador falso da prévia visual: guarda os endereços pedidos e nunca abre nada de verdade. `abre: false` simula o navegador que não abriu. */
+  navegador: { urls: string[]; abre: boolean };
+  /** 0.10.0: a conferência de imagem falsa do cartão (nunca vai à rede): guarda o que foi conferido; `quebradas` recusa o endereço que contiver a chave, com o motivo. */
+  imagens: { conferidas: string[]; quebradas: Map<string, string> };
   fechar(): Promise<void>;
 }
 
@@ -64,6 +68,8 @@ export async function montar(opcoes: OpcoesMontagem = {}): Promise<Montagem> {
   const caminhoEventos = join(pasta, "eventos-cursor.json");
   const caminhoConfiguracao = join(pasta, "configuracao.json");
   // Sem espera real entre chamadas (leitura, envio e mídia); os testes do espaçamento usam relógio falso.
+  const navegador = { urls: [] as string[], abre: true };
+  const imagens = { conferidas: [] as string[], quebradas: new Map<string, string>() };
   const ctx = criarContexto(config, graph, cofre, null, criarEspacador({ intervaloMs: 0 }), {
     espacadorEnvio: criarEspacador({ intervaloMs: 0 }),
     espacadorEnvioMidia: criarEspacador({ intervaloMs: 0 }),
@@ -75,6 +81,16 @@ export async function montar(opcoes: OpcoesMontagem = {}): Promise<Montagem> {
     caminhoEventos,
     caminhoConfiguracao,
     executar: opcoes.executar ?? executorQueFalha,
+    // 0.10.0: nada de rede e nada de navegador de verdade nos testes.
+    conferirImagem: async (url) => {
+      imagens.conferidas.push(url);
+      const quebrada = [...imagens.quebradas].find(([parte]) => url.includes(parte));
+      return quebrada ? { ok: false, motivo: quebrada[1] } : { ok: true };
+    },
+    abrirNavegador: async (url) => {
+      navegador.urls.push(url);
+      return navegador.abre;
+    },
     ...(opcoes.agora ? { agora: opcoes.agora } : {}),
   });
   return {
@@ -88,6 +104,8 @@ export async function montar(opcoes: OpcoesMontagem = {}): Promise<Montagem> {
     caminhoAutorizacao,
     caminhoEventos,
     caminhoConfiguracao,
+    navegador,
+    imagens,
     fechar: async () => {
       await graphFalsa.parar();
       rmSync(pasta, { recursive: true, force: true });

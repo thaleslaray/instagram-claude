@@ -7,6 +7,8 @@
 import type { CallToolResult, McpServer } from "@modelcontextprotocol/server";
 import * as z from "zod/v4";
 import { arrobaValido, montarResposta, MOTIVO_MESMA_PESSOA, type Retrato } from "../autorizacao.ts";
+import { resolverImagensDoCartao } from "../imagem-do-cartao.ts";
+import { visualDoCartao } from "../previa-visual.ts";
 import { conferirTextoComBotoes, linhasDosEnfeites, mensagemComBotoes, MAXIMO_DO_TEXTO_COM_BOTOES, montarMensagem, recusarEnfeitesEmComentario, textoDaMensagem, type Enfeites, type MensagemComModelo, type MensagemDeTexto, RespostasRapidasSchema, DESCRICAO_DAS_RESPOSTAS_RAPIDAS, enfeitesDe, BotoesSchema, CartaoSchema, conferirEnfeites, DESCRICAO_DOS_BOTOES, DESCRICAO_DO_CARTAO } from "../botoes-e-cartao.ts";
 import type { Preparo, Previa } from "../confirmacao.ts";
 import { partida, type Contexto } from "../contexto.ts";
@@ -170,11 +172,11 @@ export async function prepararRespostaNoPrivado(
   ctx: Contexto,
   { comentario_id, texto: textoDoItem }: { comentario_id: string; texto?: string },
   signal?: AbortSignal,
-  opcoes: { modelo?: string; semArrobaNoComeco?: boolean; /** 0.9.0: o envio autorizado já tem o comentário (da listagem ou de uma leitura): não lê de novo. */ jaLido?: ComentarioCru; /** 0.9.0: botões OU cartão, já conferidos (`conferirEnfeites`). */ enfeites?: Enfeites } = {},
+  opcoes: { modelo?: string; semArrobaNoComeco?: boolean; /** 0.9.0: o envio autorizado já tem o comentário (da listagem ou de uma leitura): não lê de novo. */ jaLido?: ComentarioCru; /** 0.9.0: botões OU cartão, já conferidos (`conferirEnfeites`). */ enfeites?: Enfeites; /** 0.10.0: sobe as fotos do computador do cartão e confere que as imagens abrem, antes do formulário. */ subirImagens?: boolean } = {},
 ): Promise<Preparo<CorpoDeRespostaPrivada>> {
   const conta = (ctx: Contexto) => nomeDaConta(ctx);
   const modelo = opcoes.modelo;
-  const enfeites = opcoes.enfeites ?? {};
+  let enfeites = opcoes.enfeites ?? {};
   const comBotoes = enfeites.botoes !== undefined;
   const comCartao = enfeites.cartao !== undefined;
   if (comCartao && (modelo !== undefined || (textoDoItem ?? "").trim() !== "")) throw new Error("Com `cartao` não há texto: o cartão tem título e subtítulo. Tire o `texto` ou use `botoes`, que levam texto.");
@@ -194,6 +196,8 @@ export async function prepararRespostaNoPrivado(
   if (quando !== null && Date.now() - quando > DIAS_DA_RESPOSTA_PRIVADA * 86_400_000) {
     throw new Error(`Esse comentário tem mais de ${DIAS_DA_RESPOSTA_PRIVADA} dias (${original.timestamp}): a Meta só aceita resposta privada até ${DIAS_DA_RESPOSTA_PRIVADA} dias depois do comentário.`);
   }
+  // 0.10.0: a foto do computador sobe e toda imagem do cartão é conferida (abre?) ANTES do formulário; o comentário já está conferido.
+  if (opcoes.subirImagens === true && enfeites.cartao) enfeites = await resolverImagensDoCartao(ctx, enfeites, signal ?? new AbortController().signal);
   // 0.8.3: o perfil de quem só comentou não dá o nome (a Meta só libera o perfil de quem já escreveu): sem nome, o marcador some.
   const usuario = arrobaValido(original.username) ? original.username : null;
   pessoa = chaveDaPessoa({ username: usuario, id: original.from?.id });
@@ -222,6 +226,7 @@ export async function prepararRespostaNoPrivado(
       conteudo_de_terceiros: doOriginal(original),
       detalhes: [...(comCartao ? [] : [`Texto: ${medida(c)}. Só vale uma resposta privada por comentário.`]), ...linhasDoEnfeite],
       botao: "Enviar",
+      ...(comCartao ? { visual: visualDoCartao(ctx, enfeites, original.username ? `@${original.username}` : undefined)! } : {}),
       formulario: {
         blocos: [[linhaDoComentario(original), "A resposta vai por DM, uma vez só."], ...(linhasDoEnfeite.length > 0 ? [linhasDoEnfeite] : [])],
         avisos: [...(!comCartao && perto(c) ? [AVISO_DE_TAMANHO] : [])],
@@ -669,9 +674,9 @@ export function registrarComentarios(server: McpServer, _base: Contexto): void {
       }),
     },
     async ({ botoes, cartao, respostas_rapidas, ...args }, mcp, escrever, ctx) => {
-      const enfeites = conferirEnfeites({ botoes, cartao, respostas_rapidas });
+      const enfeites = conferirEnfeites({ botoes, cartao, respostas_rapidas }, { imagemLocal: true });
       if (enfeites.cartao === undefined && args.texto === undefined) throw new Error("Falta o `texto` da DM (ou mande um `cartao`).");
-      const p = await prepararRespostaNoPrivado(ctx, args, mcp.mcpReq.signal, { enfeites });
+      const p = await prepararRespostaNoPrivado(ctx, args, mcp.mcpReq.signal, { enfeites, subirImagens: true });
       // Cartão não tem texto para o dono editar: o formulário é só a confirmação.
       return escrever("ig_responder_no_privado", p.corpo, p.previa, p.enviar, enfeites.cartao ? undefined : p.edicao);
     },

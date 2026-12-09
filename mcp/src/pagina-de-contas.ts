@@ -33,7 +33,7 @@ function juntar(nomes: string[]): string {
   return nomes.length > 1 ? `${nomes.slice(0, -1).join(", ")} e ${nomes.at(-1)}` : (nomes[0] ?? "nenhuma");
 }
 
-const esc = (texto: string): string => texto.replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]!);
+export const esc = (texto: string): string => texto.replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]!);
 
 interface Aviso {
   tipo: "ok" | "erro" | "info";
@@ -465,7 +465,7 @@ function lerCorpo(req: IncomingMessage): Promise<string | null> {
 // ---- a ferramenta ----
 
 /** Abre o endereço no navegador padrão: Mac `open`; Windows `cmd /c start "" <url>`; Linux `xdg-open`. Sempre `execFile`, sem shell. */
-export async function abrirNoNavegador(ctx: Contexto, url: string, plataforma: string = process.platform): Promise<boolean> {
+export async function abrirNoNavegador(ctx: Pick<Contexto, "executar">, url: string, plataforma: string = process.platform): Promise<boolean> {
   const [comando, args] = plataforma === "darwin" ? ["open", [url]] : plataforma === "win32" ? ["cmd", ["/c", "start", "", url]] : ["xdg-open", [url]];
   try {
     return (await ctx.executar(comando as string, args as string[])).codigo === 0;

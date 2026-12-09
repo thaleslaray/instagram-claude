@@ -13,6 +13,7 @@
 
 import { createHash, randomBytes, timingSafeEqual } from "node:crypto";
 import { destinatario } from "../ui/edicao.js";
+import type { PreviaVisual } from "./previa-visual.ts";
 import type { RegistroAcoes } from "./registro-acoes.ts";
 
 export const VALIDADE_MS = 30 * 60 * 1000;
@@ -66,6 +67,11 @@ export interface Previa {
    * cartão, a janela do Mac e o registro não mudam. Sem ele, o corpo cai no formato antigo (só as prévias de teste).
    */
   formulario?: PreviaDoFormulario;
+  /**
+   * 0.10.0: o que a prévia visual desenha (cartão de DM, post, carrossel, Reels, story): imagens, título, botões, legenda. O formulário a abre no
+   * navegador, numa página local só de leitura. Só o formulário usa; nunca entra no pedido, no cartão nem no registro.
+   */
+  visual?: PreviaVisual;
 }
 
 /** O que uma prévia diz ao dono no formulário. Nenhum número interno (IGSID, id de comentário, de mídia ou de pedido). */

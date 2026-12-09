@@ -27,6 +27,7 @@ import {
   type ItemDePublicacao,
   type MarcacaoDePessoa,
 } from "../publicacao.ts";
+import { clienteDoContexto, type ItemVisual, type PreviaVisual } from "../previa-visual.ts";
 import { registrarEscrita, registrarLeitura, respostaJson } from "../respostas.ts";
 import { limpar } from "../segredos.ts";
 import {
@@ -416,6 +417,21 @@ function detalhesDaLegenda(a: AnaliseDaLegenda, legenda: string | undefined): st
 }
 
 
+// ---------------------------------------------------------------- a prévia visual (0.10.0)
+
+/**
+ * O que a prévia visual desenha de uma publicação: a conta e o cliente no topo, a mídia (foto do computador ou por endereço; vídeo só pelo nome),
+ * e a legenda. No Reels, a capa (se houver) faz o papel da imagem; o vídeo não toca na prévia.
+ */
+function visualDaPublicacao(ctx: Contexto, tipo: PreviaVisual["tipo"], c: CorpoDePublicacao, segundosDoVideo?: number): PreviaVisual {
+  const cliente = clienteDoContexto(ctx);
+  const imagemDe = (item: ItemDePublicacao): ItemVisual => ({ imagem: item.origem === "local" ? { arquivo: item.caminho! } : { url: item.url! } });
+  const itemDe = (item: ItemDePublicacao): ItemVisual =>
+    item.tipo === "VIDEO" ? { video: { nome: item.nome, ...(segundosDoVideo !== undefined ? { segundos: segundosDoVideo } : {}) } } : imagemDe(item);
+  const itens = tipo === "reels" && c.capa ? [{ ...itemDe(c.itens[0]!), ...imagemDe(c.capa) }] : c.itens.map(itemDe);
+  return { tipo, conta: nomeDaConta(ctx), ...(cliente ? { cliente } : {}), ...(c.legenda ? { legenda: c.legenda } : {}), itens };
+}
+
 // ---------------------------------------------------------------- o texto do formulário (0.8.2)
 
 const AVISO_SEM_VOLTA = "Depois de publicado, só dá para apagar pelo app do Instagram.";
@@ -519,6 +535,7 @@ export function registrarPublicacao(server: McpServer, _base: Contexto): void {
         arquivos: c.itens.map((item) => ondeEsta("Imagem", item)),
         botao: "Publicar",
         formulario: formularioDaPublicacao(`Publicar foto no feed: ${c.itens[0]!.nome}.`, c, avisosDaPublicacao({ cota, legenda: analisarLegenda(c.legenda), c, preparados: [preparado] }), true),
+        visual: visualDaPublicacao(ctx, "post", c),
         ...(miniaturas.length > 0 ? { miniaturas } : {}),
       });
       return escrever("ig_publicar_post", corpo, montarPrevia, (c) => publicarConfirmado(ctx, "ig_publicar_post", c), edicaoDaLegenda(corpo));
@@ -593,6 +610,7 @@ export function registrarPublicacao(server: McpServer, _base: Contexto): void {
           avisosDaPublicacao({ cota, legenda: analisarLegenda(c.legenda), c, preparados, deItem: true }),
           true,
         ),
+        visual: visualDaPublicacao(ctx, "carrossel", c),
         ...(miniaturas.length > 0 ? { miniaturas } : {}),
       });
       return escrever("ig_publicar_carrossel", corpo, montarPrevia, (c) => publicarConfirmado(ctx, "ig_publicar_carrossel", c), edicaoDaLegenda(corpo));
@@ -671,6 +689,7 @@ export function registrarPublicacao(server: McpServer, _base: Contexto): void {
           avisosDaPublicacao({ cota, legenda: analisarLegenda(c.legenda), c, preparados: [video], capa }),
           true,
         ),
+        visual: visualDaPublicacao(ctx, "reels", c, video.segundos),
         ...(miniaturas.length > 0 ? { miniaturas } : {}),
       });
       return escrever("ig_publicar_reels", corpo, montarPrevia, (c) => publicarConfirmado(ctx, "ig_publicar_reels", c), edicaoDaLegenda(corpo));
@@ -725,6 +744,7 @@ export function registrarPublicacao(server: McpServer, _base: Contexto): void {
         arquivos: c.itens.map((item) => ondeEsta("Mídia", item)),
         botao: "Publicar",
         formulario: formularioDaPublicacao(`Publicar story: ${c.itens[0]!.nome}.`, c, avisosDaPublicacao({ cota, legenda: analisarLegenda(undefined), c, preparados: [midia] }), false),
+        visual: visualDaPublicacao(ctx, "story", c, midia.segundos),
         ...(miniaturas.length > 0 ? { miniaturas } : {}),
       });
       return escrever("ig_publicar_story", corpo, montarPrevia, (c) => publicarConfirmado(ctx, "ig_publicar_story", c));

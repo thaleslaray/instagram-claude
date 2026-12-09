@@ -19,6 +19,7 @@ import { basename } from "node:path";
 import { inputRequired, inputResponse, type CallToolResult, type ElicitRequestFormParams, type InputRequiredResult } from "@modelcontextprotocol/server";
 import { idDoEstadoDoFormulario, VALIDADE_MS, type EdicaoDeTexto, type Enviar, type Pedidos, type Previa, type RespostaDoFormulario, type RetornoDoFormulario } from "./confirmacao.ts";
 import { destinatario, terceirosParaMostrar } from "../ui/edicao.js";
+import { abrirPrevia, guardarPrevia } from "./previa-visual.ts";
 import { log } from "./log.ts";
 import { VERSAO_SERVIDOR } from "./versao.ts";
 import { limpar, limparProfundo } from "./segredos.ts";
@@ -118,6 +119,9 @@ export async function abrirJanela(executar: Executor, previa: Previa): Promise<R
 export interface DependenciasDeEscrita {
   pedidos: Pedidos;
   executar: Executor;
+  /** 0.10.0: a prévia visual abre o navegador por aqui (padrão: o comando do sistema) e fecha em 10 minutos pelo relógio daqui (padrão: o real). */
+  abrirNavegador?: ((url: string) => Promise<boolean>) | undefined;
+  agendar?: ((fazer: () => void, ms: number) => () => void) | undefined;
   /** 0.10.0: com mais de uma conta, "No @conta: ", que abre o corpo do formulário. */
   prefixoDoFormulario?: string;
 }
@@ -430,13 +434,26 @@ export function executarEscrita<Corpo>(
     // recusa um app sem formulário é `registrarEscrita`, antes de a ferramenta ler qualquer coisa.)
     if (!formulario && soComFormulario(ferramenta)) return texto(mensagemSemFormulario(ferramenta), { isError: true });
 
-    const previa = await montarPrevia(corpo);
+    // 0.10.0: `visual` é só da prévia visual (o formulário a abre no navegador); não entra no pedido, no cartão nem na conferência.
+    const { visual, ...previa } = await montarPrevia(corpo);
 
     if (formulario) {
       // Formulário: sem miniatura (ele não mostra imagem); o resto da prévia passa pela mesma conferência de segredos.
       const { miniaturas: _miniaturas, ...paraOFormulario } = previa;
       conferirPrevia(paraOFormulario);
-      return abrirFormulario(dep.pedidos, formulario, ferramenta, corpo, paraOFormulario, enviar, edicao, dep.prefixoDoFormulario);
+      if (!visual) return abrirFormulario(dep.pedidos, formulario, ferramenta, corpo, paraOFormulario, enviar, edicao, dep.prefixoDoFormulario);
+      // Com mídia: a prévia visual abre no navegador junto do formulário. Se não abrir, a primeira linha do formulário traz o endereço.
+      const aberta = await abrirPrevia(dep, visual);
+      try {
+        const resultado = abrirFormulario(dep.pedidos, formulario, ferramenta, corpo, paraOFormulario, enviar, edicao, `${aberta.navegador ? "" : `Prévia: ${aberta.pagina.url}\n\n`}${dep.prefixoDoFormulario ?? ""}`);
+        const id = idDoEstadoDoFormulario((resultado as { requestState?: unknown } | null | undefined)?.requestState);
+        if (id) guardarPrevia(dep, id, aberta.pagina);
+        else aberta.pagina.fechar("teste");
+        return resultado;
+      } catch (erro) {
+        aberta.pagina.fechar("teste");
+        throw erro;
+      }
     }
 
     conferirPrevia(previa);

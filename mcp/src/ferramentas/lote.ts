@@ -31,6 +31,7 @@ import { LimiteDePrivadosPorHora, MAX_CARACTERES_COMENTARIO, prepararRespostaDeC
 import { IdSchema, IgsidSchema, nomeDaConta, semNada } from "./comum.ts";
 import { prepararRespostaDeDm } from "./dms-escrita.ts";
 import { detectarModeloUnico, lerPrimeiroNome, MARCADOR_DO_ARROBA, MARCADOR_DO_NOME, montarTextoDaPessoa, podeSerSoOsNomes } from "../mensagem-unica.ts";
+import { resolverImagensDoCartao } from "../imagem-do-cartao.ts";
 import { BotoesSchema, CartaoSchema, conferirEnfeites, DESCRICAO_DAS_RESPOSTAS_RAPIDAS, DESCRICAO_DO_CARTAO, DESCRICAO_DOS_BOTOES, ERRO_DE_BOTAO_EM_COMENTARIO, ERRO_DE_RESPOSTA_RAPIDA_EM_COMENTARIO, linhasDosEnfeites, recusarEnfeitesEmComentario, RespostasRapidasSchema, temEnfeite, type Enfeites } from "../botoes-e-cartao.ts";
 
 /** 15 itens: o formulário fica com até 30 campos (uma caixa e um texto por item). Para mais respostas, a autorização em massa. */
@@ -247,25 +248,38 @@ export function registrarLote(server: McpServer, _base: Contexto): void {
       }
 
       // 0.9.0: botões e cartão. Os do lote valem para os itens que não têm os seus; resposta pública não leva nenhum dos dois.
-      const enfeitesComuns = conferirEnfeites({ botoes: botoesComuns, cartao: cartaoComum, respostas_rapidas: respostasComuns });
-      const temEnfeiteComum = temEnfeite(enfeitesComuns);
+      const enfeitesComunsBrutos = conferirEnfeites({ botoes: botoesComuns, cartao: cartaoComum, respostas_rapidas: respostasComuns }, { imagemLocal: true });
+      const temEnfeiteComum = temEnfeite(enfeitesComunsBrutos);
       const proprios: boolean[] = [];
       const enfeitesDosItens: Enfeites[] = itens.map((item, i) => {
         const proprio = item.botoes !== undefined || item.cartao !== undefined || item.respostas_rapidas !== undefined;
         if (item.tipo === "comentario") {
           recusarEnfeitesEmComentario({ botoes: item.botoes, cartao: item.cartao, respostas_rapidas: item.respostas_rapidas }, quemEhOItem(i, item));
-          if (temEnfeiteComum) throw new Error(`${quemEhOItem(i, item)}: ${enfeitesComuns.respostas_rapidas ? ERRO_DE_RESPOSTA_RAPIDA_EM_COMENTARIO : ERRO_DE_BOTAO_EM_COMENTARIO} O \`botoes\`/\`cartao\`/\`respostas_rapidas\` do lote vale para todos os itens: ponha-o só nos itens de DM e de privado.`);
+          if (temEnfeiteComum) throw new Error(`${quemEhOItem(i, item)}: ${enfeitesComunsBrutos.respostas_rapidas ? ERRO_DE_RESPOSTA_RAPIDA_EM_COMENTARIO : ERRO_DE_BOTAO_EM_COMENTARIO} O \`botoes\`/\`cartao\`/\`respostas_rapidas\` do lote vale para todos os itens: ponha-o só nos itens de DM e de privado.`);
           proprios.push(false);
           return {};
         }
         proprios.push(proprio);
-        if (!proprio) return enfeitesComuns;
+        if (!proprio) return enfeitesComunsBrutos;
         try {
-          return conferirEnfeites({ botoes: item.botoes, cartao: item.cartao, respostas_rapidas: item.respostas_rapidas });
+          return conferirEnfeites({ botoes: item.botoes, cartao: item.cartao, respostas_rapidas: item.respostas_rapidas }, { imagemLocal: true });
         } catch (erro) {
           throw new Error(`${quemEhOItem(i, item)}: ${semNada(erro)} Nada foi enviado.`);
         }
       });
+      // 0.10.0: a foto do computador sobe e toda imagem de cartão é conferida (abre?) ANTES do formulário. O cartão do lote sobe uma vez só,
+      // não uma vez por pessoa.
+      const enfeitesComuns = enfeitesComunsBrutos.cartao ? await resolverImagensDoCartao(ctx, enfeitesComunsBrutos, mcp.mcpReq.signal) : enfeitesComunsBrutos;
+      for (const [i, e] of enfeitesDosItens.entries()) {
+        if (e === enfeitesComunsBrutos) enfeitesDosItens[i] = enfeitesComuns;
+        else if (e.cartao) {
+          try {
+            enfeitesDosItens[i] = await resolverImagensDoCartao(ctx, e, mcp.mcpReq.signal);
+          } catch (erro) {
+            throw new Error(`${quemEhOItem(i, itens[i]!)}: ${semNada(erro)} Nada foi enviado.`);
+          }
+        }
+      }
       const comCartao = enfeitesDosItens.map((e) => e.cartao !== undefined);
 
       // Sem `texto_comum`, cada item traz o seu texto (conferido antes de qualquer leitura). Item de cartão não tem texto.
@@ -290,7 +304,7 @@ export function registrarLote(server: McpServer, _base: Contexto): void {
 
       // Os botões do lote aparecem uma vez, no corpo do formulário; os de um item, junto dele (com o nome de quem recebe).
       const previasDosItens = preparos.map((p, i) => {
-        const previa = p.previa(p.corpo);
+        const { visual: _visual, ...previa } = p.previa(p.corpo);
         const f = previa.formulario;
         if (!f) return previa;
         const { enfeites: linhas, ...semEnfeites } = f;

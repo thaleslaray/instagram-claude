@@ -33,6 +33,7 @@ import { conferirEnfeites, conferirTextoComBotoes, enfeitesDe, linhasDosEnfeites
 import { montarTextoDaPessoa } from "../mensagem-unica.ts";
 import { conferirArrobaDaConta, conferirTextoDeComentario, conferirTextoDePrivado, enviarComentarioAutorizado, enviarPrivadoAutorizado, MAX_BYTES_PRIVADO, MAX_CARACTERES_COMENTARIO, type ResultadoDeComentarioAutorizado } from "./comentarios.ts";
 import { formatarLocal } from "../fuso.ts";
+import { conferirImagensDoCartao } from "../imagem-do-cartao.ts";
 import { IdSchema, IgsidSchema, nomeDaConta } from "./comum.ts";
 import { enviarDmAutorizado, type ResultadoAutorizado } from "./dms-escrita.ts";
 
@@ -374,6 +375,8 @@ export function registrarAutorizacao(server: McpServer, ctx: Contexto): void {
       // Sem formulário não há autorização (e nada é lido nem criado antes).
       if (!clienteTemFormulario(server, mcp)) return respostaErro(mensagemSemFormulario("ig_autorizar_respostas", ctx.config.contaId));
       const base = conferirDecisao(escopoDosArgumentos(args));
+      // 0.10.0: toda imagem de cartão é conferida (abre?) antes do formulário.
+      if (base.cartao) await conferirImagensDoCartao(ctx, base.cartao, mcp.mcpReq.signal);
       // 0.10.0: as contas da autorização (todas, ou as de `contas`). Com mais de uma conta conectada, a decisão leva os IDs delas.
       const escolhidas = await escolherContas(ctx, args.contas);
       const contasDasChamadas = escolhidas.map((c) => derivarContexto(ctx, c));

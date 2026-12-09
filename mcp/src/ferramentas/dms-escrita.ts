@@ -21,6 +21,8 @@ import { conferirExtensaoDaUrl, validarArquivoDeDm, type TipoDeAnexo } from "../
 import { sha256DoArquivo } from "../publicacao.ts";
 import { conferirPrevia } from "../escrita.ts";
 import { formatarLocal } from "../fuso.ts";
+import { resolverImagensDoCartao } from "../imagem-do-cartao.ts";
+import { visualDoCartao } from "../previa-visual.ts";
 import { registrarEscrita, registrarEscritaDireta, respostaJson } from "../respostas.ts";
 import { comecaComSaudacaoEArroba, corrigirSaudacaoComArroba, lerPrimeiroNome, montarTextoDaPessoa } from "../mensagem-unica.ts";
 import { BotoesSchema, CartaoSchema, DESCRICAO_DAS_RESPOSTAS_RAPIDAS, RespostasRapidasSchema, cartaoUsaNome, conferirEnfeites, conferirTextoComBotoes, DESCRICAO_DO_CARTAO, DESCRICAO_DOS_BOTOES, enfeitesDe, linhasDosEnfeites, mensagemComBotoes, MAXIMO_DO_TEXTO_COM_BOTOES, montarCartaoDaPessoa, montarMensagem, textoDaMensagem, type Enfeites, type MensagemComModelo, type MensagemDeTexto } from "../botoes-e-cartao.ts";
@@ -157,10 +159,10 @@ export async function prepararRespostaDeDm(
   args: { usuario_id: string; texto?: string },
   signal: AbortSignal,
   autorizado?: { conversa_id?: string },
-  opcoes: { modelo?: string; /** 0.9.0: botões OU cartão (0.10.0: ou respostas rápidas), já conferidos (`conferirEnfeites`). */ enfeites?: Enfeites } = {},
+  opcoes: { modelo?: string; /** 0.9.0: botões OU cartão (0.10.0: ou respostas rápidas), já conferidos (`conferirEnfeites`). */ enfeites?: Enfeites; /** 0.10.0: sobe as fotos do computador do cartão e confere que as imagens abrem (depois da janela de 24 h). A autorização em massa não usa: o cartão dela já é https. */ subirImagens?: boolean } = {},
 ): Promise<Preparo<CorpoDeDm>> {
   const modelo = opcoes.modelo;
-  const enfeites = opcoes.enfeites ?? {};
+  let enfeites = opcoes.enfeites ?? {};
   const comBotoes = enfeites.botoes !== undefined;
   const comCartao = enfeites.cartao !== undefined;
   if (comCartao && (modelo !== undefined || (args.texto ?? "").trim() !== "")) throw new Error("Com `cartao` não há texto: o cartão tem título e subtítulo. Tire o `texto` (e o `texto_comum`) ou use `botoes`, que levam texto.");
@@ -178,6 +180,8 @@ export async function prepararRespostaDeDm(
     }
   }
   const alvo = await exigirJanelaAberta(ctx, args.usuario_id, signal, autorizado ? { ...(vista?.fresca ? { vista: vista.vista } : {}), dicaDaListagem: true } : {});
+  // 0.10.0: a foto do computador sobe e toda imagem do cartão é conferida (abre?) ANTES do formulário; a janela de 24 h já está conferida.
+  if (opcoes.subirImagens === true && enfeites.cartao) enfeites = await resolverImagensDoCartao(ctx, enfeites, signal);
   // 0.8.3: o primeiro nome vem do perfil (uma leitura). Com modelo, sempre (o dono pode pôr {nome} na edição); sem modelo, só quando o
   // texto começa com saudação e o @ da pessoa, que vira o nome ("Oi @fulano!" vira "Oi, Fulano!", ou "Oi!" se não há nome).
   // 0.9.0: no cartão, só quando algum título ou subtítulo tem {nome}.
@@ -188,7 +192,7 @@ export async function prepararRespostaDeDm(
     if (cartaoUsaNome(enfeites.cartao!)) {
       nome = await lerPrimeiroNome(ctx, alvo.usuario_id, signal);
       try {
-        enfeitesDaPessoa = { cartao: montarCartaoDaPessoa(enfeites.cartao!, nome) };
+        enfeitesDaPessoa = { ...enfeites, cartao: montarCartaoDaPessoa(enfeites.cartao!, nome) };
       } catch (erro) {
         throw new Error(`Para ${alvo.nome}: ${erro instanceof Error ? erro.message : String(erro)}`);
       }
@@ -228,6 +232,7 @@ export async function prepararRespostaDeDm(
         ...(comCartao ? {} : { texto }),
         detalhes: [`Janela aberta até ${formatarLocal(alvo.janela.ate)}`, ...(comCartao ? [] : [`Tamanho: ${medida}`]), ...linhasDoEnfeite],
         botao: "Enviar",
+        ...(comCartao ? { visual: visualDoCartao(ctx, enfeitesDaPessoa, arrobaDoAlvo(alvo) ?? undefined)! } : {}),
         formulario: {
           blocos: [[`Responder ${arrobaDoAlvo(alvo) ?? "esta pessoa"} por DM.`], ...(linhasDoEnfeite.length > 0 ? [linhasDoEnfeite] : [])],
           avisos: comCartao ? [] : avisosDeDm(alvo, comBotoes ? null : Buffer.byteLength(texto, "utf8"), comBotoes ? [...texto].length : null),
@@ -337,7 +342,7 @@ export function registrarDmsEscrita(server: McpServer, _base: Contexto): void {
       }),
     },
     async ({ botoes, cartao, respostas_rapidas, ...args }, mcp, escrever, ctx) => {
-      const enfeites = conferirEnfeites({ botoes, cartao, respostas_rapidas });
+      const enfeites = conferirEnfeites({ botoes, cartao, respostas_rapidas }, { imagemLocal: true });
       const pediuEnfeite = botoes !== undefined || cartao !== undefined || respostas_rapidas !== undefined;
       // 0.6.0: com uma autorização ativa (dada pelo dono no formulário, com limite e prazo), a resposta sai direto, contando nela.
       // 0.9.0: botão ou cartão que o Claude pede aqui não foi aprovado pelo dono: vai pelo formulário, que o mostra.
@@ -350,7 +355,7 @@ export function registrarDmsEscrita(server: McpServer, _base: Contexto): void {
         return respostaJson({ ...r, autorizacao_id: autorizacao.id, ...(saldo ? { saldo: { limite: saldo.limite, usadas: saldo.usadas, restantes: saldo.restantes, ate: saldo.ate, ativa: saldo.ativa } } : {}) });
       }
       if (enfeites.cartao === undefined && args.texto === undefined) throw new Error("Falta o `texto` da DM (ou mande um `cartao`).");
-      const p = await prepararRespostaDeDm(ctx, args, mcp.mcpReq.signal, undefined, { enfeites });
+      const p = await prepararRespostaDeDm(ctx, args, mcp.mcpReq.signal, undefined, { enfeites, subirImagens: true });
       // Cartão não tem texto para o dono editar: o formulário é só a confirmação.
       return escrever("ig_responder_dm", p.corpo, p.previa, p.enviar, enfeites.cartao ? undefined : p.edicao);
     },

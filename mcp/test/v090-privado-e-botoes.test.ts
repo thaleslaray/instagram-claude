@@ -5,7 +5,7 @@
 import assert from "node:assert/strict";
 import { readFileSync, writeFileSync } from "node:fs";
 import { afterEach, beforeEach, describe, it } from "node:test";
-import { conferirEnfeites, conferirUrlHttps, linhasDosEnfeites, mensagemComBotoes, mensagemComCartao, montarCartaoDaPessoa, normalizarBotoes, normalizarCartao } from "../src/botoes-e-cartao.ts";
+import { conferirEnfeites, conferirUrlHttps, enderecoCurto, linhasDosEnfeites, mensagemComBotoes, mensagemComCartao, montarCartaoDaPessoa, normalizarBotoes, normalizarCartao } from "../src/botoes-e-cartao.ts";
 import { criarContadorPorHora } from "../src/espacador.ts";
 import { gravarRespondidoNoPrivado } from "../src/privados.ts";
 import { esquecerSegredos } from "../src/segredos.ts";
@@ -127,13 +127,17 @@ describe("0.9.0: botões e cartão: regras de campo (sem rede)", () => {
   it("o formulário lê o título e a URL INTEIRA de cada botão, e o cartão item por item", () => {
     assert.deepEqual(linhasDosEnfeites({ botoes: [BOTAO] }), ["Botão:", `- "Ver a aula" → ${URL_AULA}`]);
     assert.deepEqual(linhasDosEnfeites({ botoes: [BOTAO, BOTAO] }).slice(0, 1), ["Botões:"]);
+    // 0.10.0: o cartão é uma linha curta por item; o endereço vai curto (site e começo do caminho), e a imagem só leva o ✓ quando foi conferida.
     const cartao = linhasDosEnfeites({ cartao: [CARTAO] });
-    assert.equal(cartao[0], "Cartão:");
-    assert.ok(cartao.includes("- Título: Aula gravada"));
-    assert.ok(cartao.includes("  Subtítulo: Assista quando quiser"));
-    assert.ok(cartao.includes("  Imagem: https://exemplo.com.br/capa.jpg"));
-    assert.ok(cartao.includes(`  Ao tocar: ${URL_AULA}`));
-    assert.ok(cartao.includes(`  Botão: "Ver a aula" → ${URL_AULA}`));
+    assert.deepEqual(cartao, ["Cartão:", '- Aula gravada · Assista quando quiser · com imagem · ao tocar → exemplo.com.br/aula · botão "Ver a aula" → exemplo.com.br/aula']);
+    assert.ok(linhasDosEnfeites({ cartao: [CARTAO], imagensConferidas: true })[1]!.includes("· imagem ✓ ·"));
+    const dois = linhasDosEnfeites({ cartao: [CARTAO, { titulo: "Outro", subtitulo: "x" }] });
+    assert.equal(dois[0], "Cartão (2 itens, a pessoa desliza para o lado):");
+    assert.ok(dois[1]!.startsWith("1. Aula gravada"));
+    assert.equal(dois[2], "2. Outro · x");
+    assert.equal(enderecoCurto("https://www.google.com/curso"), "google.com/curso");
+    assert.equal(enderecoCurto("https://exemplo.com.br/uma/pasta/muito/comprida/de/verdade?x=1").length, 30);
+    assert.ok(enderecoCurto("https://exemplo.com.br/uma/pasta/muito/comprida/de/verdade").endsWith("…"));
     assert.deepEqual(linhasDosEnfeites({}), []);
   });
 
@@ -389,7 +393,7 @@ describe("0.9.0: botões, cartão e resposta no privado (formulário e autoriza�
       const args = { usuario_id: A, cartao: CARTAO };
       const aberto = await abrir(c, "ig_responder_dm", args);
       const f = formularioDe(aberto);
-      assert.match(f.message, /Cartão:\n- Título: Aula gravada\n {2}Subtítulo: Assista quando quiser\n {2}Imagem: https:\/\/exemplo\.com\.br\/capa\.jpg\n {2}Ao tocar: https:\/\/exemplo\.com\.br\/aula\n {2}Botão: "Ver a aula" → https:\/\/exemplo\.com\.br\/aula/);
+      assert.match(f.message, /Cartão:\n- Aula gravada · Assista quando quiser · imagem ✓ · ao tocar → exemplo\.com\.br\/aula · botão "Ver a aula" → exemplo\.com\.br\/aula/);
       assert.deepEqual(Object.keys(f.requestedSchema.properties), ["confirmo"], "sem campo de texto: o cartão não tem texto");
       const r = await voltar(c, "ig_responder_dm", args, aberto, aceitar({ confirmo: true }));
       assert.equal(r.isError, undefined, textoDe(r));
@@ -616,7 +620,7 @@ describe("0.9.0: botões, cartão e resposta no privado (formulário e autoriza�
       const args = { dm: false, comentarios: false, privado: true, cartao: CARTAO, limite: 20, horas: 2 };
       const aberto = await abrir(c, AUTORIZAR, args);
       const f = formularioDe(aberto);
-      assert.match(f.message, /Em toda resposta no privado vai:\nCartão:\n- Título: Aula gravada/);
+      assert.match(f.message, /Em toda resposta no privado vai:\nCartão:\n- Aula gravada · Assista quando quiser · com imagem/);
       assert.equal(f.requestedSchema.properties.instrucoes!.default, "", "com cartão não há texto para escrever");
       assert.ok(!("modelo_privado" in f.requestedSchema.properties));
     });

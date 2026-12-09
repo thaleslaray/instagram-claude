@@ -12,7 +12,7 @@ const SEMANA = ["dom", "seg", "ter", "qua", "qui", "sex", "sáb"];
 
 /** A data e a hora de um instante no fuso da máquina. */
 function partesLocais(ms: number): Partes {
-  const f = new Intl.DateTimeFormat("en-US", { timeZone: fusoDaMaquina(), year: "numeric", month: "numeric", day: "numeric", hour: "numeric", minute: "numeric", second: "numeric", hourCycle: "h23", weekday: "short" });
+  const f = new Intl.DateTimeFormat("en-US", { timeZone: fusoDaMaquina(), year: "numeric", month: "numeric", day: "numeric", hour: "numeric", minute: "numeric", second: "numeric", hourCycle: "h23" });
   const p: Record<string, string> = {};
   for (const parte of f.formatToParts(new Date(ms))) p[parte.type] = parte.value;
   const dia = Number(p.day);

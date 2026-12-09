@@ -10,6 +10,7 @@ import { createHash } from "node:crypto";
 import { inputRequired, inputResponse } from "@modelcontextprotocol/server";
 import * as z from "zod/v4";
 import { CAMPOS_DE_HORA, comHorasLocais, fusoDaMaquina } from "./fuso.ts";
+import { fecharPreviaDoPedido } from "./previa-visual.ts";
 import { arrobaOuId, contextoDaPrimeiraConta, derivarContexto, escolherConta, type ContaDoRegistro } from "./contas.ts";
 import { idDoEstadoDoFormulario, type RetornoDoFormulario } from "./confirmacao.ts";
 import type { Contexto } from "./contexto.ts";
@@ -472,7 +473,11 @@ export function registrarEscrita<Entrada extends StandardSchemaWithJSON, Saida e
       const formulario = { argumentos: hashDaChamada(nome, args) };
       // A volta de um formulário não roda a ferramenta de novo: vai ao pedido guardado (a resposta nunca é argumento do modelo).
       const retorno = retornoDoFormulario(mcp);
-      if (retorno?.estado !== undefined && !ehEstadoDaEscolha(retorno.estado)) return responderFormulario(ctx.pedidos, nome, formulario, retorno);
+      if (retorno?.estado !== undefined && !ehEstadoDaEscolha(retorno.estado)) {
+        // 0.10.0: o formulário voltou (aceito, recusado ou fechado): a prévia visual, se houver, fecha.
+        const doFormulario = retorno.estado;
+        return responderFormulario(ctx.pedidos, nome, formulario, retorno).finally(() => fecharPreviaDoPedido(ctx, idDoEstadoDoFormulario(doFormulario)));
+      }
       const temFormulario = clienteTemFormulario(server, mcp);
       // 0.5.0: as onze ações não rodam num app sem formulário (nem a leitura que a prévia faria): "Bloqueado", sem pedido, cartão nem janela.
       if (!temFormulario && escondidaSemFormulario(nome) && !comCartaoSemFormulario.has(server)) return Promise.resolve(respostaErro(mensagemSemFormulario(nome, ctx.config.contaId)));

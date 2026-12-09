@@ -92,6 +92,10 @@ export interface Enfeites {
   cartao?: ElementoDeCartao[] | undefined;
   /** 0.10.0: respostas rápidas (quick replies) junto do texto. Não vale com `botoes` nem com `cartao`. */
   respostas_rapidas?: RespostaRapida[] | undefined;
+  /** 0.10.0: as imagens do cartão já foram conferidas (abriram) antes do formulário: ele diz `imagem ✓`. */
+  imagensConferidas?: boolean | undefined;
+  /** 0.10.0: de onde veio cada imagem do cartão, quando era um arquivo do computador (a prévia desenha a foto dali). `null` = veio de um endereço. */
+  arquivosDasImagens?: Array<string | null> | undefined;
 }
 
 // ---- os esquemas das ferramentas (só a forma; as regras e as frases estão nas funções abaixo) ----
@@ -107,7 +111,7 @@ export const BotoesSchema = z.array(BotaoSchema);
 export const ElementoDeCartaoSchema = z.looseObject({
   titulo: z.string().describe(`Título do cartão, até ${MAXIMO_DO_TITULO_DO_CARTAO} caracteres`),
   subtitulo: z.string().optional().describe(`Opcional: subtítulo, até ${MAXIMO_DO_SUBTITULO_DO_CARTAO} caracteres`),
-  imagem: z.string().optional().describe("Opcional: endereço https de uma imagem"),
+  imagem: z.string().optional().describe("Opcional: o caminho de um arquivo JPEG ou PNG do computador (até 8 MB; o servidor o sobe sozinho: nunca monte endereço do Uploadcare à mão) ou um endereço https de uma imagem"),
   link: z.string().optional().describe("Opcional: endereço https que abre ao tocar no cartão"),
   botoes: BotoesSchema.optional().describe(`Opcional: de 1 a ${MAXIMO_DE_BOTOES} botões com link`),
 });
@@ -124,7 +128,7 @@ export const RespostasRapidasSchema = z.array(RespostaRapidaSchema);
 export const DESCRICAO_DAS_RESPOSTAS_RAPIDAS = `Opcional: de 1 a ${MAXIMO_DE_RESPOSTAS_RAPIDAS} respostas rápidas (quick replies) de texto, \`[{titulo, payload?}]\` (título até ${MAXIMO_DO_TITULO_DA_RESPOSTA_RAPIDA} caracteres). Aparecem como botões abaixo do texto e somem quando a pessoa toca; o título tocado vira uma mensagem dela. O \`payload\` do toque só chega por webhook: com o webhook com fila ligado, leia com \`ig_eventos_recebidos\`. Só em DM e no privado; não vale com \`botoes\` nem \`cartao\`. Telefone e e-mail (\`user_phone_number\`, \`user_email\`) estão desligados no Instagram: são recusados`;
 
 export const DESCRICAO_DOS_BOTOES = `Opcional: de 1 a ${MAXIMO_DE_BOTOES} botões com link, \`[{titulo, url}]\` (título até ${MAXIMO_DO_TITULO_DO_BOTAO} caracteres, URL https). O texto vai junto, acima dos botões (até ${MAXIMO_DO_TEXTO_COM_BOTOES} caracteres). Só em DM e no privado; não vale com \`cartao\``;
-export const DESCRICAO_DO_CARTAO = `Opcional: um cartão com imagem, título e botões \`{titulo, subtitulo?, imagem?, link?, botoes?}\` (ou até ${MAXIMO_DE_ELEMENTOS_DO_CARTAO} cartões, num carrossel). O cartão não tem texto de mensagem. Só em DM e no privado; não vale com \`botoes\``;
+export const DESCRICAO_DO_CARTAO = `Opcional: um cartão com imagem, título e botões \`{titulo, subtitulo?, imagem?, link?, botoes?}\` (ou até ${MAXIMO_DE_ELEMENTOS_DO_CARTAO} cartões, num carrossel). A imagem é o caminho de um JPEG ou PNG do computador (use o caminho do arquivo: o servidor o sobe sozinho; nunca monte endereço do Uploadcare à mão) ou um endereço https. O cartão não tem texto de mensagem. Só em DM e no privado; não vale com \`botoes\``;
 
 // ---- as regras ----
 
@@ -166,7 +170,20 @@ export function normalizarBotoes(brutos: unknown, onde = "Botões"): Botao[] | u
   return brutos.map((b, i) => normalizarBotao(b, `${onde}, botão ${i + 1}`));
 }
 
-function normalizarElemento(bruto: unknown, onde: string): ElementoDeCartao {
+/** 0.10.0: o que `imagem` aceita além de https. Só as ferramentas que sobem a foto do computador (DM, privado e lote) ligam `imagemLocal`. */
+export interface OpcoesDoCartao {
+  imagemLocal?: boolean;
+}
+
+/** 0.10.0: parece caminho de arquivo do computador (e não um endereço da internet)? `file://` também vale. */
+export function pareceCaminhoLocal(texto: string): boolean {
+  const t = texto.trim();
+  if (/^file:\/\//i.test(t)) return true;
+  if (/^[a-z][a-z0-9+.-]*:\/\//i.test(t)) return false;
+  return t.startsWith("/") || t.startsWith("~") || t.startsWith("./") || t.startsWith("../") || /^[A-Za-z]:[\\/]/.test(t) || t.startsWith("\\\\");
+}
+
+function normalizarElemento(bruto: unknown, onde: string, opcoes: OpcoesDoCartao = {}): ElementoDeCartao {
   if (typeof bruto !== "object" || bruto === null || Array.isArray(bruto)) throw new Error(`${onde}: o cartão é um objeto com \`titulo\` e, se quiser, \`subtitulo\`, \`imagem\`, \`link\` e \`botoes\`.`);
   const e = bruto as Record<string, unknown>;
   const conhecidos = ["titulo", "subtitulo", "imagem", "link", "botoes"];
@@ -182,7 +199,12 @@ function normalizarElemento(bruto: unknown, onde: string): ElementoDeCartao {
     if (letras(subtitulo) > MAXIMO_DO_SUBTITULO_DO_CARTAO) throw new Error(`${onde}: o subtítulo tem ${letras(subtitulo)} caracteres; o máximo é ${MAXIMO_DO_SUBTITULO_DO_CARTAO}.`);
     if (subtitulo !== "") saida.subtitulo = subtitulo;
   }
-  if (e.imagem !== undefined && e.imagem !== null && e.imagem !== "") saida.imagem = conferirUrlHttps(e.imagem, `${onde}, imagem`);
+  if (e.imagem !== undefined && e.imagem !== null && e.imagem !== "") {
+    if (typeof e.imagem === "string" && pareceCaminhoLocal(e.imagem)) {
+      if (!opcoes.imagemLocal) throw new Error(`${onde}, imagem: foto do computador só vale numa resposta com formulário (DM, privado ou lote). Aqui a imagem precisa ser um endereço que comece com https://.`);
+      saida.imagem = e.imagem.trim();
+    } else saida.imagem = conferirUrlHttps(e.imagem, `${onde}, imagem`);
+  }
   if (e.link !== undefined && e.link !== null && e.link !== "") saida.link = conferirUrlHttps(e.link, `${onde}, link`);
   const botoes = normalizarBotoes(e.botoes, `${onde}, botões`);
   if (botoes) saida.botoes = botoes;
@@ -194,12 +216,12 @@ function normalizarElemento(bruto: unknown, onde: string): ElementoDeCartao {
 }
 
 /** Confere e limpa o cartão (um objeto, ou uma lista de 1 a 10). Devolve sempre a lista. Lança a frase em português. */
-export function normalizarCartao(bruto: unknown, onde = "Cartão"): ElementoDeCartao[] | undefined {
+export function normalizarCartao(bruto: unknown, onde = "Cartão", opcoes: OpcoesDoCartao = {}): ElementoDeCartao[] | undefined {
   if (bruto === undefined || bruto === null) return undefined;
   const lista = Array.isArray(bruto) ? bruto : [bruto];
   if (lista.length === 0) throw new Error(`${onde}: mande ao menos um cartão.`);
   if (lista.length > MAXIMO_DE_ELEMENTOS_DO_CARTAO) throw new Error(`${onde}: ${lista.length} cartões; o Instagram aceita no máximo ${MAXIMO_DE_ELEMENTOS_DO_CARTAO}.`);
-  return lista.map((e, i) => normalizarElemento(e, lista.length === 1 ? onde : `${onde}, cartão ${i + 1}`));
+  return lista.map((e, i) => normalizarElemento(e, lista.length === 1 ? onde : `${onde}, cartão ${i + 1}`, opcoes));
 }
 
 /** A frase de quando pedem resposta rápida de telefone ou e-mail (desligadas no Instagram). */
@@ -252,9 +274,9 @@ export function normalizarRespostasRapidas(brutas: unknown, onde = "Respostas r�
  * Confere os campos juntos: cada um nas suas regras e, no máximo, um deles (botões, cartão ou respostas rápidas). Devolve só o que veio.
  * Lança a frase em português.
  */
-export function conferirEnfeites(bruto: { botoes?: unknown; cartao?: unknown; respostas_rapidas?: unknown }): Enfeites {
+export function conferirEnfeites(bruto: { botoes?: unknown; cartao?: unknown; respostas_rapidas?: unknown }, opcoes: OpcoesDoCartao = {}): Enfeites {
   const botoes = normalizarBotoes(bruto.botoes);
-  const cartao = normalizarCartao(bruto.cartao);
+  const cartao = normalizarCartao(bruto.cartao, "Cartão", opcoes);
   const respostasRapidas = normalizarRespostasRapidas(bruto.respostas_rapidas);
   if (botoes && cartao) throw new Error("Mande `botoes` OU `cartao`, não os dois: o Instagram aceita um modelo por mensagem. Para ter botões no cartão, ponha-os dentro do `cartao`.");
   if (respostasRapidas && (botoes || cartao)) throw new Error(`Mande \`respostas_rapidas\` OU ${botoes ? "`botoes`" : "`cartao`"}, não os dois: a doc da Meta só descreve resposta rápida numa mensagem de texto simples, sem botões nem cartão.`);
@@ -397,15 +419,33 @@ export function linhasDosBotoes(botoes: readonly Botao[]): string[] {
   return [botoes.length === 1 ? "Botão:" : "Botões:", ...botoes.map((b) => `- ${linhaDoBotao(b)}`)];
 }
 
-export function linhasDoCartao(cartao: readonly ElementoDeCartao[]): string[] {
+/** 0.10.0: o endereço como o dono o lê no formulário: o site e o começo do caminho, até ~30 caracteres, com "…" quando corta. A prévia mostra o inteiro. */
+export function enderecoCurto(url: string, max = 30): string {
+  let texto = url;
+  try {
+    const u = new URL(url);
+    texto = `${u.host.replace(/^www\./, "")}${u.pathname === "/" ? "" : u.pathname}`;
+  } catch {
+    // não é endereço: mostra como veio
+  }
+  const l = [...texto];
+  return l.length > max ? `${l.slice(0, max - 1).join("")}…` : texto;
+}
+
+/**
+ * 0.10.0: uma linha curta por cartão, como o dono a lê no formulário: `1. Curso de IA · Turma de janeiro · imagem ✓ · botão "Ver site" → google.com/curso`.
+ * `imagensConferidas`: as imagens foram conferidas (abriram) antes do formulário: aí é `imagem ✓`; sem isso, só `com imagem`.
+ */
+export function linhasDoCartao(cartao: readonly ElementoDeCartao[], imagensConferidas = false): string[] {
   const linhas: string[] = [cartao.length === 1 ? "Cartão:" : `Cartão (${cartao.length} itens, a pessoa desliza para o lado):`];
   for (const [i, e] of cartao.entries()) {
-    const marca = cartao.length === 1 ? "" : `${i + 1}. `;
-    linhas.push(`- ${marca}Título: ${e.titulo}`);
-    if (e.subtitulo !== undefined) linhas.push(`  Subtítulo: ${e.subtitulo}`);
-    if (e.imagem !== undefined) linhas.push(`  Imagem: ${e.imagem}`);
-    if (e.link !== undefined) linhas.push(`  Ao tocar: ${e.link}`);
-    for (const b of e.botoes ?? []) linhas.push(`  Botão: ${linhaDoBotao(b)}`);
+    const partes = [e.titulo];
+    if (e.subtitulo !== undefined) partes.push(e.subtitulo);
+    if (e.imagem !== undefined) partes.push(imagensConferidas ? "imagem ✓" : "com imagem");
+    if (e.link !== undefined) partes.push(`ao tocar → ${enderecoCurto(e.link)}`);
+    const botoes = e.botoes ?? [];
+    if (botoes.length > 0) partes.push(`${botoes.length === 1 ? "botão" : "botões"} ${botoes.map((b) => `"${b.titulo}" → ${enderecoCurto(b.url)}`).join(", ")}`);
+    linhas.push(`${cartao.length === 1 ? "- " : `${i + 1}. `}${partes.join(" · ")}`);
   }
   return linhas;
 }
@@ -418,7 +458,7 @@ export function linhasDasRespostasRapidas(respostas: readonly RespostaRapida[]):
 /** Os botões, o cartão ou as respostas rápidas em linhas, na ordem em que o dono lê. Vazio sem nenhum. */
 export function linhasDosEnfeites(enfeites: Enfeites): string[] {
   if (enfeites.botoes) return linhasDosBotoes(enfeites.botoes);
-  if (enfeites.cartao) return linhasDoCartao(enfeites.cartao);
+  if (enfeites.cartao) return linhasDoCartao(enfeites.cartao, enfeites.imagensConferidas === true);
   if (enfeites.respostas_rapidas) return linhasDasRespostasRapidas(enfeites.respostas_rapidas);
   return [];
 }

@@ -10,7 +10,7 @@ import { createHash } from "node:crypto";
 import { readFile } from "node:fs/promises";
 import { ehExtensao, ErroConfig, lerCampo } from "./config.ts";
 import { limpar } from "./segredos.ts";
-import { ehJpeg, LIMITES } from "./validacao-midia.ts";
+import { ehJpeg, ehPng, LIMITES } from "./validacao-midia.ts";
 
 export const BASE_DO_UPLOAD_PADRAO = "https://upload.uploadcare.com";
 
@@ -37,8 +37,11 @@ export class ErroUploadcare extends Error {
 }
 
 export interface Hospedagem {
-  /** Sobe a foto JPEG local e devolve o endereço público que a Meta vai baixar. */
-  enviar(caminho: string): Promise<{ url: string }>;
+  /**
+   * Sobe a foto local e devolve o endereço público que a Meta vai baixar. Só JPEG, a não ser com `aceitaPng` (o cartão de DM aceita
+   * PNG, e o PNG sobe como está, sem converter).
+   */
+  enviar(caminho: string, opcoes?: { aceitaPng?: boolean }): Promise<{ url: string }>;
 }
 
 /** Prefixo do CDN da conta: 10 primeiros caracteres do SHA-256 da chave pública, em base 36. */
@@ -79,15 +82,17 @@ export function criarHospedagemUploadcare(opcoes: OpcoesUploadcare): Hospedagem 
   const uploadBase = opcoes.uploadBase === undefined ? BASE_DO_UPLOAD_PADRAO : baseTrocada("Base do upload", opcoes.uploadBase);
   const cdnBase = opcoes.cdnBase === undefined ? `https://${prefixoDoCdn(chave)}.ucarecd.net` : baseTrocada("Base do CDN", opcoes.cdnBase);
 
-  async function enviar(caminho: string): Promise<{ url: string }> {
+  async function enviar(caminho: string, opcoesDoEnvio: { aceitaPng?: boolean } = {}): Promise<{ url: string }> {
     const bytes = await readFile(caminho);
-    if (!ehJpeg(bytes)) throw new ErroUploadcare("Só foto JPEG sobe para o Uploadcare. Nada foi enviado.");
+    const png = opcoesDoEnvio.aceitaPng === true && ehPng(bytes);
+    if (!ehJpeg(bytes) && !png) throw new ErroUploadcare(opcoesDoEnvio.aceitaPng ? "Só foto JPEG ou PNG sobe para o Uploadcare. Nada foi enviado." : "Só foto JPEG sobe para o Uploadcare. Nada foi enviado.");
     if (bytes.length > LIMITES.imagemBytes) throw new ErroUploadcare("A foto passa de 8 MB. Nada foi enviado.");
 
     const form = new FormData();
     form.set("UPLOADCARE_PUB_KEY", chave);
     form.set("UPLOADCARE_STORE", "0");
-    form.set("file", new Blob([new Uint8Array(bytes)], { type: "image/jpeg" }), "foto.jpg");
+    const nome = png ? "foto.png" : "foto.jpg";
+    form.set("file", new Blob([new Uint8Array(bytes)], { type: png ? "image/png" : "image/jpeg" }), nome);
 
     const usarFetch = opcoes.fetch ?? globalThis.fetch;
     let resposta: Response;
@@ -108,7 +113,7 @@ export function criarHospedagemUploadcare(opcoes: OpcoesUploadcare): Hospedagem 
     if (typeof uuid !== "string" || !/^[A-Za-z0-9-]{8,64}$/.test(uuid)) {
       throw new ErroUploadcare("O Uploadcare respondeu sem o identificador da foto. Nada foi publicado; tente de novo.");
     }
-    return { url: `${cdnBase}/${uuid}/foto.jpg` };
+    return { url: `${cdnBase}/${uuid}/${nome}` };
   }
 
   return { enviar };
