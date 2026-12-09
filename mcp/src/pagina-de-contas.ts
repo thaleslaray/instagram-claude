@@ -428,6 +428,7 @@ ${itens.join("\n")}
     return pagina(
       "Contas do Instagram",
       `<h1>Contas do Instagram</h1>
+${avisoHtml}
 <p class="sub">Conectadas agora</p>
 ${vazio}
 ${repetidas.join("\n")}
@@ -436,7 +437,6 @@ ${repetidas.join("\n")}
 <div class="linha"><input type="text" name="nome" maxlength="60" autocomplete="off" aria-label="Nome do cliente (opcional)" placeholder="Nome do cliente (opcional)"></div>
 <div class="linha" style="margin-top:8px"><input type="password" name="token" autocomplete="off" spellcheck="false" aria-label="Token do Instagram" placeholder="Cole o token (começa com EAA)"><button type="submit">Verificar</button></div>
 </form>
-${avisoHtml}
 ${botaoAdicionar}
 <div class="rodape">
 <span class="nota">Vale na hora, sem reiniciar. O token não passa pelo chat.</span>

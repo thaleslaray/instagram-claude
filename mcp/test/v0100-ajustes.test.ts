@@ -276,6 +276,23 @@ describe("0.10.0 (ajustes): conta, formulário, descoberta e cliente", () => {
       assert.deepEqual(lerClientes(m.caminhoConfiguracao), { [refDoToken(T2)]: "Estúdio da Mia" }, "nome vazio volta ao nome do portfólio");
     });
 
+    it("0.10.1 (N9): a confirmação (\"✓ Pronto…\") aparece no TOPO da página, antes da lista de contas, visível sem rolar", async () => {
+      await ligarPelaPagina();
+      const { url } = await abrirPaginaDeContas(m.ctx);
+      const renomeado = await post(url, "renomear", { ref: refDoToken(T1), nome: "Loja da Ana" });
+      const confirmacao = renomeado.indexOf("&#10003; Pronto: o token 1 agora é");
+      assert.ok(confirmacao > 0, "a confirmação existe");
+      assert.ok(confirmacao < renomeado.indexOf("Conectadas agora"), "vem antes da lista de contas");
+      assert.ok(confirmacao > renomeado.indexOf("<h1>"), "logo depois do título");
+      assert.ok(confirmacao < renomeado.indexOf("Adicionar conta"), "e muito antes do fim da página");
+      assert.equal(renomeado.split("class=\"aviso ").length - 1, 1, "uma só vez");
+      const tirado = await post(url, "renomear", { ref: refDoToken(T1), nome: "" });
+      assert.ok(tirado.indexOf("Tirei o nome do token 1") < tirado.indexOf("Conectadas agora"));
+      // um erro (nome ou token com problema) também sobe para o topo
+      const ruim = await post(url, "verificar", { token: "" });
+      assert.ok(ruim.indexOf("class=\"aviso ") < ruim.indexOf("Conectadas agora"));
+    });
+
     it("ig_contas agrupa por cliente e `busca` filtra pelo @ ou pelo nome (sem acento)", async () => {
       await ligar(TRES);
       m.ctx.contas.clientes = { [refDoToken(T1)]: "Loja da Ana" };
