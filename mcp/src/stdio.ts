@@ -2,9 +2,10 @@
 // Entrada do servidor por stdio. stdout é do protocolo: todo log vai para stderr.
 
 import { serveStdio, StdioServerTransport } from "@modelcontextprotocol/server/stdio";
-import { escolherCofre, lerTokensDoCofre } from "./cofre.ts";
-import { descobrirContas, migrarArquivosDeAntes } from "./contas.ts";
-import { gravarContasSalvas, lerContasSalvas, lerContaSalva, sincronizarComACodeTab } from "./sincronia.ts";
+import { escolherCofre } from "./cofre.ts";
+import { descobertaDoContexto, migrarArquivosDeAntes } from "./contas.ts";
+import { escolherArmazemDeExtras } from "./tokens-extras.ts";
+import { CAMINHO_CONFIGURACAO_PADRAO, gravarContasSalvas, lerContasSalvas, lerContasVersao, lerContaSalva, sincronizarComACodeTab } from "./sincronia.ts";
 import { executarReal } from "./sistema.ts";
 import { CAMINHO_AUTORIZACAO_PADRAO } from "./autorizacao.ts";
 import { ambienteDoProcesso, ehBaseLocal, ehExtensao, lerConfig, pastaDeDados, servirAsDuasEras } from "./config.ts";
@@ -27,16 +28,18 @@ function iniciar(): void {
   // Com a Graph falsa em 127.0.0.1 (só o autoteste e os testes), o arquivo da autorização vai para uma pasta temporária:
   // nada de teste lê, muda ou apaga o arquivo de verdade do dono. Com a Meta de verdade, a pasta do usuário.
   const caminhoAutorizacao = ehBaseLocal(config.graphBase) ? join(tmpdir(), `instagram-mcp-teste-${process.pid}`, "autorizacao.json") : CAMINHO_AUTORIZACAO_PADRAO;
-  const ctx = criarContexto(config, new ClienteGraph({ config, cofre }), cofre, hospedagem, undefined, { caminhoAutorizacao });
-  // 0.10.0: as contas vêm da descoberta: para cada token do cofre, /me e /me/assigned_instagram_accounts. As ferramentas esperam por ela.
-  // Com a Graph falsa, as pastas por conta e a lista guardada ficam numa pasta temporária ou de fora: nada toca a pasta de dados do dono.
+  // 0.10.0: as contas vêm da descoberta: para cada token (os do campo da extensão e os que a página de contas adicionou), /me e
+  // /me/assigned_instagram_accounts. As ferramentas esperam por ela.
+  // Com a Graph falsa, as pastas por conta, a lista guardada e os tokens da página ficam numa pasta temporária ou em memória: nada toca
+  // a pasta de dados nem o cofre do dono.
   const local = ehBaseLocal(config.graphBase);
   const pasta = local ? join(tmpdir(), `instagram-mcp-teste-${process.pid}`) : pastaDeDados();
+  const caminhoConfiguracao = local ? join(pasta, "configuracao.json") : CAMINHO_CONFIGURACAO_PADRAO;
+  const ctx = criarContexto(config, new ClienteGraph({ config, cofre }), cofre, hospedagem, undefined, { caminhoAutorizacao, caminhoConfiguracao, armazemDeExtras: escolherArmazemDeExtras(config) });
   if (!local) ctx.contas.conhecidasDeAntes = lerContasSalvas();
-  void ctx.contas.descobrir(
-    async () => descobrirContas({ config, tokens: await lerTokensDoCofre(cofre), preferida: config.contaId || null, pasta }),
-    (registro) => depoisDaDescoberta(registro.contas, config.contaId, pasta, local),
-  );
+  void ctx.contas.descobrir(descobertaDoContexto(ctx, pasta), (registro) => depoisDaDescoberta(registro.contas, config.contaId, pasta, local));
+  // 0.10.0: a página de contas de outra cópia (Desktop e aba Code rodam separadas) sobe `contas_versao`: aqui se confere antes de resolver uma conta.
+  ctx.contas.ligarVersao(() => lerContasVersao(caminhoConfiguracao));
   // 0.8.1: a cópia da extensão guarda o token do campo (e o IG ID) onde a cópia da aba Code os acha. Nunca derruba nem imprime o valor.
   ctx.sincronia = sincronizarComACodeTab(config, { executar: executarReal, env: ambienteDoProcesso() });
   // 0.11.0: o webhook com fila. O campo da extensão manda; sem ele vale o que a extensão guardou (com a Graph falsa, nunca lê os arquivos do dono).

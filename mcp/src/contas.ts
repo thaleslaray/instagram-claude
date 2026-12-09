@@ -18,6 +18,7 @@ import { ErroGraph } from "./erros.ts";
 import { ClienteGraph } from "./graph.ts";
 import { limpar } from "./segredos.ts";
 import type { ContaSalva } from "./sincronia.ts";
+import { lerListaDeTokens, refDoToken } from "./tokens-extras.ts";
 
 /** Acima disto `ig_contas` avisa que a lista está longa. */
 export const LISTA_LONGA_DE_CONTAS = 50;
@@ -25,6 +26,10 @@ export const LISTA_LONGA_DE_CONTAS = 50;
 const MAXIMO_DE_CONTAS_POR_TOKEN = 1_000;
 /** Se um token falhou na partida, uma chamada de ferramenta tenta de novo, no máximo a cada 30 s (a Meta pode ter caído só na hora). */
 export const INTERVALO_DE_NOVA_TENTATIVA_MS = 30_000;
+/** Cada cópia confere o número `contas_versao` de configuracao.json no máximo uma vez a cada 2 s. */
+export const INTERVALO_DA_CONFERENCIA_DE_VERSAO_MS = 2_000;
+/** Fecha as frases de "Há N contas" e de conta desconhecida. */
+export const FRASE_PARA_ADICIONAR_CONTA = "Para adicionar uma conta, peça para abrir a página de contas.";
 
 export interface ContaDoRegistro {
   /** O IG ID: a chave de tudo (pastas, autorização, rotas da Graph). O @ pode mudar. */
@@ -45,6 +50,10 @@ export interface ContaDoRegistro {
 export interface TokenDoRegistro {
   /** Posição na lista, começando em 1 ("token 2"). */
   posicao: number;
+  /** De onde veio: do campo da extensão (sem botão de remover) ou da página de contas. */
+  origem: "campo" | "pagina";
+  /** Identificador curto do token (um resumo, nunca o valor): a página o usa para apontar qual remover. */
+  ref: string;
   /** O nome do usuário do sistema (`/me`), quando a Meta o deu. */
   usuario: string | null;
   ok: boolean;
@@ -97,6 +106,9 @@ export class RegistroDeContas {
   #refazer: (() => Promise<ResultadoDaDescoberta>) | null = null;
   #depois: ((registro: RegistroDeContas) => void) | null = null;
   #ultimaTentativa = 0;
+  #lerVersao: (() => number) | null = null;
+  #versaoVista = 0;
+  #ultimaConferencia = 0;
   readonly #agora: () => number;
 
   constructor(opcoes: { sintetico?: boolean; agora?: () => number } = {}) {
@@ -108,11 +120,11 @@ export class RegistroDeContas {
    * O registro de UMA conta: o que os testes e as cópias sem descoberta usam (o ctx.conta e o cliente da Graph que o Contexto já tem).
    * Sem token para listar: não há o que repetir.
    */
-  static unica(id: string, graph: ClienteGraph, conta: { arroba: string | null }): RegistroDeContas {
-    const registro = new RegistroDeContas({ sintetico: true });
+  static unica(id: string, graph: ClienteGraph, conta: { arroba: string | null }, agora?: () => number): RegistroDeContas {
+    const registro = new RegistroDeContas({ sintetico: true, ...(agora ? { agora } : {}) });
     if (id !== "") {
       registro.contas = [{ id, conta, indiceDoToken: 0, graph }];
-      registro.tokens = [{ posicao: 1, usuario: null, ok: true, motivo: null, contas: [id], graph }];
+      registro.tokens = [{ posicao: 1, origem: "campo", ref: "", usuario: null, ok: true, motivo: null, contas: [id], graph }];
     }
     return registro;
   }
@@ -128,9 +140,48 @@ export class RegistroDeContas {
     return this.#pronta;
   }
 
+  /**
+   * Liga a conferência de `contas_versao` (a página de contas de OUTRA cópia sobe esse número quando adiciona ou remove uma conta).
+   * Antes de resolver uma conta, `esperar` o lê (no máximo uma vez a cada 2 s) e, se mudou, relê o cofre e refaz a descoberta.
+   */
+  ligarVersao(ler: () => number): void {
+    this.#lerVersao = ler;
+    try {
+      this.#versaoVista = ler();
+    } catch {
+      this.#versaoVista = 0;
+    }
+  }
+
+  /** Refaz a descoberta agora (a cópia que mexeu nos tokens). `versao` é o número que ela acabou de gravar, para não se reler à toa. */
+  async recarregar(versao?: number): Promise<void> {
+    await this.#pronta;
+    if (versao !== undefined) this.#versaoVista = versao;
+    if (!this.#refazer) return;
+    this.#pronta = this.#executar();
+    await this.#pronta;
+  }
+
   /** Espera a descoberta da partida; se algum token falhou há mais de 30 s, tenta de novo antes. */
   async esperar(): Promise<void> {
     await this.#pronta;
+    if (this.#lerVersao && this.#refazer) {
+      const agora = this.#agora();
+      if (agora - this.#ultimaConferencia >= INTERVALO_DA_CONFERENCIA_DE_VERSAO_MS) {
+        this.#ultimaConferencia = agora;
+        let versao = this.#versaoVista;
+        try {
+          versao = this.#lerVersao();
+        } catch {
+          // Arquivo ilegível agora: vale o que já se sabe.
+        }
+        if (versao !== this.#versaoVista) {
+          this.#versaoVista = versao;
+          this.#pronta = this.#executar();
+          await this.#pronta;
+        }
+      }
+    }
     const faltaAlgo = this.tokens.length === 0 || this.tokens.some((t) => !t.ok);
     if (this.#refazer && faltaAlgo && this.#agora() - this.#ultimaTentativa >= INTERVALO_DE_NOVA_TENTATIVA_MS) {
       this.#pronta = this.#executar();
@@ -187,8 +238,10 @@ function motivoLegivel(erro: unknown): string {
 
 export interface OpcoesDaDescoberta {
   config: Config;
-  /** Os tokens, na ordem do campo. */
+  /** Os tokens, na ordem: os do campo da extensão e depois os da página de contas. */
   tokens: readonly string[];
+  /** Quantos dos primeiros vêm do campo da extensão (padrão: todos). Os demais vêm da página de contas. */
+  doCampo?: number;
   /** O IG ID que aparece primeiro (IG_ACCOUNT_ID ou o conta_id salvo), se houver. Só põe a conta na frente; não limita as outras. */
   preferida?: string | null;
   /** A pasta de dados: com ela, cada conta ganha `contas/<id>/privados.json` e `publicacoes.json`. */
@@ -206,7 +259,7 @@ export async function descobrirContas(o: OpcoesDaDescoberta): Promise<ResultadoD
     o.tokens.map(async (token, i) => {
       const cofre = new CofreEmMemoria(token);
       const graph = o.criarGraph ? o.criarGraph(token) : new ClienteGraph({ config: o.config, cofre });
-      const registro: TokenDoRegistro = { posicao: i + 1, usuario: null, ok: false, motivo: null, contas: [], graph, cofre };
+      const registro: TokenDoRegistro = { posicao: i + 1, origem: i < (o.doCampo ?? o.tokens.length) ? "campo" : "pagina", ref: refDoToken(token), usuario: null, ok: false, motivo: null, contas: [], graph, cofre };
       const achadas: Array<{ id: string; arroba: string | null }> = [];
       try {
         const eu = await graph.get<{ name?: unknown }>("me", { fields: "name" });
@@ -268,7 +321,7 @@ export async function resolverConta(registro: RegistroDeContas, valor?: string |
   const pedido = (valor ?? "").trim();
   if (pedido === "") {
     if (contas.length === 1) return contas[0]!;
-    throw new Error(`Há ${contas.length} contas conectadas: ${listaDeContas(contas)}. Diga qual usar no parâmetro \`conta\` (o @ ou o ID). Nada foi feito.${textoDasFalhas}`);
+    throw new Error(`Há ${contas.length} contas conectadas: ${listaDeContas(contas)}. Diga qual usar no parâmetro \`conta\` (o @ ou o ID). Nada foi feito.${textoDasFalhas} ${FRASE_PARA_ADICIONAR_CONTA}`);
   }
   const procurado = pedido.replace(/^@/, "").toLowerCase();
   const achada = contas.find((c) => c.id === pedido || (c.conta.arroba !== null && c.conta.arroba.toLowerCase() === procurado));
@@ -277,7 +330,7 @@ export async function resolverConta(registro: RegistroDeContas, valor?: string |
   if (deAntes && falhas.length > 0) {
     throw new Error(`A conta ${deAntes.arroba ? `@${deAntes.arroba}` : deAntes.id} está fora agora, porque o token dela falhou: ${falhas.join("; ")}. Nada foi feito.`);
   }
-  throw new Error(`Não achei a conta "${pedido}". As contas conectadas são: ${listaDeContas(contas)}. Nada foi feito.${textoDasFalhas}`);
+  throw new Error(`Não achei a conta "${pedido}". As contas conectadas são: ${listaDeContas(contas)}. Nada foi feito.${textoDasFalhas} ${FRASE_PARA_ADICIONAR_CONTA}`);
 }
 
 /** Os Contextos já derivados, um por conta: o mesmo objeto a cada chamada, para o estado que se guarda por Contexto (publicação em segundo plano, nomes lembrados) continuar achando o seu. */
@@ -386,4 +439,15 @@ export function moverArquivosParaConta(pasta: string, contaId: string): string[]
 export function migrarArquivosDeAntes(contas: readonly { id: string }[], configurada: string | null, pasta: string): { conta: string | null; movidos: string[] } {
   const conta = contaDosArquivosAntigos(configurada, contas);
   return { conta, movidos: conta === null ? [] : moverArquivosParaConta(pasta, conta) };
+}
+
+/**
+ * A descoberta que a partida, a página de contas e a conferência de `contas_versao` rodam: relê os tokens do campo (cofre) e da página
+ * (armazém) a cada vez, então o que a página gravou vale na hora, sem reiniciar.
+ */
+export function descobertaDoContexto(ctx: Contexto, pasta: string | null): () => Promise<ResultadoDaDescoberta> {
+  return async () => {
+    const { tokens, doCampo } = await lerListaDeTokens(ctx.cofre, ctx.armazemDeExtras);
+    return descobrirContas({ config: ctx.config, tokens, doCampo, preferida: ctx.config.contaId || null, pasta });
+  };
 }

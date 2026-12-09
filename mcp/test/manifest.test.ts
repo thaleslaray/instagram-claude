@@ -12,7 +12,8 @@ describe("mcpb/manifest.json", () => {
     assert.equal(uc.IG_TOKEN.sensitive, true);
     assert.equal(uc.IG_TOKEN.required, true);
     assert.equal(uc.IG_ACCOUNT_ID.required, false, "0.10.0: o IG ID é opcional (só põe a conta em primeiro)");
-    assert.equal(uc.IG_TOKEN.title, "Token do Instagram (um ou mais)");
+    assert.equal(uc.IG_TOKEN.title, "Token do Instagram");
+    assert.equal(uc.IG_TOKEN.description, "O token da sua primeira conta. Para mais contas, peça ao Claude para abrir a página de contas.");
     assert.notEqual(uc.IG_ACCOUNT_ID.sensitive, true);
     const chave = uc.IG_UPLOADCARE_PUBLIC_KEY;
     assert.equal(chave.required, false);

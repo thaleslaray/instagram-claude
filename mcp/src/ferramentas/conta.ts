@@ -5,7 +5,8 @@ import * as z from "zod/v4";
 import type { Contexto } from "../contexto.ts";
 import { mensagemSemToken } from "../cofre.ts";
 import { LISTA_LONGA_DE_CONTAS, listaDeContas } from "../contas.ts";
-import { registrarLeitura, respostaErro, respostaJson } from "../respostas.ts";
+import { abrirPaginaDeContas } from "../pagina-de-contas.ts";
+import { registrarApoioDeConfirmacao, registrarLeitura, respostaErro, respostaJson } from "../respostas.ts";
 import { limpar } from "../segredos.ts";
 
 export const CAMPOS_CONTA = [
@@ -57,6 +58,33 @@ export function registrarConta(server: McpServer, base: Contexto): void {
     },
   );
 
+  // ---- ig_gerenciar_contas (0.10.0) ----
+  // Sem formulário: abrir a página não muda nada sozinho. O token entra pela página, nunca pelo chat.
+  registrarApoioDeConfirmacao(
+    server,
+    "ig_gerenciar_contas",
+    { readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: true },
+    undefined,
+    {
+      title: "Adicionar ou remover contas do Instagram",
+      description:
+        "Abre no navegador do dono uma página local para ele adicionar ou remover contas do Instagram (colar o token de outro portfólio, ver as contas conectadas, remover). " +
+        "Use quando o dono pedir para adicionar, trocar ou remover uma conta. Abrir a página não muda nada sozinho. Passe ao dono a frase que esta ferramenta devolve. " +
+        "NUNCA peça o token no chat: ele é colado só na página. Se já houver uma página aberta, devolve o mesmo endereço. A página fecha sozinha em 10 minutos. " +
+        'Exemplos: "quero adicionar uma conta do Instagram", "tira a conta @fulano daqui".',
+      inputSchema: z.strictObject({}),
+      outputSchema: z.object({
+        url: z.string().describe("O endereço da página (só neste computador)"),
+        frase: z.string().describe("A frase para passar ao dono"),
+        navegador_aberto: z.boolean().describe("Falso quando o navegador não abriu: o dono precisa abrir o endereço"),
+      }),
+    },
+    async () => {
+      const aberta = await abrirPaginaDeContas(base);
+      return respostaJson({ url: aberta.url, frase: aberta.frase, navegador_aberto: aberta.navegador });
+    },
+  );
+
   // ---- ig_contas (0.10.0) ----
   registrarLeitura(
     server,
@@ -75,7 +103,7 @@ export function registrarConta(server: McpServer, base: Contexto): void {
             id: z.string(),
             seguidores: z.number().int().optional(),
             midias: z.number().int().optional(),
-            token: z.string().describe('De qual token vem: "token 1", "token 2"... (a posição na lista do campo da extensão)'),
+            token: z.string().describe('De qual token vem: "token 1", "token 2"... (a posição na lista de tokens: primeiro os do campo da extensão, depois os da página de contas)'),
             erro: z.string().optional().describe("Só quando a leitura desta conta falhou"),
           }),
         ),

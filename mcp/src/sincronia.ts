@@ -87,6 +87,19 @@ export function gravarContasSalvas(contas: readonly ContaSalva[], caminho: strin
   gravarArquivoDeConfiguracao(caminho, { ...lerArquivoDeConfiguracao(caminho), contas: novas });
 }
 
+/** 0.10.0: o número `contas_versao` de configuracao.json (0 se não existir). Sobe a cada vez que a página de contas adiciona ou remove um token. */
+export function lerContasVersao(caminho: string = CAMINHO_CONFIGURACAO_PADRAO): number {
+  const n = lerArquivoDeConfiguracao(caminho).contas_versao;
+  return typeof n === "number" && Number.isInteger(n) && n >= 0 ? n : 0;
+}
+
+/** 0.10.0: sobe `contas_versao` em 1, sem mexer no resto do arquivo. As outras cópias leem esse número e refazem a descoberta. Devolve o novo. */
+export function subirContasVersao(caminho: string = CAMINHO_CONFIGURACAO_PADRAO): number {
+  const novo = lerContasVersao(caminho) + 1;
+  gravarArquivoDeConfiguracao(caminho, { ...lerArquivoDeConfiguracao(caminho), contas_versao: novo });
+  return novo;
+}
+
 /** 0.11.0: o endereço do webhook com fila que a extensão guardou (o token fica no cofre, nunca aqui), ou null. */
 export function lerWebhookUrlSalva(caminho: string = CAMINHO_CONFIGURACAO_PADRAO): string | null {
   const url = lerArquivoDeConfiguracao(caminho).webhook_url;

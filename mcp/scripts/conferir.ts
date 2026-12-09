@@ -2,7 +2,8 @@
 // Imprime contagens, nunca conteúdo de DM. Variáveis opcionais:
 //   IG_CONFERIR_VERSOES=v27.0,v26.0   IG_CONFERIR_PERFIL_PUBLICO=bluebottle
 
-import { escolherCofre, lerTokensDoCofre, type Cofre } from "../src/cofre.ts";
+import { escolherCofre, type Cofre } from "../src/cofre.ts";
+import { escolherArmazemDeExtras, lerListaDeTokens } from "../src/tokens-extras.ts";
 import { conferir, formatarTabela, PERFIL_PUBLICO_PADRAO, VERSOES_PADRAO } from "../src/conferencia.ts";
 import { lerConfig } from "../src/config.ts";
 import { descobrirContas } from "../src/contas.ts";
@@ -12,7 +13,8 @@ try {
   let cofre: Cofre = escolherCofre(config);
   // 0.10.0: sem IG_ACCOUNT_ID, confere a primeira conta que o token alcança.
   if (config.contaId === "") {
-    const achadas = await descobrirContas({ config, tokens: await lerTokensDoCofre(cofre) });
+    const lista = await lerListaDeTokens(cofre, escolherArmazemDeExtras(config));
+    const achadas = await descobrirContas({ config, tokens: lista.tokens, doCampo: lista.doCampo });
     const primeira = achadas.contas[0];
     if (!primeira) throw new Error(achadas.tokens.map((t) => t.motivo).filter(Boolean).join("; ") || "Nenhuma conta do Instagram foi encontrada: guarde o token primeiro.");
     config = { ...config, contaId: primeira.id };

@@ -29,6 +29,8 @@ export interface Montagem {
   caminhoAutorizacao: string;
   /** Caminho do eventos-cursor.json da montagem (pasta temporária). */
   caminhoEventos: string;
+  /** Caminho do configuracao.json da montagem (pasta temporária, nunca o do dono). */
+  caminhoConfiguracao: string;
   fechar(): Promise<void>;
 }
 
@@ -60,6 +62,7 @@ export async function montar(opcoes: OpcoesMontagem = {}): Promise<Montagem> {
   const caminhoPublicacoes = join(pasta, "publicacoes.json");
   const caminhoAutorizacao = join(pasta, "autorizacao.json");
   const caminhoEventos = join(pasta, "eventos-cursor.json");
+  const caminhoConfiguracao = join(pasta, "configuracao.json");
   // Sem espera real entre chamadas (leitura, envio e mídia); os testes do espaçamento usam relógio falso.
   const ctx = criarContexto(config, graph, cofre, null, criarEspacador({ intervaloMs: 0 }), {
     espacadorEnvio: criarEspacador({ intervaloMs: 0 }),
@@ -70,6 +73,7 @@ export async function montar(opcoes: OpcoesMontagem = {}): Promise<Montagem> {
     caminhoPublicacoes,
     caminhoAutorizacao,
     caminhoEventos,
+    caminhoConfiguracao,
     executar: opcoes.executar ?? executorQueFalha,
     ...(opcoes.agora ? { agora: opcoes.agora } : {}),
   });
@@ -83,6 +87,7 @@ export async function montar(opcoes: OpcoesMontagem = {}): Promise<Montagem> {
     caminhoPublicacoes,
     caminhoAutorizacao,
     caminhoEventos,
+    caminhoConfiguracao,
     fechar: async () => {
       await graphFalsa.parar();
       rmSync(pasta, { recursive: true, force: true });
@@ -105,6 +110,7 @@ export function outraCopia(m: Montagem, opcoes: { agora?: () => number } = {}): 
     caminhoPublicacoes: m.caminhoPublicacoes,
     caminhoAutorizacao: m.caminhoAutorizacao,
     caminhoEventos: m.caminhoEventos,
+    caminhoConfiguracao: m.caminhoConfiguracao,
     executar: executorQueFalha,
     ...(opcoes.agora ? { agora: opcoes.agora } : {}),
   });

@@ -14,6 +14,8 @@ import { executarReal, type Executor } from "./sistema.ts";
 
 export const SERVICO_KEYCHAIN = "instagram-mcp";
 export const CONTA_TOKEN = "token-suat";
+/** 0.10.0: os tokens que a página de contas adicionou (item separado, lista por vírgula). A sincronia do campo da extensão nunca mexe nele. */
+export const CONTA_TOKENS_EXTRAS = "tokens-extras";
 
 export interface Cofre {
   /** Devolve o valor guardado para a conta, ou null quando ainda não foi cadastrado. */

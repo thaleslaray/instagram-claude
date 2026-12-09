@@ -58,6 +58,7 @@ type Manipulador<Entrada extends StandardSchemaWithJSON> = (
  */
 export const FERRAMENTAS_SEM_PARAMETRO_CONTA: ReadonlySet<string> = new Set([
   "ig_contas",
+  "ig_gerenciar_contas",
   "ig_estado_do_token",
   "ig_confirmar",
   "ig_confirmar_tela",

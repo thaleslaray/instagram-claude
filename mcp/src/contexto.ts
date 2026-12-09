@@ -13,10 +13,12 @@ import type { Hospedagem } from "./hospedagem.ts";
 import { log as logar } from "./log.ts";
 import { CAMINHO_PUBLICACOES_PADRAO } from "./contagem-publicacoes.ts";
 import { CAMINHO_PRIVADOS_PADRAO } from "./privados.ts";
+import type { PaginaDeContas } from "./pagina-de-contas.ts";
+import { ArmazemDeExtrasEmMemoria, type ArmazemDeExtras } from "./tokens-extras.ts";
 import { CAMINHO_EVENTOS_PADRAO, type WebhookDoContexto } from "./webhook-fila.ts";
 import { RegistroAcoes } from "./registro-acoes.ts";
 import { limpar } from "./segredos.ts";
-import type { ResultadoSincronia } from "./sincronia.ts";
+import { CAMINHO_CONFIGURACAO_PADRAO, type ResultadoSincronia } from "./sincronia.ts";
 import { executarReal, type Executor } from "./sistema.ts";
 
 export interface Contexto {
@@ -36,6 +38,14 @@ export interface Contexto {
   contas: RegistroDeContas;
   /** 0.10.0: com mais de uma conta, o Contexto da chamada leva "No @conta: ", que abre o corpo de todo formulário. */
   prefixoDoFormulario?: string;
+  /** 0.10.0: os tokens que a página de contas adicionou (item separado do cofre; em memória nos testes). */
+  armazemDeExtras: ArmazemDeExtras;
+  /** 0.10.0: configuracao.json (IG ID, lista de contas, `contas_versao`). Os testes passam uma pasta temporária. */
+  caminhoConfiguracao: string;
+  /** 0.10.0: a página de contas, enquanto estiver aberta (uma só por vez). */
+  paginaDeContas: PaginaDeContas | null;
+  /** Troca o relógio da página de contas (testes): agenda a função e devolve como cancelar. */
+  agendar?: (fazer: () => void, ms: number) => () => void;
   /** Hospedagem de foto do computador no Uploadcare; null quando falta a chave pública (opcional). */
   hospedagem: Hospedagem | null;
   /** LEITURA: espaça em 500 ms as chamadas da Conversations API (limite de 2 por segundo). */
@@ -73,6 +83,12 @@ export interface Contexto {
 }
 
 export interface OpcoesContexto {
+  /** Tokens adicionados pela página de contas (padrão: em memória; a instalação de verdade usa o cofre do sistema). */
+  armazemDeExtras?: ArmazemDeExtras;
+  /** Caminho do configuracao.json (padrão: pasta de dados do usuário). */
+  caminhoConfiguracao?: string;
+  /** Relógio da página de contas (testes). */
+  agendar?: (fazer: () => void, ms: number) => () => void;
   /** Caminho do acoes.jsonl (padrão: ~/Library/Logs/instagram-mcp/acoes.jsonl). */
   caminhoRegistro?: string;
   executar?: Executor;
@@ -109,7 +125,7 @@ export function criarContexto(
   const registro = new RegistroAcoes(opcoes.caminhoRegistro);
   const conta = { arroba: null as string | null };
   // Por padrão, uma conta só: a do config e o cliente que veio. A partida de verdade troca por `contas.descobrir` (stdio.ts).
-  const contas = RegistroDeContas.unica(config.contaId, graph, conta);
+  const contas = RegistroDeContas.unica(config.contaId, graph, conta, opcoes.agora);
   // A conta padrão da autorização (a de quem chama sem dizer qual) é sempre a primeira do registro de agora.
   let ctx!: Contexto;
   ctx = {
@@ -118,6 +134,10 @@ export function criarContexto(
     cofre,
     conta,
     contas,
+    armazemDeExtras: opcoes.armazemDeExtras ?? new ArmazemDeExtrasEmMemoria(),
+    caminhoConfiguracao: opcoes.caminhoConfiguracao ?? CAMINHO_CONFIGURACAO_PADRAO,
+    paginaDeContas: null,
+    ...(opcoes.agendar ? { agendar: opcoes.agendar } : {}),
     hospedagem,
     espacador,
     espacadorEnvio: opcoes.espacadorEnvio ?? criarEspacadorDeEnvio(),
