@@ -16,6 +16,7 @@ import { mensagemSemToken } from "../cofre.ts";
 import { ehExtensao } from "../config.ts";
 import { arrobaOuId, listaDeContas, resolverConta } from "../contas.ts";
 import { clienteTemFormulario, registrarEscrita, registrarLeitura, respostaJson } from "../respostas.ts";
+import { avisoDeWorkerAtrasado } from "../versao-do-worker.ts";
 import { FRASE_SEM_SENHA_DE_ADMIN, fraseDeConfiguracaoDoWebhook } from "../webhook-fila.ts";
 import { mensagemSemFormulario } from "../escrita.ts";
 import { executarEscritaDireta } from "../escrita-direta.ts";
@@ -36,6 +37,7 @@ import {
   fraseDoDisparo,
   GatilhoSchema,
   lerEstadoDoWorker,
+  avisoDaVersaoDoWorker,
   motivoDoPulo,
   RegraIdSchema,
   resolverContasDaRegra,
@@ -141,6 +143,8 @@ export function registrarRegras(server: McpServer, _base: Contexto): void {
         if (noWorker.size === 0 && ctx.contas.contas.length > 0) avisos.push("O Worker ainda não tem os tokens das contas: envie-os com ig_enviar_token_ao_webhook.");
         else if (fora.length > 0) avisos.push(`${listaDeContas(fora)} ${fora.length === 1 ? "ainda não está" : "ainda não estão"} no Worker (conta nova ou token novo): envie os tokens com ig_enviar_token_ao_webhook.`);
       }
+      const atrasado = avisoDeWorkerAtrasado(estado.versao);
+      if (atrasado) avisos.push(atrasado);
       if (regras.length === 0) avisos.push(filtro ? `Nenhuma regra para ${arrobaOuId(filtro)} ainda.` : "Nenhuma regra criada ainda.");
       const porId = new Map(ctx.contas.contas.map((c) => [c.id, c] as const));
       return respostaJson({
@@ -243,13 +247,14 @@ export function registrarRegras(server: McpServer, _base: Contexto): void {
         ...(d.privado ? { privado: d.privado } : {}),
         ...(d.publico ? { publico: d.publico } : {}),
       }));
+      const avisos = [...(disparos.length === 0 ? ["Nenhum disparo novo."] : []), ...[await avisoDaVersaoDoWorker(web, opcoes(ctx, mcp.mcpReq.signal))].filter((a): a is string => a !== null)];
       return respostaJson({
         configurado: true,
         disparos,
         total: disparos.length,
         tem_mais: r.tem_mais,
         proximo: r.cursor,
-        ...(disparos.length === 0 ? { aviso: "Nenhum disparo novo." } : {}),
+        ...(avisos.length > 0 ? { aviso: avisos.join(" ") } : {}),
       });
     },
   );

@@ -52,6 +52,7 @@ export function registrarPainel(server: McpServer, base: Contexto): void {
         total: z.object({ contas: z.number().int(), dms: z.number().int(), comentarios: z.number().int(), com_pendencia: z.number().int(), com_problema: z.number().int() }),
         frase: z.string().describe("Uma linha por cliente, só com o que pede ação"),
         aviso_dos_agendados: z.string().optional().describe("Só quando o Worker está ligado e a lista dos agendados não pôde ser lida"),
+        aviso_do_worker: z.string().optional().describe("Só quando o Worker está ligado e é de uma versão menor que a do conector (ou de antes de ter número de versão): publique-o de novo"),
       }),
     },
     async (args, mcp, ctx) => {

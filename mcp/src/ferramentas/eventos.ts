@@ -9,6 +9,7 @@ import { ehExtensao } from "../config.ts";
 import type { Contexto } from "../contexto.ts";
 import { LIMITE_CARACTERES, registrarLeitura, respostaJson } from "../respostas.ts";
 import { arrobaOuId, resolverConta, type ContaDoRegistro } from "../contas.ts";
+import { avisoDaVersaoDoWorker } from "../regras.ts";
 import {
   fraseDeConfiguracaoDoWebhook,
   gravarCursor,
@@ -235,6 +236,8 @@ export function registrarEventos(server: McpServer, _base: Contexto): void {
       if (corte) temMais = true;
 
       const avisos: string[] = [];
+      const atrasado = await avisoDaVersaoDoWorker(web, opcoes);
+      if (atrasado) avisos.push(atrasado);
       if (entregues.length === 0) avisos.push(args.desde_o_inicio === true ? "A fila está vazia: nada chegou nos últimos 7 dias." : "Nenhum evento novo desde a última leitura.");
       if (temMais) avisos.push("Ainda há eventos na fila: chame de novo para ler os próximos.");
       if (!marcar && entregues.length > 0) avisos.push("Nada foi marcado como lido: a próxima chamada traz estes de novo.");

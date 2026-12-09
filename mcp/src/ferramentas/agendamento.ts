@@ -16,7 +16,7 @@ import { formatarLonga, formatarLongaComFuso, fusoDaMaquina } from "../fuso.ts";
 import { LIMITE_DO_VIDEO_HOSPEDADO_BYTES } from "../hospedagem.ts";
 import { type ItemDePublicacao, sha256DoArquivo, conferirComplemento, type CorpoDePublicacao } from "../publicacao.ts";
 import { derivarContexto, rotuloDaConta } from "../contas.ts";
-import { contasEmTexto, resolverContasDaRegra } from "../regras.ts";
+import { avisoDaVersaoDoWorker, contasEmTexto, resolverContasDaRegra } from "../regras.ts";
 import { esquecerPainel } from "../painel.ts";
 import { registrarEscrita, registrarLeitura, respostaJson } from "../respostas.ts";
 import { analisarLegenda, LIMITES, type AnaliseDaLegenda } from "../validacao-midia.ts";
@@ -364,12 +364,13 @@ export function registrarAgendamento(server: McpServer, base: Contexto): void {
       });
       const conta = (e: string): number => itens.filter((i) => i.estado === e).length;
       const partes = [conta("agendado") + conta("publicando") > 0 ? `${conta("agendado") + conta("publicando")} agendado${conta("agendado") + conta("publicando") === 1 ? "" : "s"}` : "", conta("publicado") > 0 ? `${conta("publicado")} publicado${conta("publicado") === 1 ? "" : "s"}` : "", conta("falhou") > 0 ? `${conta("falhou")} falhou` : ""].filter(Boolean);
+      const avisos = [...(itens.length === 0 ? ["Nenhum post agendado."] : []), ...[await avisoDaVersaoDoWorker(web, opcoesDoWorker(ctx, mcp.mcpReq.signal))].filter((a): a is string => a !== null)];
       return respostaJson({
         configurado: true,
         agendados: itens,
         total: itens.length,
         ...(partes.length > 0 ? { resumo: partes.join(" · ") } : {}),
-        ...(itens.length === 0 ? { aviso: "Nenhum post agendado." } : {}),
+        ...(avisos.length > 0 ? { aviso: avisos.join(" ") } : {}),
       });
     },
   );

@@ -9,6 +9,7 @@ import { calcularJanela, CAMPOS_CONVERSA, type ConversaCrua, type MensagemCrua }
 import { temFicha } from "./ficha.ts";
 import { listarAgendamentos, opcoesDoWorker } from "./agendamento.ts";
 import { FRASE_WORKER_SEM_ROTAS_DE_AGENDAMENTO, lerEstadoDoWorker } from "./regras.ts";
+import { avisoDeWorkerAtrasado } from "./versao-do-worker.ts";
 import { ErroDoWebhook } from "./webhook-fila.ts";
 import { limpar } from "./segredos.ts";
 
@@ -65,6 +66,8 @@ export interface ResultadoDoPainel {
   frase: string;
   /** Só quando o Worker está ligado e a lista dos agendados não pôde ser lida: o painel sai sem eles, com este aviso. */
   aviso_dos_agendados?: string;
+  /** 0.11.1: o Worker não traz versão ou é de uma versão menor que a do conector: publique-o de novo. */
+  aviso_do_worker?: string;
 }
 
 const agoraDe = (base: Contexto): number => (base.agora ?? Date.now)();
@@ -168,14 +171,17 @@ async function lerConta(base: Contexto, c: ContaDoRegistro, signal: AbortSignal 
 }
 
 /** Os posts agendados que saem nas próximas 24 h e os que falharam nos últimos 7 dias, por conta. Nunca derruba o painel. */
-async function lerAgendadosDoWorker(base: Contexto, signal: AbortSignal | undefined, agora: number): Promise<{ porConta: Map<string, { proximas24h: number; falharam: number }>; aviso?: string }> {
+async function lerAgendadosDoWorker(base: Contexto, signal: AbortSignal | undefined, agora: number): Promise<{ porConta: Map<string, { proximas24h: number; falharam: number }>; aviso?: string; avisoDoWorker?: string }> {
   const porConta = new Map<string, { proximas24h: number; falharam: number }>();
   try {
     const web = base.webhook ? await base.webhook.resolver() : ({ estado: "nao_configurado" } as const);
     if (web.estado !== "ok") return { porConta };
     const opcoes = opcoesDoWorker(base, signal);
     // Um Worker de antes do agendamento não tem a lista: o painel segue sem ela, sem aviso (quem não agenda não precisa saber).
-    if ((await lerEstadoDoWorker(web, opcoes)).agendamento !== true) return { porConta };
+    const estado = await lerEstadoDoWorker(web, opcoes);
+    const atrasado = avisoDeWorkerAtrasado(estado.versao);
+    const avisoDoWorker = atrasado ? { avisoDoWorker: atrasado } : {};
+    if (estado.agendamento !== true) return { porConta, ...avisoDoWorker };
     for (const a of await listarAgendamentos(web, {}, opcoes)) {
       const quando = Date.parse(a.quando);
       const dele = porConta.get(a.conta) ?? { proximas24h: 0, falharam: 0 };
@@ -183,7 +189,7 @@ async function lerAgendadosDoWorker(base: Contexto, signal: AbortSignal | undefi
       if (a.estado === "falhou" && quando >= agora - 7 * 86_400_000) dele.falharam++;
       porConta.set(a.conta, dele);
     }
-    return { porConta };
+    return { porConta, ...avisoDoWorker };
   } catch (erro) {
     // Worker que nem tem as rotas (404): a frase é a do agendamento, não a das regras.
     if (erro instanceof ErroDoWebhook && erro.status === 404) return { porConta: new Map(), aviso: `Não consegui ler os agendados do Worker (${FRASE_WORKER_SEM_ROTAS_DE_AGENDAMENTO}).` };
@@ -322,6 +328,7 @@ export async function lerPainel(base: Contexto, opcoes: { atualizar?: boolean; s
     },
     frase: fraseDoPainel(clientes),
     ...(agendados.aviso ? { aviso_dos_agendados: agendados.aviso } : {}),
+    ...(agendados.avisoDoWorker ? { aviso_do_worker: agendados.avisoDoWorker } : {}),
   };
   guardados.set(base, { em: agora, assinatura, resultado });
   return comFichaAtual(base, resultado, false);

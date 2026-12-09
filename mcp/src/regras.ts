@@ -26,6 +26,7 @@ import type { Contexto } from "./contexto.ts";
 import { log as logar } from "./log.ts";
 import { formatarLocal } from "./fuso.ts";
 import { limpar, registrar } from "./segredos.ts";
+import { avisoDeWorkerAtrasado } from "./versao-do-worker.ts";
 import { ErroDoWebhook, FRASE_SEM_SENHA_DE_ADMIN, FRASE_WORKER_RECUSOU_A_SENHA, FRASE_WORKER_RECUSOU_O_TOKEN, FRASE_WORKER_SEM_SENHA, FRASE_WORKER_SEM_TOKEN, fraseDeConfiguracaoDoWebhook, type Webhook } from "./webhook-fila.ts";
 
 export const MAXIMO_DO_NOME_DA_REGRA = 80;
@@ -637,6 +638,8 @@ export async function chamarAdmin<T>(web: WebhookPronto, chamada: ChamadaDeAdmin
 
 /** O que o Worker diz de si em `GET /estado` (só o que o conector usa). */
 export interface EstadoDoWorker {
+  /** A versão do Worker (X.Y.Z); os Workers de antes da 0.11.1 não têm o campo. */
+  versao?: string;
   /** true só nos Workers que entendem várias contas; os de antes não têm o campo. */
   multicontas?: boolean;
   /** true só nos Workers que agendam posts (rotas `/agendamentos` e o Cron); os de antes não têm o campo. */
@@ -651,6 +654,15 @@ export interface EstadoDoWorker {
 }
 
 export const lerEstadoDoWorker = (web: WebhookPronto, opcoes: OpcoesDeAdmin = {}): Promise<EstadoDoWorker> => chamarAdmin<EstadoDoWorker>(web, { metodo: "GET", caminho: "/estado" }, opcoes);
+
+/** O aviso de Worker atrasado, lido em `GET /estado`. Nunca lança: se o Worker não responde, a ferramenta que chamou já tem o próprio erro. */
+export async function avisoDaVersaoDoWorker(web: WebhookPronto, opcoes: OpcoesDeAdmin = {}): Promise<string | null> {
+  try {
+    return avisoDeWorkerAtrasado((await lerEstadoDoWorker(web, opcoes)).versao);
+  } catch {
+    return null;
+  }
+}
 
 const nomeDaContaPorId = (ctx: Contexto, id: string): string => {
   const c = ctx.contas.contas.find((x) => x.id === id);

@@ -22,6 +22,7 @@ import {
   type Webhook,
 } from "../src/webhook-fila.ts";
 import { conectarCliente, montar, type Montagem } from "./ajuda.ts";
+import { VERSAO_SERVIDOR } from "../src/versao.ts";
 import { CONTA_TESTE, erroMeta } from "./graph-falsa.ts";
 import { assinar, montarEnv, postar, postback as postbackDoWorker, mensagem as mensagemDoWorker, webhook as corpoDoWebhook } from "../../webhook-fila/test/ajuda.ts";
 import worker from "../../webhook-fila/src/index.ts";
@@ -58,6 +59,8 @@ function workerFalso(eventos: EventoFalso[]) {
   const chamadas: Chamada[] = [];
   const fetchFalso = (async (entrada: string | URL | Request, init?: RequestInit) => {
     const url = String(entrada);
+    // O conector confere a versão do Worker em /estado a cada leitura: responde em dia e fica fora da conta das chamadas ao /pull.
+    if (new URL(url).pathname === "/estado") return Response.json({ versao: VERSAO_SERVIDOR });
     chamadas.push({ url, init });
     const q = new URL(url).searchParams;
     const depois = Number(q.get("after") ?? 0);

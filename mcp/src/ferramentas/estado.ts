@@ -30,6 +30,10 @@ const EstadoSchema = z.object({
   grupos_so_leitura: z.array(z.string()),
   problemas: z.array(z.string()),
   avisos: z.array(z.string()).describe("Coisas que não são defeito, como a mesma conta em mais de um token; não mudam `saudavel`"),
+  worker: z
+    .object({ versao: z.string().nullable().describe("A versão do Worker; null nos Workers de antes da 0.11.1, que não informam"), aviso: z.string().optional().describe("Só quando o Worker está atrasado em relação ao conector: publique-o de novo (\"atualizar o Worker\")") })
+    .optional()
+    .describe("Só quando o webhook com fila está configurado e respondeu"),
   keychain_sincronizado: z.boolean().optional().describe("Só na cópia da extensão: o token do campo está guardado no cofre do computador (Keychain no Mac, arquivo cifrado no Windows), onde a aba Code o procura"),
   aviso_keychain: z.string().optional().describe("Só quando a gravação falhou: a aba Code pode não achar o token"),
   este_app: z

@@ -5,7 +5,9 @@ import type { Contexto } from "./contexto.ts";
 import { ErroGraph } from "./erros.ts";
 import { TokenAusente } from "./graph.ts";
 import type { Politica } from "./perfis.ts";
+import { lerEstadoDoWorker } from "./regras.ts";
 import { limpar } from "./segredos.ts";
+import { avisoDeWorkerAtrasado } from "./versao-do-worker.ts";
 
 export interface EstadoDeToken {
   /** "token 1", "token 2": a posição na lista (o valor nunca aparece). */
@@ -40,14 +42,30 @@ export interface EstadoDoToken {
   keychain_sincronizado?: boolean;
   /** Só quando a sincronia falhou: a aba Code pode não achar o token. */
   aviso_keychain?: string;
+  /** 0.11.1: só com o webhook com fila configurado e respondendo: a versão do Worker (null nos Workers de antes da 0.11.1) e, se está atrasado, o aviso. */
+  worker?: { versao: string | null; aviso?: string };
 }
 
 function texto(erro: unknown): string {
   return limpar(erro instanceof ErroGraph || erro instanceof Error ? erro.message : String(erro));
 }
 
+/** A versão do Worker, se o webhook com fila está ligado e respondeu. Nunca derruba a checagem do token. */
+async function versaoDoWorker(ctx: ContextoDoEstado, signal?: AbortSignal): Promise<EstadoDoToken["worker"]> {
+  try {
+    if (!ctx.webhook) return undefined;
+    const web = await ctx.webhook.resolver();
+    if (web.estado !== "ok") return undefined;
+    const lido = await lerEstadoDoWorker(web, { ...(ctx.webhook.fetch ? { fetch: ctx.webhook.fetch } : {}), ...(ctx.agora ? { agora: ctx.agora } : {}), ...(signal ? { signal } : {}) });
+    const aviso = avisoDeWorkerAtrasado(lido.versao);
+    return { versao: typeof lido.versao === "string" ? lido.versao : null, ...(aviso ? { aviso } : {}) };
+  } catch {
+    return undefined;
+  }
+}
+
 /** Só o que a checagem usa do Contexto (o doctor monta isto sem criar o resto). */
-export type ContextoDoEstado = Pick<Contexto, "config" | "graph" | "cofre" | "conta" | "contas"> & Partial<Pick<Contexto, "sincronia">>;
+export type ContextoDoEstado = Pick<Contexto, "config" | "graph" | "cofre" | "conta" | "contas"> & Partial<Pick<Contexto, "sincronia" | "webhook" | "agora">>;
 
 export async function verificarEstado(ctx: ContextoDoEstado, politica: Politica, signal?: AbortSignal): Promise<EstadoDoToken> {
   const opcoes = signal ? { signal } : {};
@@ -116,7 +134,9 @@ export async function verificarEstado(ctx: ContextoDoEstado, politica: Politica,
     for (const r of ctx.contas.repetidas) avisos.push(`A conta ${r.arroba ? `@${r.arroba}` : r.id} aparece nos tokens ${r.token_mantido} e ${r.token_ignorado}: vale o token ${r.token_mantido}.`);
   }
   const sincronia = (await ctx.sincronia) ?? null;
+  const worker = await versaoDoWorker(ctx, signal);
   return {
+    ...(worker ? { worker } : {}),
     ...(sincronia ? { keychain_sincronizado: sincronia.keychain_sincronizado, ...(sincronia.aviso ? { aviso_keychain: sincronia.aviso } : {}) } : {}),
     saudavel: problemas.length === 0,
     keychain: { token_cadastrado: tokenCadastrado },
