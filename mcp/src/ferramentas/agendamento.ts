@@ -22,6 +22,7 @@ import { registrarEscrita, registrarLeitura, respostaJson } from "../respostas.t
 import { analisarLegenda, LIMITES, type AnaliseDaLegenda } from "../validacao-midia.ts";
 import {
   cancelarNoWorker,
+  agendadoComo,
   comArtigo,
   conferirWorkerDaConta,
   type CorpoDeAgendamento,
@@ -219,7 +220,7 @@ const AgendadoSchema = z.object({
   legenda: z.string().nullable().describe("O começo da legenda (até 200 caracteres)"),
   quando: z.string().describe("Quando sai (ISO UTC); mostre ao dono o `quando_local`"),
   estado: z.enum(["agendado", "publicando", "publicado", "falhou"]),
-  tentativa: z.number().int().optional().describe("Só em quem já falhou e vai tentar de novo: quantas tentativas deram errado (o Worker tenta 3 vezes)"),
+  tentativa: z.number().int().optional().describe("Só em quem já falhou e vai tentar de novo (`agendado` ou `publicando`): quantas tentativas deram errado (o Worker tenta 3 vezes); o último motivo vem em `motivo`"),
   motivo: z.string().optional().describe("Em `falhou` (e em quem vai tentar de novo): por que não saiu"),
   permalink: z.string().optional().describe("Em `publicado`: o link da publicação"),
   publicado_em: z.string().optional().describe("Em `publicado`: quando saiu (ISO UTC)"),
@@ -353,7 +354,7 @@ export function registrarAgendamento(server: McpServer, base: Contexto): void {
           legenda: a.legenda,
           quando: a.quando,
           estado: a.estado === "processando" ? ("publicando" as const) : a.estado,
-          ...(a.estado === "agendado" && a.tentativas > 0 ? { tentativa: a.tentativas } : {}),
+          ...((a.estado === "agendado" || a.estado === "processando") && a.tentativas > 0 ? { tentativa: a.tentativas } : {}),
           ...(a.motivo ? { motivo: a.motivo } : {}),
           ...(a.permalink ? { permalink: a.permalink } : {}),
           ...(a.publicado_em ? { publicado_em: a.publicado_em } : {}),
@@ -410,7 +411,7 @@ export function registrarAgendamento(server: McpServer, base: Contexto): void {
         titulo: `Mudar ${comArtigo(atual)} de ${dela}`,
         conta: dela,
         alvo: `agendamento de ${dela}`,
-        registro: `mudou ${comArtigo(atual)} agendado de ${dela} (${[quando !== undefined ? "horário" : "", legenda !== undefined ? "legenda" : ""].filter(Boolean).join(" e ")})`,
+        registro: `mudou ${comArtigo(atual)} ${agendadoComo(atual)} de ${dela} (${[quando !== undefined ? "horário" : "", legenda !== undefined ? "legenda" : ""].filter(Boolean).join(" e ")})`,
         ...(c.legenda !== undefined ? { texto: c.legenda } : {}),
         botao: "Mudar",
         formulario: {
@@ -462,10 +463,10 @@ export function registrarAgendamento(server: McpServer, base: Contexto): void {
       const escreverDela = escrever.comContexto?.(ctxDela) ?? escrever;
       const quando = formatarLongaComFuso(atual.quando);
       const montarPrevia = (): Previa => ({
-        titulo: `Cancelar ${comArtigo(atual)} agendado de ${dela}`,
+        titulo: `Cancelar ${comArtigo(atual)} ${agendadoComo(atual)} de ${dela}`,
         conta: dela,
         alvo: `agendamento de ${dela}`,
-        registro: `cancelou ${comArtigo(atual)} agendado de ${dela} para ${quando}`,
+        registro: `cancelou ${comArtigo(atual)} ${agendadoComo(atual)} de ${dela} para ${quando}`,
         botao: "Cancelar o post",
         irreversivel: true,
         formulario: {
@@ -477,7 +478,7 @@ export function registrarAgendamento(server: McpServer, base: Contexto): void {
         const w = await workerParaAgendar(ctx, true);
         await cancelarNoWorker(w, c.id, opcoesDoWorker(ctx));
         esquecerPainel(base);
-        return { cancelado: true, id: c.id, ...identificacao, frase: `Cancelado: ${tipoEmTexto(atual)} de ${dela} que estava agendado para ${quando}.` };
+        return { cancelado: true, id: c.id, ...identificacao, frase: `Cancelado: ${tipoEmTexto(atual)} de ${dela} que estava ${agendadoComo(atual)} para ${quando}.` };
       });
     },
   );

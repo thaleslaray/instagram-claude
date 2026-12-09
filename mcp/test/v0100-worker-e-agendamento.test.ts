@@ -1146,11 +1146,24 @@ describe("0.10.0 C2: agendamento de posts", () => {
       assert.equal(r.isError, undefined, textoDe(r));
       assert.equal(dados(r).resultado.cancelado, true);
       assert.deepEqual([dados(r).resultado.conta, dados(r).resultado.cliente], ["@lojadaana", "Loja da Ana"], "o resultado diz de qual conta e cliente é");
-      assert.match(dados(r).resultado.frase, /Cancelado: foto no feed de @lojadaana \(Loja da Ana\)/);
+      assert.match(dados(r).resultado.frase, /Cancelado: foto no feed de @lojadaana \(Loja da Ana\) que estava agendada para /);
       assert.deepEqual(await noWorker(), []);
       irPara(SEXTA_19H_MS + MIN);
       await rodarOCron();
       assert.equal(graphDoWorker.ctl.containers, 0);
+    });
+
+    it("0.10.1 (N8): a frase concorda com o tipo: a foto estava agendada, o story estava agendado", async () => {
+      const c = await prontoParaAgendar();
+      const foto = await agendado(c, { conta: "@lojadaana" });
+      await dizerSim(c, "ig_agendar", { tipo: "story", conta: "@lojadaana", quando: "2026-12-12T09:30", midia: "https://exemplo.com/s.jpg" });
+      const story = (await noWorker()).find((a) => a.tipo === "story")!.id as string;
+      assert.match(formularioDe(await abrir(c, "ig_cancelar_agendado", { id: foto })).message, /^No @lojadaana \(Loja da Ana\): Cancelar a foto no feed de /);
+      const dela = await dizerSim(c, "ig_cancelar_agendado", { id: foto }, { confirmo: true });
+      assert.match(dados(dela).resultado.frase, /de @lojadaana \(Loja da Ana\) que estava agendada para /);
+      const dele = await dizerSim(c, "ig_cancelar_agendado", { id: story }, { confirmo: true });
+      assert.match(dados(dele).resultado.frase, /Cancelado: story de @lojadaana \(Loja da Ana\) que estava agendado para /);
+      assert.doesNotMatch(dados(dele).resultado.frase, /estava agendada/);
     });
 
     it("com a descoberta das contas ainda correndo, espera: mostra o @ (nunca o ID numérico) e abre com o prefixo da conta do agendamento", async () => {
@@ -1264,7 +1277,8 @@ describe("0.10.0 C2: agendamento de posts", () => {
       await rodarOCron();
       let d = dados(await chamar(c, "ig_listar_agendados")).agendados[0];
       assert.deepEqual([d.estado, d.tentativa], ["agendado", 1]);
-      assert.match(d.frase, /agendado \(tentativa 2 de 3\)$/);
+      // 0.10.1 (O1): a frase diz quantas vezes falhou, o último motivo e que vai tentar de novo.
+      assert.match(d.frase, /agendado \(falhou na tentativa 1 de 3: .*token da conta venceu.*; vai tentar de novo\)$/);
       assert.match(d.motivo, /token da conta venceu/);
       irPara(SEXTA_19H_MS + 5 * MIN);
       await rodarOCron();

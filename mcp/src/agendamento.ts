@@ -171,6 +171,9 @@ export function comArtigo(a: Pick<AgendadoDoWorker, "tipo" | "itens">): string {
   return `${a.tipo === "post" ? "a" : "o"} ${tipoEmTexto(a)}`;
 }
 
+/** "agendada" para a foto no feed, "agendado" para o carrossel, o Reels e o story: concorda com o tipo (`comArtigo`). */
+export const agendadoComo = (a: Pick<AgendadoDoWorker, "tipo">): string => (a.tipo === "post" ? "agendada" : "agendado");
+
 const curta = (t: string, max: number): string => {
   const limpo = t.replace(/\s+/g, " ").trim();
   return [...limpo].length > max ? `${[...limpo].slice(0, max).join("")}…` : limpo;
@@ -180,8 +183,10 @@ const curta = (t: string, max: number): string => {
 export function estadoEmTexto(a: AgendadoDoWorker): string {
   if (a.estado === "publicado") return "publicado";
   if (a.estado === "falhou") return `falhou: ${a.motivo ?? "sem motivo"}`;
-  if (a.estado === "processando") return "publicando agora";
-  return a.tentativas > 0 ? `agendado (tentativa ${a.tentativas + 1} de 3)` : "agendado";
+  // Já falhou e vai tentar de novo (o Worker tenta 3 vezes): diz quantas vezes e por quê, para o dono não achar que está parado sem motivo.
+  const falhas = a.tentativas > 0 ? `falhou na tentativa ${a.tentativas} de 3${a.motivo ? `: ${a.motivo}` : ""}; vai tentar de novo` : "";
+  if (a.estado === "processando") return falhas ? `publicando agora (${falhas})` : "publicando agora";
+  return falhas ? `agendado (${falhas})` : "agendado";
 }
 
 /** Uma linha por agendado: "qui 11/12 às 19:00 (São Paulo) · @loja · carrossel de 5 itens · "Legenda…" · agendado". */
