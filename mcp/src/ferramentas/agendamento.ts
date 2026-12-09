@@ -15,6 +15,7 @@ import type { Contexto } from "../contexto.ts";
 import { formatarLonga, formatarLongaComFuso, fusoDaMaquina } from "../fuso.ts";
 import { LIMITE_DO_VIDEO_HOSPEDADO_BYTES } from "../hospedagem.ts";
 import { type ItemDePublicacao, sha256DoArquivo, conferirComplemento, type CorpoDePublicacao } from "../publicacao.ts";
+import { derivarContexto, rotuloDaConta } from "../contas.ts";
 import { contasEmTexto, resolverContasDaRegra } from "../regras.ts";
 import { esquecerPainel } from "../painel.ts";
 import { registrarEscrita, registrarLeitura, respostaJson } from "../respostas.ts";
@@ -400,7 +401,8 @@ export function registrarAgendamento(server: McpServer, base: Contexto): void {
         const analise = analisarLegenda(legenda);
         if (analise.erros.length > 0) throw new Error(`${analise.erros.join(" ")} Nada foi alterado.`);
       }
-      const dela = contasEmTexto(ctx, [atual.conta]);
+      const { ctx: ctxDela, dela, identificacao } = await contaDoAgendamento(ctx, atual.conta);
+      const escreverDela = escrever.comContexto?.(ctxDela) ?? escrever;
       const antes = formatarLonga(atual.quando);
       const corpo = { id, ...(quando !== undefined ? { quando } : {}), ...(legenda !== undefined ? { legenda } : {}) };
       const linhas = [quando !== undefined ? `Horário: de ${antes} para ${formatarLongaComFuso(quando)}` : `Horário: continua ${formatarLongaComFuso(atual.quando)}`, ...(legenda !== undefined ? ["Legenda: a nova está no campo abaixo (pode editar)"] : [])];
@@ -430,11 +432,11 @@ export function registrarAgendamento(server: McpServer, base: Contexto): void {
                 return { ...corpo, legenda: novo };
               },
             };
-      return escrever("ig_reagendar", corpo, montarPrevia, async (c) => {
+      return escreverDela("ig_reagendar", corpo, montarPrevia, async (c) => {
         const w = await workerParaAgendar(ctx, true);
         const novo = await reagendarNoWorker(w, c.id, { ...(c.quando !== undefined ? { quando: c.quando, fuso: fusoDaMaquina() } : {}), ...(c.legenda !== undefined ? { legenda: c.legenda } : {}) }, opcoesDoWorker(ctx));
         esquecerPainel(base);
-        return { reagendado: true, id: novo.id, quando: novo.quando, estado: "agendado", frase: `Reagendado: ${tipoEmTexto(novo)} de ${dela}, agora para ${formatarLongaComFuso(novo.quando)}.` };
+        return { reagendado: true, id: novo.id, ...identificacao, quando: novo.quando, estado: "agendado", frase: `Reagendado: ${tipoEmTexto(novo)} de ${dela}, agora para ${formatarLongaComFuso(novo.quando)}.` };
       }, edicao);
     },
   );
@@ -456,7 +458,8 @@ export function registrarAgendamento(server: McpServer, base: Contexto): void {
       const atual = await lerAgendamento(web, id, opcoesDoWorker(ctx, mcp.mcpReq.signal));
       if (atual.estado === "publicado") throw new Error("Esse post já foi publicado: o Instagram não deixa apagar por aqui. Apague pelo app do Instagram. Nada foi alterado.");
       if (atual.estado === "processando") throw new Error("Esse post está sendo publicado agora: não dá mais para cancelar. Nada foi alterado.");
-      const dela = contasEmTexto(ctx, [atual.conta]);
+      const { ctx: ctxDela, dela, identificacao } = await contaDoAgendamento(ctx, atual.conta);
+      const escreverDela = escrever.comContexto?.(ctxDela) ?? escrever;
       const quando = formatarLongaComFuso(atual.quando);
       const montarPrevia = (): Previa => ({
         titulo: `Cancelar ${comArtigo(atual)} agendado de ${dela}`,
@@ -470,14 +473,26 @@ export function registrarAgendamento(server: McpServer, base: Contexto): void {
           campo: "Cancelar o agendamento",
         },
       });
-      return escrever("ig_cancelar_agendado", { id }, montarPrevia, async (c) => {
+      return escreverDela("ig_cancelar_agendado", { id }, montarPrevia, async (c) => {
         const w = await workerParaAgendar(ctx, true);
         await cancelarNoWorker(w, c.id, opcoesDoWorker(ctx));
         esquecerPainel(base);
-        return { cancelado: true, id: c.id, frase: `Cancelado: ${tipoEmTexto(atual)} de ${dela} que estava agendado para ${quando}.` };
+        return { cancelado: true, id: c.id, ...identificacao, frase: `Cancelado: ${tipoEmTexto(atual)} de ${dela} que estava agendado para ${quando}.` };
       });
     },
   );
+}
+
+/**
+ * A conta de um agendamento já lido: espera a descoberta, mostra "@conta (Cliente)" e entrega o Contexto dela (o formulário abre com
+ * "No @conta (Cliente): "). Conta fora da lista (token que falhou): o ID, sem prefixo.
+ */
+async function contaDoAgendamento(ctx: Contexto, contaId: string) {
+  await ctx.contas.esperar();
+  const c = ctx.contas.contas.find((x) => x.id === contaId);
+  if (!c) return { ctx, dela: contasEmTexto(ctx, [contaId]), identificacao: { conta: contaId } as { conta: string; cliente?: string } };
+  const cliente = ctx.contas.clienteDaConta(c);
+  return { ctx: derivarContexto(ctx, c), dela: rotuloDaConta(ctx.contas, c), identificacao: { conta: contasEmTexto(ctx, [contaId]), ...(cliente ? { cliente } : {}) } as { conta: string; cliente?: string } };
 }
 
 /** O formulário de agendar: o que vai e quando, o aviso de que sai sozinho, as marcações, e os avisos que mudam a decisão. */

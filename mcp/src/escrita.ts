@@ -20,6 +20,7 @@ import { inputRequired, inputResponse, type CallToolResult, type ElicitRequestFo
 import { idDoEstadoDoFormulario, VALIDADE_MS, type EdicaoDeTexto, type Enviar, type Pedidos, type Previa, type RespostaDoFormulario, type RetornoDoFormulario } from "./confirmacao.ts";
 import { destinatario, terceirosParaMostrar } from "../ui/edicao.js";
 import { abrirPrevia, guardarPrevia } from "./previa-visual.ts";
+import type { Contexto } from "./contexto.ts";
 import { log } from "./log.ts";
 import { VERSAO_SERVIDOR } from "./versao.ts";
 import { limpar, limparProfundo } from "./segredos.ts";
@@ -129,7 +130,7 @@ export interface DependenciasDeEscrita {
 /** Diz se o app do Claude (cliente MCP) declarou suporte a MCP Apps. */
 export type TemTela = () => boolean;
 
-export type Escrever = <Corpo>(
+export type EscreverBase = <Corpo>(
   ferramenta: string,
   corpo: Corpo,
   montarPrevia: (corpo: Corpo) => Previa | Promise<Previa>,
@@ -137,6 +138,12 @@ export type Escrever = <Corpo>(
   /** Deixa o dono da conta corrigir o texto no cartão. Só para ferramentas com texto (resposta, comentário, legenda). */
   edicao?: EdicaoDeTexto<Corpo>,
 ) => Promise<CallToolResult>;
+
+/**
+ * O `escrever` da chamada. `comContexto` devolve o mesmo `escrever` para outro Contexto (o de uma conta derivada): o formulário passa a
+ * abrir com o "No @conta (Cliente): " dela. Serve às ferramentas que agem sobre um id e só descobrem a conta depois de ler (reagendar, cancelar).
+ */
+export type Escrever = EscreverBase & { comContexto?: (ctx: Contexto) => EscreverBase };
 
 /** Link da publicação, se o resultado trouxer um (só https). Usado no texto "Pronto (...)" e pelo cartão. */
 export function permalinkDoResultado(resultado: unknown): string | undefined {

@@ -14,7 +14,7 @@ import { fecharPreviaDoPedido } from "./previa-visual.ts";
 import { arrobaOuId, derivarContexto, escolherConta, rotuloDaConta, type ContaDoRegistro, type RegistroDeContas } from "./contas.ts";
 import { idDoEstadoDoFormulario, type RetornoDoFormulario } from "./confirmacao.ts";
 import type { Contexto } from "./contexto.ts";
-import { escondidaSemFormulario, executarEscrita, soComFormulario, ferramentaTemFormulario, mensagemSemFormulario, responderFormulario, URI_TELA, type Escrever } from "./escrita.ts";
+import { escondidaSemFormulario, executarEscrita, soComFormulario, ferramentaTemFormulario, mensagemSemFormulario, responderFormulario, URI_TELA, type Escrever, type EscreverBase } from "./escrita.ts";
 import { limpar } from "./segredos.ts";
 import type { Pagina } from "./graph.ts";
 
@@ -482,8 +482,9 @@ export function registrarEscrita<Entrada extends StandardSchemaWithJSON, Saida e
       const temFormulario = clienteTemFormulario(server, mcp);
       // 0.5.0: as onze ações não rodam num app sem formulário (nem a leitura que a prévia faria): "Bloqueado", sem pedido, cartão nem janela.
       if (!temFormulario && escondidaSemFormulario(nome) && !comCartaoSemFormulario.has(server)) return Promise.resolve(respostaErro(mensagemSemFormulario(nome, ctx.config.contaId)));
-      const escrever: Escrever = (ferramenta, corpo, montarPrevia, enviar, edicao) =>
-        executarEscrita(ctx, () => clienteTemTela(server, mcp), ferramenta, corpo, montarPrevia, enviar, edicao, temFormulario ? formulario : undefined);
+      const montar = (dep: Contexto): EscreverBase => (ferramenta, corpo, montarPrevia, enviar, edicao) =>
+        executarEscrita(dep, () => clienteTemTela(server, mcp), ferramenta, corpo, montarPrevia, enviar, edicao, temFormulario ? formulario : undefined);
+      const escrever: Escrever = Object.assign(montar(ctx), { comContexto: montar });
       return manipulador(args, mcp, escrever, ctx);
     },
     // O lote (só formulário) não tem cartão: não aponta para a tela.

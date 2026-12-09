@@ -1061,13 +1061,14 @@ describe("0.10.0 C2: agendamento de posts", () => {
       const id = await agendado(c, { conta: "@lojadaana" });
       const args = { id, quando: "2026-12-12T10:00" };
       const f = formularioDe(await abrir(c, "ig_reagendar", args));
-      assert.equal(f.message, "Mudar a foto no feed de @lojadaana.\n\nHorário: de sex 11/12 às 19:00 para sáb 12/12 às 10:00 (São Paulo)");
+      assert.equal(f.message, "No @lojadaana (Loja da Ana): Mudar a foto no feed de @lojadaana (Loja da Ana).\n\nHorário: de sex 11/12 às 19:00 para sáb 12/12 às 10:00 (São Paulo)");
       assert.deepEqual(Object.keys(f.requestedSchema.properties), ["confirmo"]);
       assert.equal((await noWorker())[0]!.quando, "2026-12-11T22:00:00.000Z", "nada mudou antes do sim");
       const r = await dizerSim(c, "ig_reagendar", args);
       assert.equal(r.isError, undefined, textoDe(r));
       assert.equal(dados(r).resultado.quando, "2026-12-12T13:00:00.000Z");
-      assert.match(dados(r).resultado.frase, /Reagendado: foto no feed de @lojadaana, agora para sáb 12\/12 às 10:00 \(São Paulo\)/);
+      assert.match(dados(r).resultado.frase, /Reagendado: foto no feed de @lojadaana \(Loja da Ana\), agora para sáb 12\/12 às 10:00 \(São Paulo\)/);
+      assert.deepEqual([dados(r).resultado.conta, dados(r).resultado.cliente], ["@lojadaana", "Loja da Ana"], "o resultado diz de qual conta e cliente é");
       irPara(SEXTA_19H_MS + MIN);
       await rodarOCron();
       assert.equal(graphDoWorker.ctl.containers, 0, "na hora antiga não sai");
@@ -1124,13 +1125,18 @@ describe("0.10.0 C2: agendamento de posts", () => {
   });
 
   describe("ig_cancelar_agendado", () => {
+    async function agendado(c: Cliente, extra: Record<string, unknown> = {}): Promise<string> {
+      await dizerSim(c, "ig_agendar", { tipo: "post", quando: SEXTA_19H, imagem: jpegEm("foto.jpg"), legenda: "Legenda original", ...extra }, { texto: "Legenda original" });
+      return (await noWorker())[0]!.id as string;
+    }
+
     it("a caixa começa desmarcada; aceitar sem marcar não cancela; marcada, cancela e o Worker não publica", async () => {
       const c = await prontoParaAgendar();
       await dizerSim(c, "ig_agendar", { tipo: "post", conta: "@lojadaana", quando: SEXTA_19H, imagem: jpegEm("foto.jpg"), legenda: "Vai ser cancelado" }, { texto: "Vai ser cancelado" });
       const id = (await noWorker())[0]!.id as string;
       const aberto = await abrir(c, "ig_cancelar_agendado", { id });
       const f = formularioDe(aberto);
-      assert.equal(f.message, `Cancelar a foto no feed de @lojadaana.\nHorário: ${FRASE_DE_SEXTA}\nLegenda: "Vai ser cancelado"\nNão será publicado. Para o mesmo post, é preciso agendar de novo.`);
+      assert.equal(f.message, `No @lojadaana (Loja da Ana): Cancelar a foto no feed de @lojadaana (Loja da Ana).\nHorário: ${FRASE_DE_SEXTA}\nLegenda: "Vai ser cancelado"\nNão será publicado. Para o mesmo post, é preciso agendar de novo.`);
       assert.equal(f.requestedSchema.properties.confirmo!.default, false);
       assert.equal(f.requestedSchema.properties.confirmo!.title, "Cancelar o agendamento");
       const semMarcar = await voltar(c, "ig_cancelar_agendado", { id }, aberto, aceitar({ confirmo: false }));
@@ -1139,10 +1145,42 @@ describe("0.10.0 C2: agendamento de posts", () => {
       const r = await dizerSim(c, "ig_cancelar_agendado", { id }, { confirmo: true });
       assert.equal(r.isError, undefined, textoDe(r));
       assert.equal(dados(r).resultado.cancelado, true);
+      assert.deepEqual([dados(r).resultado.conta, dados(r).resultado.cliente], ["@lojadaana", "Loja da Ana"], "o resultado diz de qual conta e cliente é");
+      assert.match(dados(r).resultado.frase, /Cancelado: foto no feed de @lojadaana \(Loja da Ana\)/);
       assert.deepEqual(await noWorker(), []);
       irPara(SEXTA_19H_MS + MIN);
       await rodarOCron();
       assert.equal(graphDoWorker.ctl.containers, 0);
+    });
+
+    it("com a descoberta das contas ainda correndo, espera: mostra o @ (nunca o ID numérico) e abre com o prefixo da conta do agendamento", async () => {
+      const c = await prontoParaAgendar();
+      const id = await agendado(c, { conta: "@lojadaana" });
+      const reais = m.ctx.contas.contas;
+      const esperarReal = m.ctx.contas.esperar.bind(m.ctx.contas);
+      const esperarEmDobro = (): void => {
+        m.ctx.contas.contas = [];
+        m.ctx.contas.esperar = async () => {
+          m.ctx.contas.contas = reais;
+          await esperarReal();
+        };
+      };
+      for (const [ferramenta, args] of [["ig_cancelar_agendado", { id }], ["ig_reagendar", { id, quando: "2026-12-12T10:00" }]] as const) {
+        esperarEmDobro();
+        const f = formularioDe(await abrir(c, ferramenta, args));
+        assert.match(f.message, /^No @lojadaana \(Loja da Ana\): /, ferramenta);
+        assert.doesNotMatch(f.message, new RegExp(String(reais[0]!.id)), `${ferramenta} não mostra o ID numérico`);
+      }
+    });
+
+    it("com uma conta só, o formulário não leva o prefixo \"No @conta:\"", async () => {
+      const c = await prontoParaAgendar({ [T1]: { contas: [LOJA] } });
+      const id = await agendado(c);
+      for (const [ferramenta, args] of [["ig_cancelar_agendado", { id }], ["ig_reagendar", { id, quando: "2026-12-12T10:00" }]] as const) {
+        const f = formularioDe(await abrir(c, ferramenta, args));
+        assert.doesNotMatch(f.message, /^No @/, ferramenta);
+        assert.match(f.message, /@lojadaana/, ferramenta);
+      }
     });
 
     it("recusas: id que não existe e post que já saiu", async () => {
