@@ -1,6 +1,6 @@
 {
   "name": "instagram-webhook-fila",
-  "version": "0.11.0",
+  "version": "0.11.1",
   "private": true,
   "description": "Worker do Cloudflare que recebe o webhook do Instagram (postbacks, quick replies, referral e mensagens) e guarda numa fila para o conector puxar",
   "type": "module",

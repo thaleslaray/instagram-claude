@@ -2,6 +2,10 @@
 
 O que mudou em cada versão do conector do Instagram, da mais nova para a mais antiga. Os arquivos de cada versão estão nas [releases do GitHub](https://github.com/thaleslaray/instagram-claude/releases).
 
+## v0.11.1 (2026-12-09)
+
+O Worker ganhou número de versão (o mesmo do conector), e o conector avisa quando o Worker está atrasado: 'publique o Worker de novo (peça: atualizar o Worker)'. Novo passo na skill para atualizar o Worker de quem já tem um: baixar de novo, publicar por cima, mandar os tokens, conferir as regras e assinar comments no app.
+
 ## v0.11.0 (2026-12-09)
 
 Comentário vira DM: regra automática no Worker que responde quem comenta uma palavra (ou qualquer comentário) em todos os posts ou nos escolhidos, com DM no privado (texto, botões ou cartão) e resposta pública sorteada entre até 5 variações, com o @ da pessoa. Regras da Meta embutidas (uma DM por comentário, até 7 dias, 750 por hora). A lista de disparos mostra o que foi pulado e por quê, também nas regras de DM. Para usar: publique o Worker de novo e assine o evento comments no app da Meta (a skill ensina).
