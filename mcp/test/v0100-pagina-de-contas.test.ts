@@ -209,7 +209,7 @@ describe("0.10.0: a página de contas", () => {
     const r = await pedir(url);
     const t = texto(r.corpo);
     assert.match(t, /Contas do Instagram Conectadas agora/);
-    assert.match(t, /@lojadaana · token 1 do campo da extensão/);
+    assert.match(t, /Portfólio da Ana · token 1 do campo da extensão @lojadaana Renomear/);
     assert.doesNotMatch(r.corpo, /Remover/);
     assert.match(r.corpo, /type="password"/);
   });
@@ -241,9 +241,8 @@ describe("0.10.0: a página de contas", () => {
     assert.equal(lerContasVersao(m.caminhoConfiguracao), 1);
     // A tela agora lista as 3 contas; só as da página têm Remover.
     const t = texto((await pedir(url)).corpo);
-    assert.match(t, /@lojadaana · token 1 do campo da extensão/);
-    assert.match(t, /@estudio_mia · token 2 Remover/);
-    assert.match(t, /@mia_cursos · token 2 Remover/);
+    assert.match(t, /Portfólio da Ana · token 1 do campo da extensão @lojadaana Renomear/);
+    assert.match(t, /Estúdio Mia · token 2 Remover @estudio_mia @mia_cursos Renomear/);
     // O Adicionar usado não vale de novo.
     const deNovo = await postar(url, "adicionar", { id: valorOculto(v.corpo, "id") });
     assert.match(texto(deNovo.corpo), /A verificação venceu/);
@@ -280,8 +279,8 @@ describe("0.10.0: a página de contas", () => {
     await postar(url, "adicionar", { id: valorOculto(v.corpo, "id") });
     const ref = refDoToken(T2);
     const inicial = await pedir(url);
-    assert.equal(valorOculto(inicial.corpo, "ref"), ref);
-    assert.equal((inicial.corpo.match(/action="remover"/g) ?? []).length, 2, "um Remover por conta da página, nenhum para a do campo");
+    assert.match(inicial.corpo, new RegExp(`action="remover"><input type="hidden" name="ref" value="${ref}"`));
+    assert.equal((inicial.corpo.match(/action="remover"/g) ?? []).length, 1, "um Remover por token da página, nenhum para o do campo");
     const confirmar = await postar(url, "remover", { ref });
     assert.match(texto(confirmar.corpo), /Remover este token tira @estudio_mia e @mia_cursos\. Confirmar\?/);
     assert.deepEqual(await m.ctx.armazemDeExtras.ler(), [T2], "ainda não removeu");
@@ -312,7 +311,7 @@ describe("0.10.0: a página de contas", () => {
     await m.ctx.armazemDeExtras.gravar([TOKEN_RUIM]);
     await m.ctx.contas.recarregar();
     const { url } = await abrir();
-    assert.match(texto((await pedir(url)).corpo), /token 2 · falhou: .*Remover/);
+    assert.match(texto((await pedir(url)).corpo), /token 2 Remover falhou: /);
   });
 
   it("Concluir desliga a página e mostra a despedida; uma nova chamada abre outra", async () => {

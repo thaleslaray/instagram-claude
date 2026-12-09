@@ -271,9 +271,9 @@ describe("0.10.0: as ferramentas com várias contas", () => {
       assert.ok(!r.isError, textoDe(r));
       const d = r.structuredContent as { contas: Array<Record<string, unknown>>; tokens_fora: Array<Record<string, unknown>>; repetidas: unknown[]; frase: string };
       assert.deepEqual(d.contas, [
-        { arroba: "lojadaana", id: LOJA.id, seguidores: 1200, midias: 80, token: "token 1" },
-        { arroba: "filial_sul", id: FILIAL.id, seguidores: 340, midias: 12, token: "token 1" },
-        { arroba: "estudio_mia", id: ESTUDIO.id, seguidores: 5100, midias: 230, token: "token 2" },
+        { arroba: "lojadaana", id: LOJA.id, seguidores: 1200, midias: 80, cliente: "Portfólio da Ana", token: "token 1" },
+        { arroba: "filial_sul", id: FILIAL.id, seguidores: 340, midias: 12, cliente: "Portfólio da Ana", token: "token 1" },
+        { arroba: "estudio_mia", id: ESTUDIO.id, seguidores: 5100, midias: 230, cliente: "Portfólio do Estúdio", token: "token 2" },
       ]);
       assert.equal(d.tokens_fora.length, 1);
       assert.equal(d.tokens_fora[0]!.token, "token 3");
@@ -407,16 +407,17 @@ describe("0.10.0: as ferramentas com várias contas", () => {
       await ligar(DUAS);
       rotasDeDm(LOJA, PESSOA_LOJA, "fulano", "convLoja");
       rotasDeDm(FILIAL, PESSOA_FILIAL, "beltrana", "convFilial");
-      const { c, formularios } = await cliente((f) => ({ acao: "aceitar", conteudo: { texto: String(f.requestedSchema.properties.texto?.default ?? "") } }));
-      const sem = await chamar(c, "ig_responder_dm", { usuario_id: PESSOA_FILIAL, texto: "Oi!" });
+      const { cliente: semForm, fechar: fecharSemForm } = await conectarComFormulario(m.ctx, { comFormulario: false, cartaoSemFormulario: true });
+      fechamentos.push(fecharSemForm);
+      const sem = await chamar(semForm as Cliente, "ig_responder_dm", { usuario_id: PESSOA_FILIAL, texto: "Oi!" });
       assert.equal(sem.isError, true);
-      assert.match(textoDe(sem), /Há 2 contas conectadas: @lojadaana e @filial_sul\./);
-      assert.equal(formularios.length, 0, "nenhum formulário sem a conta");
+      assert.match(textoDe(sem), /Há 2 contas conectadas: @lojadaana e @filial_sul\./, "sem formulário no app, sem `conta` ainda recusa");
+      const { c, formularios } = await cliente((f) => ({ acao: "aceitar", conteudo: { texto: String(f.requestedSchema.properties.texto?.default ?? "") } }));
 
       const r = await chamar(c, "ig_responder_dm", { usuario_id: PESSOA_FILIAL, texto: "Oi, Beltrana!", conta: "@filial_sul" });
       assert.ok(!r.isError, textoDe(r));
       assert.equal(formularios.length, 1);
-      assert.equal(formularios[0]!.message, "No @filial_sul: Responder @beltrana por DM.");
+      assert.equal(formularios[0]!.message, "No @filial_sul (Portfólio da Ana): Responder @beltrana por DM.");
       assert.deepEqual(Object.fromEntries(Object.entries(formularios[0]!.requestedSchema.properties).map(([k, p]) => [k, p.title])), { texto: "Mensagem" });
       const envio = m.graphFalsa.pedidos.find((p) => p.metodo === "POST" && p.caminho === `/${FILIAL.id}/messages`);
       assert.ok(envio, "a DM saiu pela rota da filial");
