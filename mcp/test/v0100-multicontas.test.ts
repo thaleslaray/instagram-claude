@@ -280,7 +280,7 @@ describe("0.10.0: as ferramentas com várias contas", () => {
       assert.deepEqual(d.repetidas, [{ conta: "@lojadaana", valeu: "token 1", ignorado: "token 2" }]);
       assert.match(d.frase, /3 contas conectadas: @lojadaana, @filial_sul e @estudio_mia\./);
       assert.match(d.frase, /token 3 ficou fora: /);
-      assert.match(d.frase, /@lojadaana aparece em dois tokens: valeu o token 1, o token 2 foi deixado de lado\./);
+      assert.doesNotMatch(d.frase, /dois tokens/);
       semTokenNoTexto(r);
       // Cada conta foi lida com o token dela (uma leitura por conta).
       const lidas = m.graphFalsa.pedidos.filter((p) => Object.hasOwn(leituras, p.caminho.slice(1)));

@@ -92,7 +92,7 @@ export function registrarConta(server: McpServer, base: Contexto): void {
     {
       title: "Contas do Instagram conectadas",
       description:
-        "Lista as contas profissionais do Instagram que este conector alcança, com @, ID, seguidores, número de publicações e de qual token cada uma vem (\"token 1\", \"token 2\"), e embaixo os tokens que falharam (vencido, revogado) e as contas que aparecem em dois tokens. " +
+        "Lista as contas profissionais do Instagram que este conector alcança, com @, ID, seguidores, número de publicações e de qual token cada uma vem (\"token 1\", \"token 2\"), e embaixo os tokens que falharam (vencido, revogado). Conta que aparece em dois tokens usa o primeiro; isso só vem nos dados (`repetidas`), sem aviso. " +
         "Quando há mais de uma conta, TODA outra ferramenta pede o parâmetro `conta` (o @, com ou sem \"@\", ou o ID): use esta para saber quais existem. Esta é a única que não pede `conta`. " +
         'Exemplos: "quais contas eu tenho conectadas?", "qual o ID da conta @fulano?".',
       inputSchema: z.strictObject({}),
@@ -138,12 +138,11 @@ export function registrarConta(server: McpServer, base: Contexto): void {
       const tokensFora = registro.tokens.filter((t) => !t.ok).map((t) => ({ token: `token ${t.posicao}`, usuario: t.usuario, motivo: t.motivo ?? "falhou" }));
       const repetidas = registro.repetidas.map((r) => ({ conta: r.arroba ? `@${r.arroba}` : r.id, valeu: `token ${r.token_mantido}`, ignorado: `token ${r.token_ignorado}` }));
       const aviso = lidas.length > LISTA_LONGA_DE_CONTAS ? `A lista está longa (${lidas.length} contas). Para achar uma, procure pelo @ aqui.` : undefined;
-      const linhas = lidas.map((c) => `${c.arroba ? `@${c.arroba}` : c.id} (${c.id}${c.seguidores !== undefined ? `, ${c.seguidores.toLocaleString("pt-BR")} seguidores` : ""}${c.midias !== undefined ? `, ${c.midias.toLocaleString("pt-BR")} publicações` : ""}, ${c.token})${c.erro ? ` não li: ${c.erro}` : ""}`);
+      const linhas = lidas.map((c) => `${c.arroba ? `@${c.arroba}` : c.id} (${c.id}${c.seguidores !== undefined ? `, ${c.seguidores.toLocaleString("pt-BR")} ${c.seguidores === 1 ? "seguidor" : "seguidores"}` : ""}${c.midias !== undefined ? `, ${c.midias.toLocaleString("pt-BR")} ${c.midias === 1 ? "publicação" : "publicações"}` : ""}, ${c.token})${c.erro ? ` não li: ${c.erro}` : ""}`);
       const frase = [
         lidas.length === 0 ? "Nenhuma conta disponível." : `${lidas.length === 1 ? "1 conta conectada" : `${lidas.length} contas conectadas`}: ${listaDeContas(registro.contas)}.`,
         ...linhas.map((l) => `- ${l}`),
         ...tokensFora.map((t) => `${t.token}${t.usuario ? ` (${t.usuario})` : ""} ficou fora: ${t.motivo}`),
-        ...repetidas.map((r) => `${r.conta} aparece em dois tokens: valeu o ${r.valeu}, o ${r.ignorado} foi deixado de lado.`),
         ...(aviso ? [aviso] : []),
       ].join("\n");
       return respostaJson({ contas: lidas, tokens_fora: tokensFora, repetidas, ...(aviso ? { aviso } : {}), frase });
