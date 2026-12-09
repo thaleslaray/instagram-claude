@@ -21,7 +21,7 @@ import {
 } from "./botoes-e-cartao.ts";
 import { CONTA_TOKEN, lerTokensDoCofre, mensagemSemToken } from "./cofre.ts";
 import { ehExtensao } from "./config.ts";
-import { arrobaOuId, escolherConta, listaDeContas, type ContaDoRegistro } from "./contas.ts";
+import { arrobaOuId, escolherConta, listaDeContas, rotuloDaConta, type ContaDoRegistro } from "./contas.ts";
 import type { Contexto } from "./contexto.ts";
 import { log as logar } from "./log.ts";
 import { formatarLocal } from "./fuso.ts";
@@ -92,7 +92,7 @@ export const AcaoSchema = z.looseObject({
 });
 
 export const TravasSchema = z.looseObject({
-  uma_vez_por_pessoa: z.boolean().optional().describe("Padrão true: responde uma vez só a cada pessoa"),
+  uma_vez_por_pessoa: z.boolean().optional().describe("Padrão false: responde toda vez. true: responde uma vez só a cada pessoa"),
   por_hora: z.number().optional().describe(`Quantas respostas por hora, no máximo, nesta regra (1 a ${POR_HORA_MAXIMO}, padrão ${POR_HORA_PADRAO})`),
   ate: z.string().nullable().optional().describe("Validade, com data, hora e fuso (2026-12-31T23:59:00-03:00); depois dela a regra não dispara. null tira a validade"),
   so_para: z.array(z.string()).nullable().optional().describe("Modo teste: só estes IGSIDs (de quem escreveu para a conta) recebem a resposta. null ou lista vazia tira"),
@@ -185,7 +185,7 @@ function conferirTravas(bruto: unknown, agora: number, base?: TravasDaRegra): Tr
   const t = (bruto ?? {}) as Record<string, unknown>;
   const extra = Object.keys(t).filter((k) => !["uma_vez_por_pessoa", "por_hora", "ate", "so_para"].includes(k));
   if (extra.length > 0) throw new Error(`Travas: campo desconhecido (${crases(extra)}). As travas são \`uma_vez_por_pessoa\`, \`por_hora\`, \`ate\` e \`so_para\`.`);
-  const padrao: TravasDaRegra = base ?? { uma_vez_por_pessoa: true, por_hora: POR_HORA_PADRAO, ate: null, so_para: null };
+  const padrao: TravasDaRegra = base ?? { uma_vez_por_pessoa: false, por_hora: POR_HORA_PADRAO, ate: null, so_para: null };
   let uma = padrao.uma_vez_por_pessoa;
   if (t.uma_vez_por_pessoa !== undefined && t.uma_vez_por_pessoa !== null) {
     if (typeof t.uma_vez_por_pessoa !== "boolean") throw new Error("Travas: `uma_vez_por_pessoa` é verdadeiro ou falso.");
@@ -293,7 +293,7 @@ export function linhasDaAcao(a: AcaoDaRegra): string[] {
 
 export function linhasDasTravas(t: TravasDaRegra): string[] {
   return [
-    t.uma_vez_por_pessoa ? "Uma resposta por pessoa." : "Responde toda vez que a pessoa repetir (sem a trava de uma vez por pessoa).",
+    ...(t.uma_vez_por_pessoa ? ["Uma resposta por pessoa."] : []),
     `No máximo ${t.por_hora} por hora nesta regra (e ${LIMITE_GLOBAL_PADRAO} por hora no total, por padrão).`,
     ...(t.ate ? [`Vale até ${formatarLocal(t.ate)}.`] : []),
     ...(t.so_para ? [`Modo teste: só ${t.so_para.length === 1 ? "1 pessoa recebe" : `${t.so_para.length} pessoas recebem`}.`] : []),
@@ -438,6 +438,21 @@ export const contasEmTexto = (ctx: Contexto, ids: readonly string[]): string => 
   const nomes = ids.map((id) => nomeDaContaPorId(ctx, id));
   return nomes.length > 1 ? `${nomes.slice(0, -1).join(", ")} e ${nomes.at(-1)}` : (nomes[0] ?? "nenhuma conta");
 };
+
+const juntar = (nomes: readonly string[], vazio: string): string => (nomes.length > 1 ? `${nomes.slice(0, -1).join(", ")} e ${nomes.at(-1)}` : (nomes[0] ?? vazio));
+
+/** Como `contasEmTexto`, mas "@conta (Cliente)" quando o cliente tem nome. Chame depois de `ctx.contas.esperar()`: sem a descoberta, mostra o ID. */
+export const rotulosEmTexto = (ctx: Contexto, ids: readonly string[]): string =>
+  juntar(
+    ids.map((id) => {
+      const c = ctx.contas.contas.find((x) => x.id === id);
+      return c ? rotuloDaConta(ctx.contas, c) : id;
+    }),
+    "nenhuma conta",
+  );
+
+/** A lista de contas já resolvidas em uma frase, cada uma como "@conta (Cliente)". */
+export const rotulosDeContas = (ctx: Contexto, contas: readonly ContaDoRegistro[]): string => juntar(contas.map((c) => rotuloDaConta(ctx.contas, c)), "nenhuma");
 
 /**
  * As contas de uma regra, a partir do que o dono disse (`contas`: @, ID ou nome de cliente; um cliente com várias contas vale por todas

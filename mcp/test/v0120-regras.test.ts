@@ -55,7 +55,7 @@ describe("0.12.0: conferir a regra antes de abrir o formulário", () => {
 
   it("regra válida: padrões das travas, nome sem espaços, palavras limpas", () => {
     const r = conferirRegra({ nome: "  Preço ", gatilho: { tipo: "palavra_chave_dm", palavras: [" preço "] }, acao: { texto: "Oi" } }, agora);
-    assert.deepEqual(r, { nome: "Preço", ligada: true, gatilho: { tipo: "palavra_chave_dm", palavras: ["preço"], modo: "contem" }, acao: { texto: "Oi" }, travas: { uma_vez_por_pessoa: true, por_hora: 30, ate: null, so_para: null } });
+    assert.deepEqual(r, { nome: "Preço", ligada: true, gatilho: { tipo: "palavra_chave_dm", palavras: ["preço"], modo: "contem" }, acao: { texto: "Oi" }, travas: { uma_vez_por_pessoa: false, por_hora: 30, ate: null, so_para: null } });
     assert.equal(conferirRegra({ nome: "x", ligada: false, gatilho: { tipo: "postback", payload: "A" }, acao: { so_marcar: true } }, agora).ligada, false);
   });
 
@@ -135,7 +135,7 @@ describe("0.12.0: conferir a regra antes de abrir o formulário", () => {
     const { mudancas, depois } = conferirEdicao(atual, { nome: "Novo", travas: { por_hora: 7 } }, agora);
     assert.deepEqual(Object.keys(mudancas).sort(), ["nome", "travas"]);
     assert.deepEqual(mudancas.travas, { por_hora: 7 }, "só o que o dono mandou vai ao Worker");
-    assert.deepEqual(depois.travas, { uma_vez_por_pessoa: true, por_hora: 7, ate: null, so_para: [PESSOA] });
+    assert.deepEqual(depois.travas, { uma_vez_por_pessoa: false, por_hora: 7, ate: null, so_para: [PESSOA] });
     assert.equal(depois.nome, "Novo");
     assert.deepEqual(depois.acao, atual.acao);
     assert.equal(conferirEdicao(atual, { travas: { so_para: null } }, agora).depois.travas.so_para, null);
@@ -147,7 +147,7 @@ describe("0.12.0: conferir a regra antes de abrir o formulário", () => {
   });
 
   it("o formulário mostra o gatilho, a mensagem exata, os botões com a URL inteira e as travas, sem número interno", () => {
-    const r = conferirRegra(regraDePreco({ travas: { so_para: [PESSOA, "17841400000000222"], ate: "2099-01-01T12:00:00-03:00" } }) as never, agora);
+    const r = conferirRegra(regraDePreco({ travas: { uma_vez_por_pessoa: true, so_para: [PESSOA, "17841400000000222"], ate: "2099-01-01T12:00:00-03:00" } }) as never, agora);
     const tudo = blocosDaRegra(r).flat().join("\n");
     assert.match(tudo, /Quando alguém manda uma DM com uma destas palavras "preço", "valor" \(palavra inteira, sem acento e sem maiúsculas\)/);
     assert.match(tudo, /Responde com esta mensagem, exatamente:\n─────\nO curso custa R\$ 297\.\n─────/);
@@ -161,7 +161,10 @@ describe("0.12.0: conferir a regra antes de abrir o formulário", () => {
     assert.match(fraseDoGatilho({ tipo: "postback", payload: "PRECO" }), /ice breaker ou item de menu com o payload "PRECO"/);
     assert.match(fraseDoGatilho({ tipo: "quick_reply", payload: "SIM" }), /resposta rápida com o payload "SIM"/);
     assert.match(fraseDoGatilho({ tipo: "palavra_chave_dm", palavras: ["sim"], modo: "igual" }), /DM que é só "sim"/);
-    assert.match(linhasDasTravas({ uma_vez_por_pessoa: false, por_hora: 3, ate: null, so_para: null }).join(" "), /Responde toda vez/);
+    const desligada = linhasDasTravas({ uma_vez_por_pessoa: false, por_hora: 3, ate: null, so_para: null }).join(" ");
+    assert.doesNotMatch(desligada, /pessoa/, "a trava desligada não aparece");
+    assert.match(desligada, /No máximo 3 por hora/);
+    assert.match(linhasDasTravas({ uma_vez_por_pessoa: true, por_hora: 3, ate: null, so_para: null }).join(" "), /^Uma resposta por pessoa\./);
   });
 });
 
@@ -588,7 +591,7 @@ describe("0.12.0: as ferramentas das regras (Worker de verdade em memória)", ()
       assert.equal(lista.regras[0].nome, "Preço");
       assert.deepEqual(lista.regras[0].gatilho, { tipo: "palavra_chave_dm", palavras: ["preço", "valor"], modo: "contem" });
       assert.equal(lista.regras[0].acao.texto, "O curso custa R$ 297.");
-      assert.deepEqual(lista.regras[0].travas, { uma_vez_por_pessoa: true, por_hora: 30, ate: null, so_para: null });
+      assert.deepEqual(lista.regras[0].travas, { uma_vez_por_pessoa: false, por_hora: 30, ate: null, so_para: null });
       assert.equal(lista.regras[0].id, resultadoDe(r).resultado.regra_id);
       assert.equal(registro().some((l) => l.ferramenta === "ig_criar_regra" && l.evento === "enviado" && l.confirmacao === "formulario"), true);
     });
@@ -678,9 +681,33 @@ describe("0.12.0: as ferramentas das regras (Worker de verdade em memória)", ()
     it("0.10.1 (N7): a regra que responde continua com as travas de resposta e o apagar diz \"Ela responde\"", async () => {
       const c = await cliente();
       const id = await criarRegra(c);
-      assert.match(formularioDe(await abrir(c, "ig_criar_regra", regraDePreco({ nome: "Outra" }))).message, /Uma resposta por pessoa\.[\s\S]*No máximo 30 por hora/);
+      const padrao = formularioDe(await abrir(c, "ig_criar_regra", regraDePreco({ nome: "Outra" }))).message;
+      assert.doesNotMatch(padrao, /Uma resposta por pessoa/, "0.10.4: a trava vem desligada");
+      assert.match(padrao, /No máximo 30 por hora/);
+      assert.match(formularioDe(await abrir(c, "ig_criar_regra", regraDePreco({ nome: "Outra", travas: { uma_vez_por_pessoa: true } }))).message, /Uma resposta por pessoa\.[\s\S]*No máximo 30 por hora/);
       assert.match(formularioDe(await abrir(c, "ig_apagar_regra", { regra_id: id })).message, /Ela responde quando alguém manda uma DM/);
       assert.match(formularioDe(await abrir(c, "ig_editar_regra", { regra_id: id, nome: "Novo" })).message, /Fica assim, LIGADA:/);
+    });
+
+    it("0.10.4: com a descoberta das contas ainda correndo, criar, editar, apagar e religar mostram o @ e nunca o ID numérico", async () => {
+      const c = await cliente();
+      const id = await criarRegra(c);
+      const reais = m.ctx.contas.contas;
+      const idNumerico = String(reais[0]!.id);
+      const esperarReal = m.ctx.contas.esperar.bind(m.ctx.contas);
+      const descobertaCorrendo = (): void => {
+        m.ctx.contas.contas = [];
+        m.ctx.contas.esperar = async () => {
+          m.ctx.contas.contas = reais;
+          await esperarReal();
+        };
+      };
+      for (const [ferramenta, args] of [["ig_criar_regra", regraDePreco({ nome: "Outra" })], ["ig_editar_regra", { regra_id: id, nome: "Novo" }], ["ig_apagar_regra", { regra_id: id }], ["ig_pausar_regras", { pausar: false }]] as const) {
+        descobertaCorrendo();
+        const f = formularioDe(await abrir(c, ferramenta, args as Record<string, unknown>));
+        assert.match(f.message, new RegExp(`@${CONTA_TESTE.username}`), ferramenta);
+        assert.doesNotMatch(f.message, new RegExp(idNumerico), `${ferramenta} não mostra o ID numérico`);
+      }
     });
 
     it("apagar: a caixa começa desmarcada; sem marcar nada some; com o sim a regra some", async () => {

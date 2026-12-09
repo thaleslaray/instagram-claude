@@ -37,6 +37,8 @@ import {
   lerEstadoDoWorker,
   RegraIdSchema,
   resolverContasDaRegra,
+  rotulosDeContas,
+  rotulosEmTexto,
   TravasSchema,
   verboDaRegra,
   webhookParaRegras,
@@ -245,7 +247,7 @@ export function registrarRegras(server: McpServer, _base: Contexto): void {
         "Cria uma regra que o Worker do webhook com fila executa sozinho, 24 h por dia, mesmo com o Mac desligado. `contas`: para quais contas a regra vale (o @, o ID ou o nome do cliente; um cliente com várias contas vale por todas elas); a regra só dispara para eventos dessas contas. Com mais de uma conta conectada, `contas` é obrigatório; com uma só, é ela. Cada conta aceita até 50 regras. " +
         "`gatilho`: `{tipo: \"postback\", payload}` (toque em ice breaker ou item de menu), `{tipo: \"quick_reply\", payload}` (toque em resposta rápida) ou `{tipo: \"palavra_chave_dm\", palavras: [...], modo?: \"contem\" | \"igual\"}` (a palavra inteira na DM, sem acento e sem maiúsculas; `contem` é o padrão). " +
         "`acao`: `{texto, botoes?}` (botões com link, até 3), `{cartao}`, `{texto, respostas_rapidas}` ou `{so_marcar: true}` (não responde; só marca o evento para você olhar). O texto vai exatamente como escrito, sem {nome}. Os mesmos limites de ig_responder_dm. " +
-        "`travas` (opcional): `uma_vez_por_pessoa` (padrão true), `por_hora` (padrão 30, até 200), `ate` (validade com fuso) e `so_para` (lista de IGSIDs: modo teste, só eles recebem). O Worker ainda limita 100 respostas por hora POR CONTA, só responde a quem escreveu nas últimas 24 h e nunca à própria conta. `ligada` (padrão true). " +
+        "`travas` (opcional): `uma_vez_por_pessoa` (padrão desligada: responde toda vez; ligada, responde uma vez só a cada pessoa), `por_hora` (padrão 30, até 200), `ate` (validade com fuso) e `so_para` (lista de IGSIDs: modo teste, só eles recebem). O Worker ainda limita 100 respostas por hora POR CONTA, só responde a quem escreveu nas últimas 24 h e nunca à própria conta. `ligada` (padrão true). " +
         "Comentário não é gatilho nesta versão. Pede o sim do dono da conta no formulário do app, onde ele vê as contas, o gatilho, a mensagem exata, os botões com o endereço inteiro e as travas, e SÓ cria depois dele. Só existe na aba Code: na conversa comum não aparece e responde \"Bloqueado\". Precisa do segredo de administração do webhook e, com várias contas, dos tokens já enviados ao Worker (ig_enviar_token_ao_webhook). " +
         'Exemplo: "quando alguém mandar \'preço\' na DM do @loja, responde com o link da loja".',
       inputSchema: z.strictObject({
@@ -263,7 +265,7 @@ export function registrarRegras(server: McpServer, _base: Contexto): void {
       const contas = await resolverContasDaRegra(ctx, contasPedidas);
       const web = await webhookParaRegras(ctx, true);
       const ids = await contasParaOWorker(ctx, web, contas, opcoes(ctx));
-      const quais = listaDeContas(contas);
+      const quais = rotulosDeContas(ctx, contas);
       const corpo = { ...dados, ...(ids ? { contas: ids } : {}) };
       const previa = (): Previa => ({
         titulo: `Criar a regra "${dados.nome}" em nome de ${quais}`,
@@ -323,7 +325,8 @@ export function registrarRegras(server: McpServer, _base: Contexto): void {
       }
       const campos = (["nome", "ligada", "contas", "gatilho", "acao", "travas"] as const).filter((k) => mudancas[k] !== undefined);
       const corpo = { regra_id, mudancas };
-      const dela = atual.contas ? contasEmTexto(ctx, ids ?? atual.contas) : listaDeContas(ctx.contas.contas);
+      await ctx.contas.esperar();
+      const dela = atual.contas ? rotulosEmTexto(ctx, ids ?? atual.contas) : rotulosDeContas(ctx, ctx.contas.contas);
       const rotulo = (c: string): string => (c === "ligada" ? "ligar ou desligar" : c === "acao" ? "mensagem" : c);
       const previa = (): Previa => ({
         titulo: `Editar a regra "${atual.nome}" em nome de ${dela}`,
@@ -334,7 +337,7 @@ export function registrarRegras(server: McpServer, _base: Contexto): void {
         formulario: {
           blocos: [
             [`Mudar a regra "${atual.nome}" de ${dela} (muda: ${campos.map(rotulo).join(", ")}). Fica assim, ${depois.ligada ? "LIGADA" : "DESLIGADA"}:`],
-            [`Nome: ${depois.nome}`, ...(ids ? [`Contas: ${contasEmTexto(ctx, ids)}`] : [])],
+            [`Nome: ${depois.nome}`, ...(ids ? [`Contas: ${rotulosEmTexto(ctx, ids)}`] : [])],
             ...blocosDaRegra(depois),
           ],
           avisos: ["A mudança vale já para as próximas mensagens."],
@@ -364,7 +367,8 @@ export function registrarRegras(server: McpServer, _base: Contexto): void {
     async ({ regra_id }, mcp, escrever, ctx) => {
       const web = await webhookParaRegras(ctx, true);
       const atual = achar((await lerRegras(ctx, web, mcp.mcpReq.signal)).regras, regra_id);
-      const dela = atual.contas ? contasEmTexto(ctx, atual.contas) : listaDeContas(ctx.contas.contas);
+      await ctx.contas.esperar();
+      const dela = atual.contas ? rotulosEmTexto(ctx, atual.contas) : rotulosDeContas(ctx, ctx.contas.contas);
       const previa = (): Previa => ({
         titulo: `Apagar a regra "${atual.nome}" em nome de ${dela}`,
         conta: dela,
@@ -402,11 +406,12 @@ export function registrarRegras(server: McpServer, _base: Contexto): void {
       }),
     },
     async ({ pausar, conta }, mcp, escrever, ctx) => {
+      await ctx.contas.esperar();
       const varias = ctx.contas.contas.length > 1;
       const alvo = conta !== undefined && conta.trim() !== "" ? await resolverContasDaRegra(ctx, [conta]) : undefined;
       // Uma conta só conectada: pausar "a conta" é pausar tudo (o Worker de antes das várias contas também entende).
       const porConta = alvo !== undefined && varias ? alvo : undefined;
-      const dela = porConta ? listaDeContas(porConta) : "todas as contas";
+      const dela = porConta ? rotulosDeContas(ctx, porConta) : "todas as contas";
       if (pausar) {
         const web = await webhookParaRegras(ctx, true);
         if (porConta) await contasParaOWorker(ctx, web, porConta, opcoes(ctx, mcp.mcpReq.signal));
@@ -430,7 +435,7 @@ export function registrarRegras(server: McpServer, _base: Contexto): void {
       const { regras } = await lerRegras(ctx, web, mcp.mcpReq.signal);
       const doEscopo = porConta ? regras.filter((r) => r.contas === undefined || r.contas.some((id) => porConta.some((c) => c.id === id))) : regras;
       const ligadas = doEscopo.filter((r) => r.ligada).length;
-      const quais = porConta ? dela : listaDeContas(ctx.contas.contas);
+      const quais = porConta ? dela : rotulosDeContas(ctx, ctx.contas.contas);
       const previa = (): Previa => ({
         titulo: porConta ? `Religar as respostas automáticas de ${dela}` : `Religar as respostas automáticas${varias ? " de todas as contas" : ` de ${quais}`}`,
         conta: quais,
