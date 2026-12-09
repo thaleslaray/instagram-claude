@@ -309,6 +309,22 @@
       "description": "Publica story (só na aba Code, com formulário)"
     },
     {
+      "name": "ig_agendar",
+      "description": "Agenda post, carrossel, Reels ou story para uma data e hora: o Worker publica com o computador desligado (só na aba Code, com formulário)"
+    },
+    {
+      "name": "ig_listar_agendados",
+      "description": "Lista os posts agendados: o que vai sair, o que saiu (com o link) e o que falhou (com o motivo)"
+    },
+    {
+      "name": "ig_reagendar",
+      "description": "Muda o horário ou a legenda de um post agendado (só na aba Code, com formulário)"
+    },
+    {
+      "name": "ig_cancelar_agendado",
+      "description": "Cancela um post agendado que ainda não saiu (só na aba Code, com formulário)"
+    },
+    {
       "name": "ig_status_publicacao",
       "description": "Andamento de uma publicação"
     },

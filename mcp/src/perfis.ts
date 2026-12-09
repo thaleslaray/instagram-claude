@@ -88,6 +88,11 @@ export const GRUPO_DA_FERRAMENTA: Readonly<Record<string, Grupo>> = {
   ig_publicar_carrossel: "publicacao",
   ig_publicar_reels: "publicacao",
   ig_publicar_story: "publicacao",
+  // 0.10.0: agendar (o Worker publica depois), ver a lista, mudar e cancelar.
+  ig_agendar: "publicacao",
+  ig_listar_agendados: "publicacao",
+  ig_reagendar: "publicacao",
+  ig_cancelar_agendado: "publicacao",
   ig_status_publicacao: "publicacao",
   ig_limite_publicacao: "publicacao",
 };

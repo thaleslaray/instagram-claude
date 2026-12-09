@@ -48,6 +48,20 @@ export function formatarLonga(quando: number | string | Date): string {
   return `${p.semana} ${dois(p.dia)}/${dois(p.mes)} às ${dois(p.hora)}:${dois(p.minuto)}`;
 }
 
+const NOMES_DE_CIDADE: Readonly<Record<string, string>> = { Sao_Paulo: "São Paulo", Cuiaba: "Cuiabá", Belem: "Belém", Maceio: "Maceió", Araguaina: "Araguaína", Santarem: "Santarém", Asuncion: "Assunção" };
+
+/** O nome do fuso para o dono ler: "America/Sao_Paulo" vira "São Paulo". */
+export function nomeDoFuso(fuso: string = fusoDaMaquina()): string {
+  if (fuso === "UTC" || fuso === "Etc/UTC") return "UTC";
+  const cidade = fuso.split("/").at(-1) ?? fuso;
+  return NOMES_DE_CIDADE[cidade] ?? cidade.replaceAll("_", " ");
+}
+
+/** "qui 11/12 às 19:00 (São Paulo)": o horário dos formulários e das listas de agendamento, no fuso da máquina. */
+export function formatarLongaComFuso(quando: number | string | Date): string {
+  return `${formatarLonga(quando)} (${nomeDoFuso()})`;
+}
+
 /** Quanto o fuso da máquina está à frente do UTC naquele instante, em ms (negativo no Brasil). */
 function deslocamento(ms: number): number {
   const p = partesLocais(ms);
@@ -92,7 +106,7 @@ export function lerDataLocal(texto: string, fimDoDia = false): number | null {
 // ---- os campos de hora dos resultados ----
 
 /** Os campos dos resultados que levam uma hora ISO. Cada um ganha o `<campo>_local` ao lado. */
-export const CAMPOS_DE_HORA: ReadonlySet<string> = new Set(["created_time", "updated_time", "timestamp", "quando", "ate", "desde", "fim", "ultima_da_pessoa", "responder_ate", "criada_em", "valido_ate", "iniciado_em", "atualizado_em", "gravado_em", "gerado_em"]);
+export const CAMPOS_DE_HORA: ReadonlySet<string> = new Set(["created_time", "updated_time", "timestamp", "quando", "ate", "desde", "fim", "ultima_da_pessoa", "responder_ate", "criada_em", "valido_ate", "iniciado_em", "atualizado_em", "gravado_em", "gerado_em", "publicado_em"]);
 
 const ISO_COM_HORA = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(?::\d{2}(?:\.\d+)?)?(?:Z|[+-]\d{2}:?\d{2})$/;
 

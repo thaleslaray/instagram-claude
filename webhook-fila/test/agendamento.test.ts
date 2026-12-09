@@ -6,7 +6,7 @@ import { readFileSync } from "node:fs";
 import { beforeEach, describe, it } from "node:test";
 import worker from "../src/index.ts";
 import { horaNoFuso } from "../src/publicador.ts";
-import { admin, AGORA, graphFalsa, montarEnvDeRegras, TOKEN_DO_SEGREDO, type ChamadaDaGraph } from "./ajuda.ts";
+import { admin, AGORA, graphDoAgendamento, montarEnvDeRegras, TOKEN_DO_SEGREDO } from "./ajuda.ts";
 
 type Corpo = Record<string, any>;
 const ler = async (r: Response): Promise<Corpo> => (await r.json()) as Corpo;
@@ -29,40 +29,6 @@ const TOKENS = {
     { token: TOKEN_2, contas: [{ id: ESTUDIO, arroba: "estudio_mia" }] },
   ],
 };
-
-/** A Graph falsa do agendamento: cria containers, responde o status de cada um e publica. `ctl` muda o que ela responde. */
-function graphDoAgendamento() {
-  const ctl = {
-    containers: 0,
-    publicacoes: 0,
-    /** O status de cada container (padrão: FINISHED). */
-    status: new Map<string, { status_code: string; status?: unknown }>(),
-    statusPadrao: { status_code: "FINISHED" } as { status_code: string; status?: unknown },
-    cota: 0,
-    cotaTotal: 100,
-    permalink: "https://www.instagram.com/p/ABC123/",
-    /** Sobrescreve a resposta de uma rota (retorna undefined para seguir o padrão). */
-    forcar: (_c: ChamadaDaGraph, _rota: string): Response | Promise<Response> | undefined => undefined,
-  };
-  const g = graphFalsa({
-    responder: (c) => {
-      const u = new URL(c.url);
-      const [, , alvo, resto] = u.pathname.split("/");
-      const rota = resto ?? `#${alvo}`;
-      const forcada = ctl.forcar(c, rota);
-      if (forcada) return forcada;
-      if (c.metodo === "POST" && rota === "media") return Response.json({ id: `cont-${++ctl.containers}` });
-      if (c.metodo === "POST" && rota === "media_publish") return Response.json({ id: `midia-${++ctl.publicacoes}` });
-      if (c.metodo === "GET" && rota === "content_publishing_limit") return Response.json({ data: [{ quota_usage: ctl.cota, config: { quota_total: ctl.cotaTotal, quota_duration: 86400 } }] });
-      if (c.metodo === "GET" && u.searchParams.get("fields") === "permalink") return Response.json({ permalink: ctl.permalink });
-      if (c.metodo === "GET" && u.searchParams.get("fields") === "status_code,status") return Response.json(ctl.status.get(alvo!) ?? ctl.statusPadrao);
-      return Response.json({ error: { message: "rota desconhecida do teste", code: 100 } }, { status: 400 });
-    },
-  });
-  /** As chamadas que mexem: criar container e publicar. */
-  const escritas = () => g.chamadas.filter((c) => c.metodo === "POST").map((c) => `${new URL(c.url).pathname.split("/").slice(2).join("/")}`);
-  return { g, ctl, escritas };
-}
 
 type Montagem = ReturnType<typeof montarEnvDeRegras> & { graphDoAg: ReturnType<typeof graphDoAgendamento> };
 
@@ -99,6 +65,11 @@ describe("as rotas /agendamentos", () => {
   beforeEach(async () => {
     m = montarAgendamento();
     await ligar(m);
+  });
+
+  it("GET /estado avisa que este Worker agenda (o conector confere antes de oferecer agendar)", async () => {
+    const e = await ler(await admin(m.env, "GET", "/estado"));
+    assert.equal(e.agendamento, true);
   });
 
   it("cria, guarda o horário em UTC com o fuso de quem agendou e lista; o @ vem do Worker", async () => {

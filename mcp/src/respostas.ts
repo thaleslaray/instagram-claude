@@ -82,6 +82,11 @@ export const FERRAMENTAS_SEM_PARAMETRO_CONTA: ReadonlySet<string> = new Set([
   "ig_disparos_das_regras",
   "ig_enviar_token_ao_webhook",
   "ig_eventos_recebidos",
+  // 0.10.0, agendamento: o Worker guarda os agendados de todas as contas. Listar aceita `conta` opcional (sem ela, todas); mudar e cancelar
+  // agem sobre um id, e a conta é a dele. Só `ig_agendar` pede `conta` (o wrapper), como `ig_publicar_*`.
+  "ig_listar_agendados",
+  "ig_reagendar",
+  "ig_cancelar_agendado",
 ]);
 
 const DESCRICAO_DO_PARAMETRO_CONTA = "@ ou ID da conta, ou o nome do cliente; obrigatório quando há mais de uma";

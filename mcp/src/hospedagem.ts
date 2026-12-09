@@ -1,6 +1,10 @@
 // Hospedagem de foto do computador no Uploadcare. A Meta só baixa foto de um endereço público: a foto sobe para o
-// Uploadcare (sem guardar; some sozinha em 24 h) e a Meta recebe o endereço do CDN. Vale só para foto: vídeo e mídia
-// de DM sobem direto para a Meta (graph.ts). A chave pública do Uploadcare não é segredo.
+// Uploadcare (sem guardar; some sozinha em 24 h) e a Meta recebe o endereço do CDN. Na publicação de agora, vale só para foto: vídeo
+// e mídia de DM sobem direto para a Meta (graph.ts). A chave pública do Uploadcare não é segredo.
+// 0.10.0 (agendamento): o Worker publica depois, a partir do endereço, e o Uploadcare apaga em 24 h o que não foi guardado. Para
+// agendar, o arquivo sobe com UPLOADCARE_STORE=1 (`armazenar`: fica permanente) e, como o Worker só enxerga endereços, o vídeo do
+// computador também sobe por aqui (`aceitaVideo`, até 100 MB, o teto do upload direto do Uploadcare). A API aceita
+// UPLOADCARE_STORE=1 só com a chave pública (documentação do Upload API); apagar depois exigiria a chave secreta, que não é usada.
 //
 // Fatos provados na API (ficha 18): `POST https://upload.uploadcare.com/base/` em multipart com UPLOADCARE_PUB_KEY,
 // UPLOADCARE_STORE=0 e file devolve `{ file: <uuid> }`. O endereço público é `https://<prefixo>.ucarecd.net/<uuid>/<nome>`,
@@ -10,7 +14,7 @@ import { createHash } from "node:crypto";
 import { readFile } from "node:fs/promises";
 import { ehExtensao, ErroConfig, lerCampo } from "./config.ts";
 import { limpar } from "./segredos.ts";
-import { ehJpeg, ehPng, LIMITES } from "./validacao-midia.ts";
+import { ehJpeg, ehPng, LIMITES, tipoDeVideo } from "./validacao-midia.ts";
 
 export const BASE_DO_UPLOAD_PADRAO = "https://upload.uploadcare.com";
 
@@ -36,12 +40,21 @@ export class ErroUploadcare extends Error {
   override name = "ErroUploadcare";
 }
 
+/** O teto do upload direto do Uploadcare (acima disso seria preciso o upload em partes). */
+export const LIMITE_DO_VIDEO_HOSPEDADO_BYTES = 100 * 1024 * 1024;
+
+export interface OpcoesDeEnvio {
+  /** O cartão de DM aceita PNG, e o PNG sobe como está, sem converter. */
+  aceitaPng?: boolean;
+  /** Agendamento: o vídeo MP4 ou MOV também sobe (até 100 MB). */
+  aceitaVideo?: boolean;
+  /** Agendamento: guarda o arquivo para sempre (UPLOADCARE_STORE=1) em vez de apagar em 24 h. */
+  armazenar?: boolean;
+}
+
 export interface Hospedagem {
-  /**
-   * Sobe a foto local e devolve o endereço público que a Meta vai baixar. Só JPEG, a não ser com `aceitaPng` (o cartão de DM aceita
-   * PNG, e o PNG sobe como está, sem converter).
-   */
-  enviar(caminho: string, opcoes?: { aceitaPng?: boolean }): Promise<{ url: string }>;
+  /** Sobe o arquivo local e devolve o endereço público que a Meta vai baixar. Só JPEG, a não ser que as opções digam outra coisa. */
+  enviar(caminho: string, opcoes?: OpcoesDeEnvio): Promise<{ url: string }>;
 }
 
 /** Prefixo do CDN da conta: 10 primeiros caracteres do SHA-256 da chave pública, em base 36. */
@@ -82,17 +95,23 @@ export function criarHospedagemUploadcare(opcoes: OpcoesUploadcare): Hospedagem 
   const uploadBase = opcoes.uploadBase === undefined ? BASE_DO_UPLOAD_PADRAO : baseTrocada("Base do upload", opcoes.uploadBase);
   const cdnBase = opcoes.cdnBase === undefined ? `https://${prefixoDoCdn(chave)}.ucarecd.net` : baseTrocada("Base do CDN", opcoes.cdnBase);
 
-  async function enviar(caminho: string, opcoesDoEnvio: { aceitaPng?: boolean } = {}): Promise<{ url: string }> {
+  async function enviar(caminho: string, opcoesDoEnvio: OpcoesDeEnvio = {}): Promise<{ url: string }> {
     const bytes = await readFile(caminho);
     const png = opcoesDoEnvio.aceitaPng === true && ehPng(bytes);
-    if (!ehJpeg(bytes) && !png) throw new ErroUploadcare(opcoesDoEnvio.aceitaPng ? "Só foto JPEG ou PNG sobe para o Uploadcare. Nada foi enviado." : "Só foto JPEG sobe para o Uploadcare. Nada foi enviado.");
-    if (bytes.length > LIMITES.imagemBytes) throw new ErroUploadcare("A foto passa de 8 MB. Nada foi enviado.");
+    const video = opcoesDoEnvio.aceitaVideo === true && !ehJpeg(bytes) && !png ? tipoDeVideo(bytes) : null;
+    if (!ehJpeg(bytes) && !png && video === null) {
+      const aceita = opcoesDoEnvio.aceitaVideo ? "foto JPEG ou vídeo MP4 ou MOV" : opcoesDoEnvio.aceitaPng ? "foto JPEG ou PNG" : "foto JPEG";
+      throw new ErroUploadcare(`Só ${aceita} sobe para o Uploadcare. Nada foi enviado.`);
+    }
+    if (video === null && bytes.length > LIMITES.imagemBytes) throw new ErroUploadcare("A foto passa de 8 MB. Nada foi enviado.");
+    if (video !== null && bytes.length > LIMITE_DO_VIDEO_HOSPEDADO_BYTES) throw new ErroUploadcare("O vídeo passa de 100 MB, o máximo que o Uploadcare recebe de uma vez. Nada foi enviado.");
 
     const form = new FormData();
     form.set("UPLOADCARE_PUB_KEY", chave);
-    form.set("UPLOADCARE_STORE", "0");
-    const nome = png ? "foto.png" : "foto.jpg";
-    form.set("file", new Blob([new Uint8Array(bytes)], { type: png ? "image/png" : "image/jpeg" }), nome);
+    form.set("UPLOADCARE_STORE", opcoesDoEnvio.armazenar === true ? "1" : "0");
+    const nome = video !== null ? (video === "MOV" ? "video.mov" : "video.mp4") : png ? "foto.png" : "foto.jpg";
+    const tipo = video !== null ? (video === "MOV" ? "video/quicktime" : "video/mp4") : png ? "image/png" : "image/jpeg";
+    form.set("file", new Blob([new Uint8Array(bytes)], { type: tipo }), nome);
 
     const usarFetch = opcoes.fetch ?? globalThis.fetch;
     let resposta: Response;
@@ -108,7 +127,7 @@ export function criarHospedagemUploadcare(opcoes: OpcoesUploadcare): Hospedagem 
       uuid = undefined;
     }
     if (!resposta.ok) {
-      throw new ErroUploadcare(`O Uploadcare recusou a foto (HTTP ${resposta.status}). Nada foi publicado; tente de novo e confira a chave pública.`);
+      throw new ErroUploadcare(`O Uploadcare recusou ${video !== null ? "o vídeo" : "a foto"} (HTTP ${resposta.status}). Nada foi publicado; tente de novo e confira a chave pública.`);
     }
     if (typeof uuid !== "string" || !/^[A-Za-z0-9-]{8,64}$/.test(uuid)) {
       throw new ErroUploadcare("O Uploadcare respondeu sem o identificador da foto. Nada foi publicado; tente de novo.");

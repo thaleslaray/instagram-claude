@@ -16,6 +16,8 @@ const ContaDoPainelSchema = z.object({
   dms_parcial: z.boolean().optional().describe("true: o número de DMs é \"pelo menos\" (a leitura parou nas 200 conversas mais recentes)"),
   comentarios_parcial: z.boolean().optional().describe("true: algum post tem mais comentários do que a leitura alcançou"),
   token_caiu: z.boolean().optional(),
+  agendados_24h: z.number().int().optional().describe("Posts agendados que saem nas próximas 24 h (só com o Worker que agenda ligado)"),
+  agendamentos_que_falharam: z.number().int().optional().describe("Posts agendados que não saíram, dos últimos 7 dias: veja o motivo em ig_listar_agendados"),
   erro: z.string().optional().describe("Só quando nada da conta foi lido: o motivo"),
   avisos: z.array(z.string()).optional().describe("Quando só uma parte falhou: o que ficou sem ler"),
   tem_ficha: z.boolean().describe("A conta tem ficha do cliente (leia com ig_ficha antes de escrever por ela)"),
@@ -29,7 +31,7 @@ export function registrarPainel(server: McpServer, base: Contexto): void {
     {
       title: "Painel dos clientes",
       description:
-        "Mostra, numa chamada só, o que pede ação em cada conta conectada, agrupado por cliente: DMs sem resposta, comentários sem resposta dos últimos 7 dias (nos 10 posts mais recentes), token caído e se a conta tem ficha. " +
+        "Mostra, numa chamada só, o que pede ação em cada conta conectada, agrupado por cliente: DMs sem resposta, comentários sem resposta dos últimos 7 dias (nos 10 posts mais recentes), posts agendados para as próximas 24 h e agendamentos que falharam (com o Worker ligado), token caído e se a conta tem ficha. " +
         "Devolve também `frase`: uma linha por cliente, só com o que pede ação. O resultado fica guardado por 5 minutos; `atualizar: true` lê tudo de novo. Uma conta que falha vira uma linha com o motivo, sem derrubar o painel. " +
         'Use para "o que tem pra hoje?", "como estão meus clientes?", "quem está pendente?": uma chamada, não conta por conta. Não pede `conta`.',
       inputSchema: z.strictObject({ atualizar: z.boolean().optional().describe("true: ignora o resultado guardado e lê tudo de novo") }),
@@ -47,6 +49,7 @@ export function registrarPainel(server: McpServer, base: Contexto): void {
         ),
         total: z.object({ contas: z.number().int(), dms: z.number().int(), comentarios: z.number().int(), com_pendencia: z.number().int(), com_problema: z.number().int() }),
         frase: z.string().describe("Uma linha por cliente, só com o que pede ação"),
+        aviso_dos_agendados: z.string().optional().describe("Só quando o Worker está ligado e a lista dos agendados não pôde ser lida"),
       }),
     },
     async (args, mcp, ctx) => {

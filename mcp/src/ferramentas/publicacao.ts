@@ -51,7 +51,7 @@ export const MIN_ITENS_DO_CARROSSEL = 2;
 
 // ---------------------------------------------------------------- entradas
 
-const Marcacao = z.strictObject({
+export const Marcacao = z.strictObject({
   usuario: z.string().min(1).max(40).describe("@ do usuário marcado (com ou sem @)"),
   x: z.number().min(0).max(1).describe("Posição horizontal na foto, de 0 (esquerda) a 1 (direita)"),
   y: z.number().min(0).max(1).describe("Posição vertical na foto, de 0 (topo) a 1 (base)"),
@@ -69,7 +69,7 @@ const EntradaPost = z.strictObject({
   pergunta_nos_comentarios: z.boolean().optional().describe("Opcional: true transforma a legenda numa pergunta que a pessoa responde nos comentários (a legenda é obrigatória). Não vale junto de `enquete`. Só no login com Facebook, segundo a doc"),
 });
 
-const ItemDoCarrossel = z.strictObject({
+export const ItemDoCarrossel = z.strictObject({
   arquivo: z.string().min(1).max(2048).describe("Caminho de um JPEG ou vídeo MP4/MOV neste Mac, ou URL https"),
   tipo: z.enum(["imagem", "video"]).optional().describe("Só para URL: o tipo do arquivo (arquivo local é reconhecido pelos bytes). Padrão: imagem, ou vídeo se a URL termina em .mp4 ou .mov"),
   texto_alternativo: z.string().max(1000).optional().describe("Texto alternativo deste item (até 1.000 caracteres)"),
@@ -84,7 +84,7 @@ const EntradaCarrossel = z.strictObject({
   pergunta_nos_comentarios: z.boolean().optional().describe("Opcional: true transforma a legenda numa pergunta que a pessoa responde nos comentários (a legenda é obrigatória). Não vale junto de `enquete`. Só no login com Facebook, segundo a doc"),
 });
 
-const MarcacaoDeVideo = z.strictObject({
+export const MarcacaoDeVideo = z.strictObject({
   usuario: z.string().min(1).max(40).describe("@ do usuário marcado (com ou sem @)"),
   x: z.number().min(0).max(1).optional().describe("Só para foto: posição horizontal, de 0 (esquerda) a 1 (direita)"),
   y: z.number().min(0).max(1).optional().describe("Só para foto: posição vertical, de 0 (topo) a 1 (base)"),
@@ -117,7 +117,7 @@ const EntradaStatus = z.strictObject({ trabalho_id: z.string().min(1).max(64).de
 
 // ---------------------------------------------------------------- preparo de um item
 
-interface ItemPreparado {
+export interface ItemPreparado {
   item: ItemDePublicacao;
   erros: string[];
   avisos: string[];
@@ -141,7 +141,7 @@ async function duracaoDoVideo(ctx: Contexto, caminho: string): Promise<number | 
   }
 }
 
-async function prepararItem(
+export async function prepararItem(
   ctx: Contexto,
   entrada: string,
   nome: string,
@@ -272,7 +272,7 @@ async function miniaturaDe(ctx: Contexto, caminho: string): Promise<string | nul
   }
 }
 
-async function miniaturasDe(ctx: Contexto, itens: ItemPreparado[]): Promise<{ miniaturas: string[]; omitidas: number }> {
+export async function miniaturasDe(ctx: Contexto, itens: ItemPreparado[]): Promise<{ miniaturas: string[]; omitidas: number }> {
   const miniaturas: string[] = [];
   let total = 0;
   let omitidas = 0;
@@ -298,7 +298,7 @@ interface CamposComuns {
   colaboradores?: string[];
 }
 
-function conferirComuns(local_id: string | undefined, colaboradores: string[] | undefined): CamposComuns {
+export function conferirComuns(local_id: string | undefined, colaboradores: string[] | undefined): CamposComuns {
   const erros: string[] = [];
   let local: string | undefined;
   if (local_id !== undefined && local_id.trim() !== "") {
@@ -318,7 +318,7 @@ function conferirComuns(local_id: string | undefined, colaboradores: string[] | 
 }
 
 /** Confere os @ das marcações (reels e story): x e y são opcionais, porque em vídeo a Meta não usa. */
-function conferirMarcacoes(
+export function conferirMarcacoes(
   entrada: Array<{ usuario: string; x?: number | undefined; y?: number | undefined }> | undefined,
   erros: string[],
 ): MarcacaoDePessoa[] {
@@ -331,7 +331,7 @@ function conferirMarcacoes(
   return saida;
 }
 
-function recusar(erros: string[]): never {
+export function recusar(erros: string[]): never {
   throw new Error(`Não publiquei nada e não pedi confirmação:\n- ${erros.join("\n- ")}`);
 }
 
@@ -372,7 +372,7 @@ function linhasDaCota(cota: Cota, depoisDe: string): string[] {
 }
 
 /** Local e colaboradores, quando o corpo os tem (post, carrossel e Reels). */
-function linhasDeLocalEColaboradores(c: CorpoDePublicacao): string[] {
+export function linhasDeLocalEColaboradores(c: CorpoDePublicacao): string[] {
   return [
     ...(c.local_id ? [`Local: ${c.local_id}`] : []),
     ...(c.colaboradores?.length ? [`Colaboradores: ${c.colaboradores.map((u) => `@${u}`).join(", ")}`] : []),
@@ -381,7 +381,7 @@ function linhasDeLocalEColaboradores(c: CorpoDePublicacao): string[] {
 }
 
 /** Legenda editável no cartão (ficha 16): as mesmas regras da ferramenta (tamanho, hashtags, menções) e legenda não vazia. Sem legenda, sem edição. */
-function edicaoDaLegenda(corpo: CorpoDePublicacao): EdicaoDeTexto<CorpoDePublicacao> | undefined {
+export function edicaoDaLegenda(corpo: CorpoDePublicacao): EdicaoDeTexto<CorpoDePublicacao> | undefined {
   if (!corpo.legenda) return undefined;
   return {
     limite: LIMITES.legendaCaracteres,
@@ -399,7 +399,7 @@ function edicaoDaLegenda(corpo: CorpoDePublicacao): EdicaoDeTexto<CorpoDePublica
  * Onde está um arquivo da publicação, para o formulário (que não mostra miniatura): o caminho inteiro, ou o link sem os
  * parâmetros (eles podem levar assinatura). O cartão e a janela não leem esta linha.
  */
-function ondeEsta(rotulo: string, item: ItemDePublicacao): string {
+export function ondeEsta(rotulo: string, item: ItemDePublicacao): string {
   if (item.origem === "local") return `Caminho (${rotulo}): ${item.caminho ?? item.nome}`;
   try {
     const url = new URL(item.url ?? "");
@@ -409,9 +409,9 @@ function ondeEsta(rotulo: string, item: ItemDePublicacao): string {
   }
 }
 
-const linhasDeAviso = (avisos: readonly string[]): string[] => avisos.map((aviso) => `Aviso: ${aviso}`);
+export const linhasDeAviso = (avisos: readonly string[]): string[] => avisos.map((aviso) => `Aviso: ${aviso}`);
 
-function detalhesDaLegenda(a: AnaliseDaLegenda, legenda: string | undefined): string[] {
+export function detalhesDaLegenda(a: AnaliseDaLegenda, legenda: string | undefined): string[] {
   if (!legenda) return ["Sem legenda"];
   return [linhaDaJanelaDoFeed(a), ...a.avisos.map((aviso) => `Aviso: ${aviso}`)];
 }
@@ -423,7 +423,7 @@ function detalhesDaLegenda(a: AnaliseDaLegenda, legenda: string | undefined): st
  * O que a prévia visual desenha de uma publicação: a conta e o cliente no topo, a mídia (foto do computador ou por endereço; vídeo só pelo nome),
  * e a legenda. No Reels, a capa (se houver) faz o papel da imagem; o vídeo não toca na prévia.
  */
-function visualDaPublicacao(ctx: Contexto, tipo: PreviaVisual["tipo"], c: CorpoDePublicacao, segundosDoVideo?: number): PreviaVisual {
+export function visualDaPublicacao(ctx: Contexto, tipo: PreviaVisual["tipo"], c: CorpoDePublicacao, segundosDoVideo?: number): PreviaVisual {
   const cliente = clienteDoContexto(ctx);
   const imagemDe = (item: ItemDePublicacao): ItemVisual => ({ imagem: item.origem === "local" ? { arquivo: item.caminho! } : { url: item.url! } });
   const itemDe = (item: ItemDePublicacao): ItemVisual =>
@@ -434,11 +434,11 @@ function visualDaPublicacao(ctx: Contexto, tipo: PreviaVisual["tipo"], c: CorpoD
 
 // ---------------------------------------------------------------- o texto do formulário (0.8.2)
 
-const AVISO_SEM_VOLTA = "Depois de publicado, só dá para apagar pelo app do Instagram.";
+export const AVISO_SEM_VOLTA = "Depois de publicado, só dá para apagar pelo app do Instagram.";
 const COTA_PERTO_DO_FIM = 0.9;
 
 /** Marcações, colaboradores e local, uma linha cada, só se houver. O local só tem o ID (a prévia não traz o nome). */
-function linhasDeExtrasDoFormulario(c: CorpoDePublicacao): string[] {
+export function linhasDeExtrasDoFormulario(c: CorpoDePublicacao): string[] {
   return [
     ...(c.marcacoes?.length ? [`Marca: ${c.marcacoes.map((m) => `@${m.usuario}`).join(", ")}`] : []),
     ...(c.colaboradores?.length ? [`Colaboradores: ${c.colaboradores.map((u) => `@${u}`).join(", ")}`] : []),
@@ -448,7 +448,7 @@ function linhasDeExtrasDoFormulario(c: CorpoDePublicacao): string[] {
 }
 
 /** "A imagem vem de um link e não foi conferida." Com `de`, diz de qual item. */
-function avisoDeLink(item: ItemDePublicacao, de?: string): string {
+export function avisoDeLink(item: ItemDePublicacao, de?: string): string {
   const video = item.tipo === "VIDEO";
   return `${video ? "O vídeo" : "A imagem"}${de ? ` ${de}` : ""} vem de um link e não foi conferid${video ? "o" : "a"}.`;
 }
@@ -467,7 +467,7 @@ function avisosDaPublicacao(opcoes: { cota: Cota; legenda: AnaliseDaLegenda; c: 
 }
 
 /** O formulário de uma publicação: o que vai, a nota de que não tem volta, as marcações, e os avisos. */
-function formularioDaPublicacao(oQueVai: string, c: CorpoDePublicacao, avisos: string[], comLegenda: boolean): PreviaDoFormulario {
+export function formularioDaPublicacao(oQueVai: string, c: CorpoDePublicacao, avisos: string[], comLegenda: boolean): PreviaDoFormulario {
   return { blocos: [[oQueVai], [AVISO_SEM_VOLTA, ...linhasDeExtrasDoFormulario(c)]], avisos, ...(comLegenda ? { campo: "Legenda" } : {}) };
 }
 

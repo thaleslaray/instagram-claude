@@ -46,6 +46,8 @@ export interface PreviaVisual {
   /** DM e privado: para quem vai (`@fulano`). */
   para?: string;
   legenda?: string;
+  /** 0.10.0, agendamento: quando sai, já escrito para o dono ("qui 11/12 às 19:00 (São Paulo)"). */
+  quando?: string;
   itens: ItemVisual[];
 }
 
@@ -121,8 +123,8 @@ const segundos = (s: number | undefined): string => (s === undefined ? "" : ` ·
 export function htmlDaPrevia(v: PreviaVisual, srcDaImagem: (i: number) => string | null): string {
   const inicial = esc((v.conta.replace(/^@/, "")[0] ?? "?").toUpperCase());
   const nome = esc(v.conta);
-  const cabeca = `<header class="topo"><span class="selo">Prévia</span><span class="conta">${nome}</span>${v.cliente ? `<span class="cliente">· ${esc(v.cliente)}</span>` : ""}${v.para ? `<span class="para">→ ${esc(v.para)}</span>` : ""}</header>
-<p class="nota">Assim chega no Instagram. Aqui você só confere: quem aprova é o formulário.</p>`;
+  const cabeca = `<header class="topo"><span class="selo">Prévia</span><span class="conta">${nome}</span>${v.cliente ? `<span class="cliente">· ${esc(v.cliente)}</span>` : ""}${v.para ? `<span class="para">→ ${esc(v.para)}</span>` : ""}${v.quando ? `<span class="para">· sai ${esc(v.quando)}</span>` : ""}</header>
+<p class="nota">Assim chega no Instagram${v.quando ? `, na hora marcada` : ""}. Aqui você só confere: quem aprova é o formulário.</p>`;
 
   const legendaDoPost = (): string => {
     const legenda = v.legenda?.trim();

@@ -73,6 +73,8 @@ async function estado(env: Env, fila: PecaDaFila, agora: number): Promise<Respon
   return resposta({
     // Os conectores de antes das várias contas não leem este campo: com ele, o conector novo sabe que este Worker entende `contas`.
     multicontas: true,
+    // O conector que vai agendar confere este campo: um Worker de antes do agendamento não o tem (e não tem as rotas /agendamentos).
+    agendamento: true,
     pausado: e.pausado,
     pausadas: e.pausadas,
     regras: { total: e.regras_total, ligadas: e.regras_ligadas },

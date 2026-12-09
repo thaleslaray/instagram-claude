@@ -370,7 +370,7 @@ describe("0.10.0: as ferramentas com várias contas", () => {
       await ligar(DUAS);
       const { c } = await cliente();
       const { tools } = await c.listTools();
-      const SEM = ["ig_contas", "ig_painel", "ig_gerenciar_contas", "ig_estado_do_token", "ig_confirmar", "ig_confirmar_tela", "ig_cancelar_pedido", "ig_estado_pedido_tela", "ig_cancelar", "ig_autorizar_respostas", "ig_estado_da_autorizacao", "ig_parar_autorizacao", "ig_criar_regra", "ig_editar_regra", "ig_apagar_regra", "ig_enviar_token_ao_webhook"];
+      const SEM = ["ig_contas", "ig_painel", "ig_gerenciar_contas", "ig_estado_do_token", "ig_confirmar", "ig_confirmar_tela", "ig_cancelar_pedido", "ig_estado_pedido_tela", "ig_cancelar", "ig_autorizar_respostas", "ig_estado_da_autorizacao", "ig_parar_autorizacao", "ig_criar_regra", "ig_editar_regra", "ig_apagar_regra", "ig_enviar_token_ao_webhook", "ig_reagendar", "ig_cancelar_agendado"];
       for (const t of tools) {
         const schema = t.inputSchema as { properties?: Record<string, { description?: string }>; required?: string[] };
         if (SEM.includes(t.name)) {

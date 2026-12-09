@@ -7,6 +7,8 @@ import type { Contexto } from "./contexto.ts";
 import { ErroGraph } from "./erros.ts";
 import { calcularJanela, CAMPOS_CONVERSA, type ConversaCrua, type MensagemCrua } from "./janela.ts";
 import { temFicha } from "./ficha.ts";
+import { listarAgendamentos, opcoesDoWorker } from "./agendamento.ts";
+import { lerEstadoDoWorker } from "./regras.ts";
 import { limpar } from "./segredos.ts";
 
 /** O resultado fica guardado por 5 minutos (`atualizar: true` força uma leitura nova). */
@@ -30,6 +32,10 @@ export interface ContaDoPainel {
   dms_parcial?: boolean;
   comentarios_parcial?: boolean;
   token_caiu?: boolean;
+  /** 0.10.0 (C2): posts agendados que saem nas próximas 24 h (só com o Worker que agenda ligado). */
+  agendados_24h?: number;
+  /** 0.10.0 (C2): posts agendados que não saíram, dos últimos 7 dias (o motivo está em ig_listar_agendados). */
+  agendamentos_que_falharam?: number;
   /** Só quando nada da conta foi lido: o motivo. */
   erro?: string;
   /** Quando só uma parte falhou: o que ficou sem ler. */
@@ -52,6 +58,8 @@ export interface ResultadoDoPainel {
   clientes: ClienteDoPainel[];
   total: { contas: number; dms: number; comentarios: number; com_pendencia: number; com_problema: number };
   frase: string;
+  /** Só quando o Worker está ligado e a lista dos agendados não pôde ser lida: o painel sai sem eles, com este aviso. */
+  aviso_dos_agendados?: string;
 }
 
 const agoraDe = (base: Contexto): number => (base.agora ?? Date.now)();
@@ -152,6 +160,28 @@ async function lerConta(base: Contexto, c: ContaDoRegistro, signal: AbortSignal 
   return conta;
 }
 
+/** Os posts agendados que saem nas próximas 24 h e os que falharam nos últimos 7 dias, por conta. Nunca derruba o painel. */
+async function lerAgendadosDoWorker(base: Contexto, signal: AbortSignal | undefined, agora: number): Promise<{ porConta: Map<string, { proximas24h: number; falharam: number }>; aviso?: string }> {
+  const porConta = new Map<string, { proximas24h: number; falharam: number }>();
+  try {
+    const web = base.webhook ? await base.webhook.resolver() : ({ estado: "nao_configurado" } as const);
+    if (web.estado !== "ok") return { porConta };
+    const opcoes = opcoesDoWorker(base, signal);
+    // Um Worker de antes do agendamento não tem a lista: o painel segue sem ela, sem aviso (quem não agenda não precisa saber).
+    if ((await lerEstadoDoWorker(web, opcoes)).agendamento !== true) return { porConta };
+    for (const a of await listarAgendamentos(web, {}, opcoes)) {
+      const quando = Date.parse(a.quando);
+      const dele = porConta.get(a.conta) ?? { proximas24h: 0, falharam: 0 };
+      if ((a.estado === "agendado" || a.estado === "processando") && quando >= agora - 3_600_000 && quando <= agora + 24 * 3_600_000) dele.proximas24h++;
+      if (a.estado === "falhou" && quando >= agora - 7 * 86_400_000) dele.falharam++;
+      porConta.set(a.conta, dele);
+    }
+    return { porConta };
+  } catch (erro) {
+    return { porConta: new Map(), aviso: `Não consegui ler os agendados do Worker (${motivoCurto(erro)}).` };
+  }
+}
+
 /** Lê `itens` com no máximo `limite` ao mesmo tempo, mantendo a ordem. */
 async function emLotes<T, R>(itens: readonly T[], limite: number, fazer: (item: T) => Promise<R>): Promise<R[]> {
   const saida = new Array<R>(itens.length);
@@ -176,9 +206,11 @@ function pendencias(c: ContaDoPainel): string[] {
   const partes: string[] = [];
   if (c.dms_sem_resposta) partes.push(plural(c.dms_sem_resposta, "DM", "DMs", c.dms_parcial));
   if (c.comentarios_sem_resposta) partes.push(plural(c.comentarios_sem_resposta, "comentário", "comentários", c.comentarios_parcial));
+  if (c.agendamentos_que_falharam) partes.push(plural(c.agendamentos_que_falharam, "agendamento falhou", "agendamentos falharam"));
   for (const aviso of c.avisos ?? []) partes.push(`não li ${aviso.split(":")[0]}`);
   return partes;
 }
+
 
 /** Uma linha por cliente, só com o que pede ação: "Loja da Ana: 4 DMs, 12 comentários · Studio Mia: token caiu · Pet Shop Zé: em dia". */
 export function fraseDoPainel(clientes: readonly ClienteDoPainel[]): string {
@@ -187,9 +219,12 @@ export function fraseDoPainel(clientes: readonly ClienteDoPainel[]): string {
     .map((cl) => {
       if (cl.token_caiu && cl.contas.length === 0) return `${cl.cliente}: token caiu`;
       const comPendencia = cl.contas.map((c) => ({ c, partes: pendencias(c) })).filter((x) => x.partes.length > 0);
-      if (comPendencia.length === 0) return `${cl.cliente}: em dia`;
-      if (cl.contas.length === 1) return `${cl.cliente}: ${comPendencia[0]!.partes.join(", ")}`;
-      return `${cl.cliente}: ${comPendencia.map((x) => `${x.c.arroba ? `@${x.c.arroba}` : x.c.id} ${x.partes.join(", ")}`).join("; ")}`;
+      const agendados = cl.contas.reduce((s, c) => s + (c.agendados_24h ?? 0), 0);
+      const aAgendar = agendados > 0 ? [`${plural(agendados, "agendado", "agendados")} nas 24 h`] : [];
+      if (comPendencia.length === 0) return `${cl.cliente}: ${["em dia", ...aAgendar].join(", ")}`;
+      // O que está agendado para as próximas 24 h é informação, não pendência: vai no fim da linha.
+      if (cl.contas.length === 1) return `${cl.cliente}: ${[...comPendencia[0]!.partes, ...aAgendar].join(", ")}`;
+      return `${cl.cliente}: ${comPendencia.map((x) => `${x.c.arroba ? `@${x.c.arroba}` : x.c.id} ${x.partes.join(", ")}`).join("; ")}${aAgendar.length > 0 ? `; ${aAgendar[0]}` : ""}`;
     })
     .join(" · ");
 }
@@ -223,6 +258,17 @@ export async function lerPainel(base: Contexto, opcoes: { atualizar?: boolean; s
   await emLotes(registro.contas, CONTAS_AO_MESMO_TEMPO, async (c) => {
     lidas.set(c.id, await lerConta(base, c, opcoes.signal, agora));
   });
+  // 0.10.0 (C2): o que está agendado no Worker, por conta (só se ele está ligado e agenda).
+  const agendados = await lerAgendadosDoWorker(base, opcoes.signal, agora);
+  for (const [id, conta] of lidas) {
+    const dele = agendados.porConta.get(id);
+    if (!dele) continue;
+    if (dele.proximas24h > 0) conta.agendados_24h = dele.proximas24h;
+    if (dele.falharam > 0) {
+      conta.agendamentos_que_falharam = dele.falharam;
+      conta.em_dia = false;
+    }
+  }
 
   const clientes: ClienteDoPainel[] = registro.tokens.map((t) => {
     const contas = registro.contas.filter((c) => c.indiceDoToken === t.posicao - 1).map((c) => ({ ...lidas.get(c.id)!, arroba: c.conta.arroba, tem_ficha: false }));
@@ -242,6 +288,7 @@ export async function lerPainel(base: Contexto, opcoes: { atualizar?: boolean; s
       com_problema: clientes.filter((cl) => cl.token_caiu || cl.contas.some((c) => c.token_caiu || c.erro)).length,
     },
     frase: fraseDoPainel(clientes),
+    ...(agendados.aviso ? { aviso_dos_agendados: agendados.aviso } : {}),
   };
   guardados.set(base, { em: agora, assinatura, resultado });
   return comFichaAtual(base, resultado, false);

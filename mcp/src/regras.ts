@@ -416,6 +416,8 @@ export async function chamarAdmin<T>(web: WebhookPronto, chamada: ChamadaDeAdmin
 export interface EstadoDoWorker {
   /** true só nos Workers que entendem várias contas; os de antes não têm o campo. */
   multicontas?: boolean;
+  /** true só nos Workers que agendam posts (rotas `/agendamentos` e o Cron); os de antes não têm o campo. */
+  agendamento?: boolean;
   pausado: boolean;
   pausadas?: string[];
   token: { presente: boolean; origem: string | null; gravado_em: string | null; renovado_ilegivel?: boolean };

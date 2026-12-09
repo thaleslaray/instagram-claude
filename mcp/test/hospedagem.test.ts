@@ -59,6 +59,28 @@ describe("hospedagem de foto no Uploadcare", () => {
     assert.equal(url, `${falso.base}/uuid-falso-1/foto.jpg`);
   });
 
+  it("para agendar, `armazenar` guarda o arquivo (UPLOADCARE_STORE=1) e `aceitaVideo` deixa o vídeo MP4 ou MOV subir com o nome certo", async () => {
+    const mp4 = Buffer.concat([Buffer.from([0, 0, 0, 0x18]), Buffer.from("ftypisom"), Buffer.alloc(32)]);
+    const mov = Buffer.concat([Buffer.from([0, 0, 0, 0x14]), Buffer.from("ftypqt  "), Buffer.alloc(32)]);
+    await hosp.enviar(await foto("a.jpg"), { armazenar: true });
+    const v1 = await hosp.enviar(await foto("v.mp4", mp4), { armazenar: true, aceitaVideo: true });
+    const v2 = await hosp.enviar(await foto("v.mov", mov), { aceitaVideo: true });
+    assert.deepEqual(falso.envios.map((e) => [e.nomeDoArquivo, e.campos.UPLOADCARE_STORE]), [["foto.jpg", "1"], ["video.mp4", "1"], ["video.mov", "0"]]);
+    assert.match(v1.url, /\/video\.mp4$/);
+    assert.match(v2.url, /\/video\.mov$/);
+  });
+
+  it("vídeo só sobe com `aceitaVideo`, e só até 100 MB (o teto do upload direto)", async () => {
+    const mp4 = Buffer.concat([Buffer.from([0, 0, 0, 0x18]), Buffer.from("ftypisom"), Buffer.alloc(32)]);
+    await assert.rejects(hosp.enviar(await foto("v.mp4", mp4)), /Só foto JPEG sobe para o Uploadcare\. Nada foi enviado\./);
+    const bin = await foto("x.bin", Buffer.alloc(40));
+    await assert.rejects(hosp.enviar(bin, { aceitaVideo: true }), /Só foto JPEG ou vídeo MP4 ou MOV sobe para o Uploadcare\. Nada foi enviado\./);
+    const grande = Buffer.concat([mp4, Buffer.alloc(100 * 1024 * 1024)]);
+    const antes = falso.pedidos.length;
+    await assert.rejects(hosp.enviar(await foto("grande.mp4", grande), { aceitaVideo: true }), /O vídeo passa de 100 MB, o máximo que o Uploadcare recebe de uma vez\. Nada foi enviado\./);
+    assert.equal(falso.pedidos.length, antes, "nada saiu");
+  });
+
   it("sem trocar o CDN, o endereço usa o prefixo da chave em ucarecd.net", async () => {
     const real = criarHospedagemUploadcare({ chave: CHAVE_UPLOADCARE_TESTE, uploadBase: falso.base });
     const { url } = await real.enviar(await foto());
