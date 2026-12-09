@@ -143,9 +143,9 @@ export async function resolverWebhook(deps: DependenciasDoWebhook): Promise<Webh
     }
   }
   // 0.12.0: o segredo de administração é opcional (só as escritas das regras o pedem) e nunca derruba a leitura de eventos.
-  // Como o token: com o campo do endereço preenchido (a cópia da extensão), o campo manda e o cofre nem é consultado.
+  // Igual ao token: cada um vem do seu campo da extensão e, com o campo vazio, do cofre do computador (mesmo com o endereço do campo).
   let admin = lerCampo(deps.env, "IG_WEBHOOK_ADMIN_SECRET");
-  if (admin === "" && guardado && endereco !== "" && doCampo === "") {
+  if (admin === "" && guardado && endereco !== "") {
     const alvo = cofreDoSegredo(deps, plataforma, "admin");
     if (alvo) {
       try {
@@ -174,6 +174,15 @@ export const PASSO_DA_SKILL = 'A skill instagram-app-meta ensina a ligar o Worke
 
 /** Falta a senha de administração do Worker: a mesma frase em todas as ferramentas que escrevem nele (cada uma acrescenta o seu "Nada foi ..."). */
 export const FRASE_SEM_SENHA_DE_ADMIN = `Falta a senha de administração do Worker nas configurações da extensão. ${PASSO_DA_SKILL}`;
+
+/** O Worker recusou o token (401). Sem nome de variável: cada chamador acrescenta o seu "Nada foi ...". */
+export const FRASE_WORKER_RECUSOU_O_TOKEN = `O Worker recusou o token. Confira se o token do Worker nas configurações da extensão é o mesmo que o Worker guarda. ${PASSO_DA_SKILL}`;
+/** O Worker recusou a assinatura da senha de administração (401). Não repete o que o Worker disse: ele cita nome de variável. */
+export const FRASE_WORKER_RECUSOU_A_SENHA = "O Worker recusou a senha de administração. Confira se a senha de administração do Worker nas configurações da extensão é a mesma que o Worker guarda e se o relógio do computador está certo.";
+/** O Worker ainda não tem o token (503). */
+export const FRASE_WORKER_SEM_TOKEN = `O Worker ainda não tem o token. ${PASSO_DA_SKILL}`;
+/** O Worker ainda não tem a senha de administração (503). */
+export const FRASE_WORKER_SEM_SENHA = `O Worker ainda não tem a senha de administração. ${PASSO_DA_SKILL}`;
 
 /**
  * A frase curta de como ligar o Worker, a mesma em regras, eventos e agendamento. Nunca cita variável de ambiente nem explica a
@@ -419,8 +428,8 @@ export async function puxarEventos(web: { url: string; token: string }, depois: 
     const motivo = erro instanceof Error && erro.name === "TimeoutError" ? "demorou mais de 15 segundos" : limpar(erro instanceof Error ? erro.message : String(erro));
     throw new ErroDoWebhook(`Não consegui falar com o webhook com fila (${motivo}). Confira o endereço e a internet. Nada foi marcado como lido.`);
   }
-  if (r.status === 401) throw new ErroDoWebhook("O webhook com fila recusou o token (401). Confira se o token do webhook é o mesmo RELAY_TOKEN do Worker. Nada foi marcado como lido.");
-  if (r.status === 503) throw new ErroDoWebhook("O Worker ainda não tem RELAY_TOKEN. Rode `npx wrangler secret put RELAY_TOKEN` na pasta webhook-fila/ e use o mesmo valor no campo do token do webhook. Nada foi marcado como lido.");
+  if (r.status === 401) throw new ErroDoWebhook(`${FRASE_WORKER_RECUSOU_O_TOKEN} Nada foi marcado como lido.`);
+  if (r.status === 503) throw new ErroDoWebhook(`${FRASE_WORKER_SEM_TOKEN} Nada foi marcado como lido.`);
   if (r.status === 404) throw new ErroDoWebhook("Esse endereço não tem /pull: o Worker publicado talvez ainda seja o webhook mínimo, sem fila. Publique o da pasta webhook-fila/ (o README dela tem o passo a passo). Nada foi marcado como lido.");
   if (!r.ok) throw new ErroDoWebhook(`O webhook com fila respondeu ${r.status}. Nada foi marcado como lido.`);
   let corpo: unknown;

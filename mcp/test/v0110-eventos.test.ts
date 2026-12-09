@@ -12,6 +12,7 @@ import { lerConfig } from "../src/config.ts";
 import { gravarContaSalva, lerContaSalva, lerWebhookUrlSalva } from "../src/sincronia.ts";
 import type { Executor } from "../src/sistema.ts";
 import {
+  CONTA_ADMIN_DO_WEBHOOK,
   conferirTokenDoWebhook,
   gravarCursor,
   lerCursor,
@@ -312,10 +313,10 @@ describe("0.11.0: ig_eventos_recebidos", () => {
     it("401: o token não confere", async () => {
       const r = await comResposta(401);
       assert.equal(r.isError, true);
-      assert.match(texto(r), /recusou o token \(401\).*RELAY_TOKEN/);
+      assert.match(texto(r), /recusou o token\./);
     });
-    it("503: o Worker não tem RELAY_TOKEN", async () => {
-      assert.match(texto(await comResposta(503)), /wrangler secret put RELAY_TOKEN/);
+    it("503: o Worker ainda não tem o token", async () => {
+      assert.match(texto(await comResposta(503)), /ainda não tem o token\./);
     });
     it("404: o Worker é o mínimo, sem /pull", async () => {
       assert.match(texto(await comResposta(404)), /webhook mínimo, sem fila/);
@@ -450,7 +451,8 @@ describe("0.11.0: resolver a configuração do webhook", () => {
   it("campos da extensão: pronto, com o endereço já normalizado", async () => {
     const c = cofresFalsos();
     assert.deepEqual(await resolverWebhook({ executar: c.executar, env: ENV, plataforma: "darwin", caminhoConfiguracao: join(pasta(), "c.json") }), { estado: "ok", url: URL_DO_WORKER, token: TOKEN });
-    assert.equal(c.chamadas.length, 0, "com os dois campos, o cofre nem é consultado");
+    // O token veio do campo: o cofre não o devolve. Só a senha de administração (campo vazio) é procurada nele.
+    assert.deepEqual(c.chamadas.map((x) => x.args[x.args.indexOf("-a") + 1]), [CONTA_ADMIN_DO_WEBHOOK], "com o campo do token preenchido, o cofre só é consultado para a senha de administração");
   });
 
   it("campos vazios ou com o marcador cru da extensão valem como ausentes", async () => {
@@ -684,7 +686,7 @@ describe("0.11.0: contrato com o Worker de verdade (webhook-fila/)", () => {
       m.ctx.webhook = { resolver: async () => ({ estado: "ok", url: URL_DO_WORKER, token: "token-errado-0123456789" }), fetch: fetchDoWorker };
       const recusada = (await cliente.callTool({ name: "ig_eventos_recebidos", arguments: {} })) as Resultado;
       assert.equal(recusada.isError, true);
-      assert.match(texto(recusada), /recusou o token \(401\)/);
+      assert.match(texto(recusada), /recusou o token\./);
     } finally {
       await fechar();
     }

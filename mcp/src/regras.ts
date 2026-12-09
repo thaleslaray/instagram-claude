@@ -26,7 +26,7 @@ import type { Contexto } from "./contexto.ts";
 import { log as logar } from "./log.ts";
 import { formatarLocal } from "./fuso.ts";
 import { limpar, registrar } from "./segredos.ts";
-import { ErroDoWebhook, FRASE_SEM_SENHA_DE_ADMIN, fraseDeConfiguracaoDoWebhook, type Webhook } from "./webhook-fila.ts";
+import { ErroDoWebhook, FRASE_SEM_SENHA_DE_ADMIN, FRASE_WORKER_RECUSOU_A_SENHA, FRASE_WORKER_RECUSOU_O_TOKEN, FRASE_WORKER_SEM_SENHA, FRASE_WORKER_SEM_TOKEN, fraseDeConfiguracaoDoWebhook, type Webhook } from "./webhook-fila.ts";
 
 export const MAXIMO_DO_NOME_DA_REGRA = 80;
 export const MAXIMO_DE_PALAVRAS = 20;
@@ -350,16 +350,8 @@ export const FRASE_WORKER_ANTIGO =
 export const FRASE_WORKER_SEM_ROTAS_DE_AGENDAMENTO = "O Worker publicado é de antes da versão com agendamento. Publique de novo o da pasta webhook-fila/ (o README dela tem o passo a passo).";
 
 function fraseDoErro(status: number, erroDoWorker: string | null, caminho = ""): string {
-  if (status === 401) {
-    return erroDoWorker !== null && /assinatura/i.test(erroDoWorker)
-      ? `O webhook recusou a assinatura de administração (${erroDoWorker.replace(/\.$/, "")}). Confira se o segredo de administração da extensão é o mesmo ADMIN_SECRET do Worker e se o relógio do computador está certo.`
-      : "O webhook com fila recusou o token (401). Confira se o token do webhook é o mesmo RELAY_TOKEN do Worker.";
-  }
-  if (status === 503) {
-    return erroDoWorker !== null && /ADMIN_SECRET/.test(erroDoWorker)
-      ? "O Worker ainda não tem ADMIN_SECRET. Rode `npx wrangler secret put ADMIN_SECRET` na pasta webhook-fila/ e use o mesmo valor no campo do segredo de administração."
-      : "O Worker ainda não tem RELAY_TOKEN. Rode `npx wrangler secret put RELAY_TOKEN` na pasta webhook-fila/.";
-  }
+  if (status === 401) return erroDoWorker !== null && /assinatura/i.test(erroDoWorker) ? FRASE_WORKER_RECUSOU_A_SENHA : FRASE_WORKER_RECUSOU_O_TOKEN;
+  if (status === 503) return erroDoWorker !== null && /ADMIN_SECRET/.test(erroDoWorker) ? FRASE_WORKER_SEM_SENHA : FRASE_WORKER_SEM_TOKEN;
   if (erroDoWorker !== null) return erroDoWorker;
   if (status === 404 && caminho.startsWith("/tokens")) return `${FRASE_WORKER_ANTIGO} Nada foi alterado.`;
   if (status === 404 && caminho.startsWith("/agendamentos")) return FRASE_WORKER_SEM_ROTAS_DE_AGENDAMENTO;

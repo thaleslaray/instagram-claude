@@ -221,15 +221,22 @@ describe("0.12.0: cliente das rotas de administração", () => {
 
   it("traduz os erros do Worker em frases e nunca mostra o token nem o segredo", async () => {
     const casos: Array<[Response, RegExp]> = [
-      [Response.json({ erro: "A assinatura de administração não confere." }, { status: 401 }), /recusou a assinatura de administração.*mesmo ADMIN_SECRET/],
-      [Response.json({ erro: "nao autorizado" }, { status: 401 }), /recusou o token \(401\).*RELAY_TOKEN/],
-      [Response.json({ erro: "ADMIN_SECRET nao configurado no Worker: configure" }, { status: 503 }), /ainda não tem ADMIN_SECRET.*wrangler secret put ADMIN_SECRET/],
-      [new Response("RELAY_TOKEN nao configurado no Worker", { status: 503 }), /ainda não tem RELAY_TOKEN/],
+      [Response.json({ erro: "A assinatura de administração não confere." }, { status: 401 }), /recusou a senha de administração\. Confira.*mesma que o Worker guarda/],
+      [Response.json({ erro: "nao autorizado" }, { status: 401 }), /recusou o token\. Confira.*mesmo que o Worker guarda/],
+      [Response.json({ erro: "ADMIN_SECRET nao configurado no Worker: configure" }, { status: 503 }), /ainda não tem a senha de administração\./],
+      [new Response("RELAY_TOKEN nao configurado no Worker", { status: 503 }), /ainda não tem o token\./],
       [new Response("nao encontrado", { status: 404 }), /não tem as rotas das regras/],
       [Response.json({ erro: "Não existe regra com esse id." }, { status: 404 }), /^Não existe regra com esse id\.$/],
       [Response.json({ erro: "O texto tem 1001 bytes; o limite do Instagram é 1000." }, { status: 400 }), /1001 bytes/],
       [new Response("caiu", { status: 502 }), /respondeu 502/],
     ];
+    for (const [resposta] of casos) {
+      const f = falso(() => resposta.clone());
+      await assert.rejects(chamarAdmin(web, { metodo: "GET", caminho: "/regras" }, { fetch: f.fetchFalso }), (erro: Error) => {
+        assert.doesNotMatch(erro.message, /RELAY_TOKEN|ADMIN_SECRET|wrangler|variável/i, "frase do Worker sem nome de variável");
+        return true;
+      });
+    }
     for (const [resposta, procurado] of casos) {
       const f = falso(() => resposta.clone());
       await assert.rejects(chamarAdmin(web, { metodo: "GET", caminho: "/regras" }, { fetch: f.fetchFalso }), (erro: Error) => {
@@ -255,10 +262,10 @@ describe("0.12.0: cliente das rotas de administração", () => {
     assert.deepEqual(r.regras, []);
     const criada = await chamarAdmin<{ regra: { id: string } }>(web, { metodo: "POST", caminho: "/regras", corpo: regraDePreco() }, { fetch: doWorker });
     assert.match(criada.regra.id, /^[0-9a-f]{8}$/);
-    await assert.rejects(chamarAdmin({ ...web, admin: "outro-segredo-0123456789abcdef" }, { metodo: "GET", caminho: "/regras" }, { fetch: doWorker }), /recusou a assinatura de administração/);
+    await assert.rejects(chamarAdmin({ ...web, admin: "outro-segredo-0123456789abcdef" }, { metodo: "GET", caminho: "/regras" }, { fetch: doWorker }), /recusou a senha de administração/);
     const semSegredoNoWorker = montarEnvDeRegras({ RELAY_TOKEN: TOKEN, ADMIN_SECRET: undefined, RELOGIO: () => Date.now() });
     const outro = (async (e: string | URL | Request, init?: RequestInit) => worker.fetch(new Request(String(e), init), semSegredoNoWorker.env)) as typeof fetch;
-    await assert.rejects(chamarAdmin(web, { metodo: "POST", caminho: "/pausa", corpo: { pausado: true } }, { fetch: outro }), /ainda não tem ADMIN_SECRET/);
+    await assert.rejects(chamarAdmin(web, { metodo: "POST", caminho: "/pausa", corpo: { pausado: true } }, { fetch: outro }), /ainda não tem a senha de administração/);
     assert.equal((await chamarAdmin<{ regras: unknown[] }>(web, { metodo: "GET", caminho: "/regras" }, { fetch: outro })).regras.length, 0);
   });
 });
@@ -338,6 +345,17 @@ describe("0.12.0: o segredo de administração na configuração", () => {
     assert.deepEqual(await resolverWebhook({ executar: c.executar, env: {}, plataforma: "darwin", caminhoConfiguracao }), { estado: "ok", url: URL_DO_WORKER, token: TOKEN, admin: ADMIN });
     const contas = c.chamadas.map((x) => x.args[x.args.indexOf("-a") + 1]);
     assert.deepEqual(contas.sort(), ["webhook-admin-secret", "webhook-token"]);
+  });
+
+  it("endereço no campo e os dois segredos só no Keychain: cada um vem do seu campo e, vazio, do cofre", async () => {
+    const c = cofresFalsos({ "webhook-token": TOKEN, "webhook-admin-secret": ADMIN });
+    const r = await resolverWebhook({ executar: c.executar, env: { IG_WEBHOOK_URL: URL_DO_WORKER }, plataforma: "darwin", caminhoConfiguracao: join(pasta(), "c.json") });
+    assert.deepEqual(r, { estado: "ok", url: URL_DO_WORKER, token: TOKEN, admin: ADMIN });
+    // O campo de um segredo manda sobre o cofre do mesmo segredo, sem afetar o outro.
+    const c2 = cofresFalsos({ "webhook-token": "token-do-cofre-que-nao-vale-0123456789", "webhook-admin-secret": ADMIN });
+    const r2 = await resolverWebhook({ executar: c2.executar, env: { IG_WEBHOOK_URL: URL_DO_WORKER, IG_WEBHOOK_TOKEN: TOKEN }, plataforma: "darwin", caminhoConfiguracao: join(pasta(), "c.json") });
+    assert.deepEqual(r2, { estado: "ok", url: URL_DO_WORKER, token: TOKEN, admin: ADMIN });
+    assert.deepEqual(c2.chamadas.map((x) => x.args[x.args.indexOf("-a") + 1]), ["webhook-admin-secret"]);
   });
 
   it("aba Code no Windows: arquivo próprio do segredo (webhook-admin-secret.dpapi)", async () => {
@@ -739,7 +757,7 @@ describe("0.12.0: as ferramentas das regras (Worker de verdade em memória)", ()
       assert.match(r.gravado_em, /^\d{4}-\d{2}-\d{2}T/);
       ligarWorker({ token: TOKEN }, { ADMIN_SECRET: "outro-admin-0123456789abcdef-xyz" });
       await assert.rejects(enviarTokenAoWebhook(m.ctx, { fetch: m.ctx.webhook!.fetch! }), (erro: Error) => {
-        assert.match(erro.message, /recusou a assinatura de administração/);
+        assert.match(erro.message, /recusou a senha de administração/);
         assert.ok(!erro.message.includes(TOKEN_TESTE) && !erro.message.includes(ADMIN));
         return true;
       });
@@ -781,7 +799,8 @@ describe("0.12.0: as ferramentas das regras (Worker de verdade em memória)", ()
       assert.equal(vazia.configurado, true);
       assert.equal(vazia.administracao_configurada, true);
       assert.match(vazia.aviso, /Nenhuma regra criada ainda/);
-      assert.match(vazia.aviso, /não tem o token do Instagram.*ig_enviar_token_ao_webhook/);
+      assert.match(vazia.aviso, /ainda não tem os tokens do Instagram.*manda os tokens para o Worker.*ig_enviar_token_ao_webhook/);
+      assert.doesNotMatch(vazia.aviso, /IG_TOKEN|secret|variável/i, "o aviso não cita nome de variável");
       assert.deepEqual(vazia.worker.token_do_instagram, { presente: false, origem: null, gravado_em: null });
       assert.equal(vazia.worker.limite_global_por_hora, 100);
       await chamar(c, "ig_pausar_regras", { pausar: true });
@@ -796,7 +815,7 @@ describe("0.12.0: as ferramentas das regras (Worker de verdade em memória)", ()
       ligarWorker({ admin: undefined });
       const r = await chamar(await cliente(), "ig_listar_regras");
       assert.equal(r.isError, true);
-      assert.match(textoDe(r), /recusou a assinatura de administração/);
+      assert.match(textoDe(r), /recusou a senha de administração/);
     });
 
     it("o histórico mostra regra, quem, quando e resultado, com cursor, e nunca o texto da DM", async () => {
