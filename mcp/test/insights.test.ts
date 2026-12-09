@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { afterEach, beforeEach, describe, it } from "node:test";
+import { formatarLocal, fusoDaMaquina } from "../src/fuso.ts";
 import { conectarCliente, montar, type Montagem } from "./ajuda.ts";
 import { CONTA_TESTE, erroMeta } from "./graph-falsa.ts";
 
@@ -101,22 +102,25 @@ describe("ig_insights_conta contra a Graph falsa", () => {
     assert.equal(pedido?.query.metric, "reach");
     assert.equal(pedido?.query.period, "day");
     assert.equal(pedido?.query.metric_type, "time_series");
-    assert.equal(pedido?.query.since, String(Date.parse("2026-11-01T00:00:00Z") / 1000));
+    // 0.10.0: data sem hora vale o dia no fuso do computador (meia-noite local), não em UTC.
+    assert.equal(pedido?.query.since, String(new Date(2026, 10, 1).getTime() / 1000));
     assert.equal(pedido?.query.until, String(Date.parse("2026-11-03T00:00:00Z") / 1000));
     assert.ok(!("breakdown" in (pedido?.query ?? {})));
+    const desde = new Date(2026, 10, 1).toISOString();
     assert.deepEqual(resultado.structuredContent, {
       tipo: "time_series",
-      periodo: { desde: "2026-11-01T00:00:00.000Z", ate: "2026-11-03T00:00:00.000Z" },
+      periodo: { desde, desde_local: formatarLocal(desde), ate: "2026-11-03T00:00:00.000Z", ate_local: formatarLocal("2026-11-03T00:00:00.000Z") },
       metricas: [
         {
           metrica: "reach",
           titulo: "Alcance",
           serie: [
-            { fim: "2026-11-02T08:00:00+0000", valor: 3 },
-            { fim: "2026-11-03T08:00:00+0000", valor: 5 },
+            { fim: "2026-11-02T08:00:00+0000", fim_local: formatarLocal("2026-11-02T08:00:00+0000"), valor: 3 },
+            { fim: "2026-11-03T08:00:00+0000", fim_local: formatarLocal("2026-11-03T08:00:00+0000"), valor: 5 },
           ],
         },
       ],
+      fuso: fusoDaMaquina(),
     });
   });
 

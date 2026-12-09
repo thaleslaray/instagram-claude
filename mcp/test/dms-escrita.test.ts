@@ -102,7 +102,7 @@ describe("DMs: escrita", () => {
       escreveuHa(30);
       const r = await chamar("ig_responder_dm", { usuario_id: PESSOA, texto: "oi" });
       assert.equal(r.isError, true);
-      assert.match(textoDe(r), /Fora da janela de 24 h: a última mensagem de @fulano foi em \d{2}\/\d{2}\/\d{4}.*só permite responder até/s);
+      assert.match(textoDe(r), /Fora da janela de 24 h: a última mensagem de @fulano foi em \d{2}\/\d{2} \d{2}:\d{2}.*só permite responder até/s);
       assert.equal(r.structuredContent, undefined, "nenhuma prévia");
       assert.equal(posts().length, 0);
       assert.equal(janela.chamadas.length, 0);

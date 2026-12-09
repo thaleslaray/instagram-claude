@@ -9,6 +9,7 @@ import { getUiCapability } from "@modelcontextprotocol/ext-apps/server";
 import { createHash } from "node:crypto";
 import { inputRequired, inputResponse } from "@modelcontextprotocol/server";
 import * as z from "zod/v4";
+import { CAMPOS_DE_HORA, comHorasLocais, fusoDaMaquina } from "./fuso.ts";
 import { arrobaOuId, contextoDaPrimeiraConta, derivarContexto, escolherConta, type ContaDoRegistro } from "./contas.ts";
 import { idDoEstadoDoFormulario, type RetornoDoFormulario } from "./confirmacao.ts";
 import type { Contexto } from "./contexto.ts";
@@ -127,6 +128,64 @@ function comIdentificacaoDaConta(r: CallToolResult, base: Contexto, c: ContaDoRe
       }
     } catch {
       // texto que não é JSON: o structuredContent já diz a conta
+    }
+  }
+  return saida;
+}
+
+// ---- 0.10.0: a hora local ao lado de toda hora ISO dos resultados ----
+
+/**
+ * O esquema de saída com `<campo>_local` (e `fuso` no topo) a mais: como `conta` e `cliente`, o cliente MCP confere o resultado contra o
+ * esquema, e o esquema gerado do Zod não aceita campo a mais. Desce por objetos, listas, opcionais e nulos.
+ */
+function comHorasNoEsquema(schema: z.ZodType, topo: boolean): z.ZodType {
+  if (schema instanceof z.ZodObject) {
+    const campos = schema.shape as Record<string, z.ZodType>;
+    const trocados: Record<string, z.ZodType> = {};
+    for (const [nome, campo] of Object.entries(campos)) {
+      const novo = comHorasNoEsquema(campo, false);
+      if (novo !== campo) trocados[nome] = novo;
+      if (CAMPOS_DE_HORA.has(nome) && !(`${nome}_local` in campos)) trocados[`${nome}_local`] = z.string().optional().describe("A mesma hora, no relógio do dono (fuso do computador)");
+    }
+    if (topo && !("fuso" in campos)) trocados.fuso = z.string().optional().describe("O fuso do computador do dono; as horas `_local` valem nele");
+    return Object.keys(trocados).length > 0 ? schema.safeExtend(trocados) : schema;
+  }
+  if (schema instanceof z.ZodArray) {
+    const novo = comHorasNoEsquema(schema.element as z.ZodType, false);
+    return novo === schema.element ? schema : z.array(novo);
+  }
+  if (schema instanceof z.ZodOptional) {
+    const novo = comHorasNoEsquema(schema.unwrap() as z.ZodType, false);
+    return novo === schema.unwrap() ? schema : novo.optional();
+  }
+  if (schema instanceof z.ZodNullable) {
+    const novo = comHorasNoEsquema(schema.unwrap() as z.ZodType, false);
+    return novo === schema.unwrap() ? schema : novo.nullable();
+  }
+  return schema;
+}
+
+/** Põe `<campo>_local` ao lado de cada hora ISO do resultado (no JSON estruturado e no texto) e o `fuso` uma vez. Erros e formulários ficam como estão. */
+export function comHoraLocal(r: CallToolResult): CallToolResult {
+  if (r.isError || !Array.isArray(r.content)) return r;
+  const fuso = fusoDaMaquina();
+  let saida: CallToolResult = r;
+  const sc = r.structuredContent;
+  if (sc && typeof sc === "object") {
+    const { dados, achou } = comHorasLocais(sc);
+    if (achou) saida = { ...saida, structuredContent: { ...(dados as Record<string, unknown>), fuso } };
+  }
+  const primeiro = r.content[0];
+  if (primeiro && primeiro.type === "text") {
+    try {
+      const dados: unknown = JSON.parse(primeiro.text);
+      if (typeof dados === "object" && dados !== null && !Array.isArray(dados)) {
+        const { dados: novo, achou } = comHorasLocais(dados);
+        if (achou) saida = { ...saida, content: [{ ...primeiro, text: JSON.stringify({ ...(novo as Record<string, unknown>), fuso }, null, 2) }, ...r.content.slice(1)] };
+      }
+    } catch {
+      // texto que não é JSON: nada a acrescentar
     }
   }
   return saida;
@@ -317,7 +376,7 @@ function registrar<Entrada extends StandardSchemaWithJSON, Saida extends Standar
   if (!nome.startsWith("ig_")) throw new Error(`Ferramenta ${nome} sem o prefixo ig_.`);
   const comConta = !FERRAMENTAS_SEM_PARAMETRO_CONTA.has(nome);
   const soDaPrimeira = FERRAMENTAS_SO_DA_PRIMEIRA_CONTA.has(nome);
-  const envolvido: Manipulador<Entrada> = async (args, mcp) => {
+  const semHora: Manipulador<Entrada> = async (args, mcp) => {
     try {
       // 0.10.0: a conta da chamada. Sem o parâmetro (as poucas ferramentas de FERRAMENTAS_SEM_PARAMETRO_CONTA), o Contexto geral.
       if (!comConta) return await manipulador(args, mcp, contextos.get(server) as Contexto);
@@ -363,7 +422,10 @@ function registrar<Entrada extends StandardSchemaWithJSON, Saida extends Standar
       return respostaErro(erro);
     }
   };
-  const saida = comConta ? comIdentificacaoNaSaida(definicao.outputSchema) : definicao.outputSchema;
+  // 0.10.0: toda hora ISO do resultado ganha a versão local (o manipulador não precisa saber).
+  const envolvido: Manipulador<Entrada> = async (args, mcp, ctx) => comHoraLocal(await semHora(args, mcp, ctx));
+  const comIdent = comConta ? comIdentificacaoNaSaida(definicao.outputSchema) : definicao.outputSchema;
+  const saida = comIdent ? (comHorasNoEsquema(comIdent as unknown as z.ZodType, true) as unknown as Saida) : comIdent;
   return server.registerTool<Saida, Entrada>(
     nome,
     { ...definicao, ...(saida ? { outputSchema: saida } : {}), ...(comConta ? { inputSchema: comParametroConta(definicao.inputSchema, nome) } : {}), annotations: { title: definicao.title, ...annotations }, ...(meta ? { _meta: meta } : {}) },

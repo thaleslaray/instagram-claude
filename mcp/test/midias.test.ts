@@ -72,7 +72,8 @@ describe("ig_listar_midias", () => {
     await chamar(m, "ig_listar_midias", { desde: "2026-01-01T00:00:00Z", ate: "2026-01-31" });
     const q = m.graphFalsa.pedidos[0]!.query;
     assert.equal(q.since, String(Date.parse("2026-01-01T00:00:00Z") / 1000));
-    assert.equal(q.until, String(Date.parse("2026-01-31T23:59:59Z") / 1000));
+    // 0.10.0: data sem hora em `ate` vale o dia inteiro no fuso do computador (até 23:59:59 local).
+    assert.equal(q.until, String(new Date(2026, 0, 31, 23, 59, 59).getTime() / 1000));
   });
 
   it("recusa data inválida e intervalo invertido sem chamar a Meta", async () => {

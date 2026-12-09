@@ -8,6 +8,7 @@ import type { McpServer } from "@modelcontextprotocol/server";
 import * as z from "zod/v4";
 import type { Contexto } from "../contexto.ts";
 import { ErroGraph } from "../erros.ts";
+import { lerDataLocal } from "../fuso.ts";
 import type { Parametros } from "../graph.ts";
 import { registrarLeitura, respostaJson } from "../respostas.ts";
 
@@ -104,11 +105,13 @@ export interface PlanoConta {
 }
 
 function paraTimestamp(texto: string, campo: string, erros: string[]): number | null {
-  if (!ISO.test(texto) || Number.isNaN(Date.parse(texto))) {
+  // 0.10.0: data sem hora vale o dia no fuso do computador; hora sem fuso, o relógio dele.
+  const segundos = ISO.test(texto) ? lerDataLocal(texto) : null;
+  if (segundos === null) {
     erros.push(`${campo} precisa ser uma data ISO, como 2026-11-01 ou 2026-11-01T00:00:00Z.`);
     return null;
   }
-  return Math.floor(Date.parse(texto) / 1000);
+  return segundos;
 }
 
 /** Valida a combinação de argumentos e monta os parâmetros da Graph. Não chama a Meta. */
@@ -158,7 +161,8 @@ export function planejarConta(args: ArgsInsightsConta | z.input<typeof EntradaIn
   if (args.ate !== undefined && args.desde === undefined && ate !== null) desde = ate - DIA_MS / 1000;
   if (desde !== null && ate !== null) {
     if (ate <= desde) erros.push("`ate` precisa ser depois de `desde`.");
-    else if ((ate - desde) * 1000 > MAXIMO_DIAS * DIA_MS) {
+    // Uma hora de folga: a troca do horário de verão do fuso do computador não pode tornar 90 dias em 90 dias e uma hora.
+    else if ((ate - desde) * 1000 > MAXIMO_DIAS * DIA_MS + 3_600_000) {
       erros.push(`O intervalo passa de ${MAXIMO_DIAS} dias (${Math.ceil(((ate - desde) * 1000) / DIA_MS)} dias): a Meta guarda só ${MAXIMO_DIAS} dias de dados da conta.`);
     }
   }

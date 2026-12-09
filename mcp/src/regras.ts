@@ -23,6 +23,7 @@ import { CONTA_TOKEN } from "./cofre.ts";
 import { ehExtensao } from "./config.ts";
 import type { Contexto } from "./contexto.ts";
 import { log as logar } from "./log.ts";
+import { formatarLocal } from "./fuso.ts";
 import { limpar, registrar } from "./segredos.ts";
 import { ErroDoWebhook, fraseDeConfiguracaoDoWebhook, type Webhook } from "./webhook-fila.ts";
 
@@ -285,13 +286,11 @@ export function linhasDaAcao(a: AcaoDaRegra): string[] {
   return ["Responde com esta mensagem, exatamente:", "─────", a.texto ?? "", "─────", ...enfeites];
 }
 
-const doBrasil = new Intl.DateTimeFormat("pt-BR", { timeZone: "America/Sao_Paulo", dateStyle: "short", timeStyle: "short" });
-
 export function linhasDasTravas(t: TravasDaRegra): string[] {
   return [
     t.uma_vez_por_pessoa ? "Uma resposta por pessoa." : "Responde toda vez que a pessoa repetir (sem a trava de uma vez por pessoa).",
     `No máximo ${t.por_hora} por hora nesta regra (e ${LIMITE_GLOBAL_PADRAO} por hora no total, por padrão).`,
-    ...(t.ate ? [`Vale até ${doBrasil.format(new Date(t.ate))} (horário de Brasília).`] : []),
+    ...(t.ate ? [`Vale até ${formatarLocal(t.ate)}.`] : []),
     ...(t.so_para ? [`Modo teste: só ${t.so_para.length === 1 ? "1 pessoa recebe" : `${t.so_para.length} pessoas recebem`}.`] : []),
   ];
 }

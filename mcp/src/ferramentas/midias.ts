@@ -8,6 +8,7 @@ import type { Contexto } from "../contexto.ts";
 import { ErroGraph } from "../erros.ts";
 import { CAMPOS_OPCIONAIS, type Pagina, type Parametros } from "../graph.ts";
 import { paginaNoTeto, registrarLeitura, respostaJson } from "../respostas.ts";
+import { lerDataLocal } from "../fuso.ts";
 import { semVazios } from "./comum.ts";
 import { registrarPerfilPublico } from "./perfil-publico.ts";
 
@@ -98,14 +99,11 @@ function buscadorComReserva<T>(ctx: Contexto, caminho: string, campos: readonly 
   return { buscar, aviso: () => aviso };
 }
 
-const ISO_DATA = /^\d{4}-\d{2}-\d{2}(T\d{2}:\d{2}(:\d{2}(\.\d+)?)?(Z|[+-]\d{2}:?\d{2})?)?$/;
-
-/** Data ISO para timestamp Unix em segundos. Data sem hora vale 00:00 UTC (em `ate`, o dia inteiro). */
+/** Data ISO para timestamp Unix em segundos. Data sem hora vale o dia no fuso do computador (em `ate`, o dia inteiro); hora sem fuso vale o relógio dele. */
 export function paraTimestamp(texto: string, fimDoDia: boolean): number {
-  const tem_hora = texto.includes("T");
-  const ms = ISO_DATA.test(texto) ? Date.parse(!tem_hora ? `${texto}T00:00:00Z` : /(Z|[+-]\d{2}:?\d{2})$/.test(texto) ? texto : `${texto}Z`) : Number.NaN;
-  if (Number.isNaN(ms)) throw new Error(`Data inválida: "${texto}". Use o formato ISO, como 2026-01-31 ou 2026-01-31T18:00:00Z.`);
-  return Math.floor(ms / 1000) + (!tem_hora && fimDoDia ? 86_399 : 0);
+  const segundos = lerDataLocal(texto, fimDoDia);
+  if (segundos === null) throw new Error(`Data inválida: "${texto}". Use o formato ISO, como 2026-01-31 ou 2026-01-31T18:00.`);
+  return segundos;
 }
 
 export function registrarMidias(server: McpServer, _base: Contexto): void {
@@ -121,8 +119,8 @@ export function registrarMidias(server: McpServer, _base: Contexto): void {
         'Exemplos: "quais foram meus últimos posts?", "o que postei em janeiro?".',
       inputSchema: z.strictObject({
         ...EntradaLista,
-        desde: z.string().optional().describe("Só publicações a partir desta data (ISO 8601)"),
-        ate: z.string().optional().describe("Só publicações até esta data (ISO 8601; sem hora, vale o dia inteiro)"),
+        desde: z.string().optional().describe("Só publicações a partir desta data (ISO 8601; sem hora, vale o início do dia no fuso do computador)"),
+        ate: z.string().optional().describe("Só publicações até esta data (ISO 8601; sem hora, vale o dia inteiro no fuso do computador)"),
       }),
       outputSchema: listaDe(MidiaSchema),
     },

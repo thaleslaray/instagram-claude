@@ -32,6 +32,7 @@ import { limpar } from "../segredos.ts";
 import { conferirEnfeites, conferirTextoComBotoes, enfeitesDe, linhasDosEnfeites, MAXIMO_DE_BOTOES, BotoesSchema, CartaoSchema, DESCRICAO_DAS_RESPOSTAS_RAPIDAS, DESCRICAO_DO_CARTAO, DESCRICAO_DOS_BOTOES, ERRO_DE_BOTAO_EM_COMENTARIO, ERRO_DE_RESPOSTA_RAPIDA_EM_COMENTARIO, RespostasRapidasSchema, recusarEnfeitesEmComentario } from "../botoes-e-cartao.ts";
 import { montarTextoDaPessoa } from "../mensagem-unica.ts";
 import { conferirArrobaDaConta, conferirTextoDeComentario, conferirTextoDePrivado, enviarComentarioAutorizado, enviarPrivadoAutorizado, MAX_BYTES_PRIVADO, MAX_CARACTERES_COMENTARIO, type ResultadoDeComentarioAutorizado } from "./comentarios.ts";
+import { formatarLocal } from "../fuso.ts";
 import { IdSchema, IgsidSchema, nomeDaConta } from "./comum.ts";
 import { enviarDmAutorizado, type ResultadoAutorizado } from "./dms-escrita.ts";
 
@@ -44,8 +45,7 @@ const PROGRESSO_A_CADA = 10;
 /** Quantos respondidos `ig_estado_da_autorizacao` lista (os mais recentes), para a resposta caber no teto de 25.000 caracteres. */
 const MAXIMO_DA_LISTA_NO_ESTADO = 100;
 
-const dataLocal = new Intl.DateTimeFormat("pt-BR", { timeZone: "America/Sao_Paulo", day: "2-digit", month: "2-digit", hour: "2-digit", minute: "2-digit", hourCycle: "h23" });
-const hora = (iso: string): string => dataLocal.format(new Date(iso));
+const hora = (iso: string): string => formatarLocal(iso);
 
 const AVISO_DO_ARQUIVO = "A autorização fica num arquivo do computador do dono e vale até o prazo, mesmo se o servidor reiniciar. Parar a apaga.";
 

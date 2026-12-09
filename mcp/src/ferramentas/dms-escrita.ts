@@ -20,6 +20,7 @@ import type { ConversaVista } from "../autorizacao.ts";
 import { conferirExtensaoDaUrl, validarArquivoDeDm, type TipoDeAnexo } from "../midia-dm.ts";
 import { sha256DoArquivo } from "../publicacao.ts";
 import { conferirPrevia } from "../escrita.ts";
+import { formatarLocal } from "../fuso.ts";
 import { registrarEscrita, registrarEscritaDireta, respostaJson } from "../respostas.ts";
 import { comecaComSaudacaoEArroba, corrigirSaudacaoComArroba, lerPrimeiroNome, montarTextoDaPessoa } from "../mensagem-unica.ts";
 import { BotoesSchema, CartaoSchema, DESCRICAO_DAS_RESPOSTAS_RAPIDAS, RespostasRapidasSchema, cartaoUsaNome, conferirEnfeites, conferirTextoComBotoes, DESCRICAO_DO_CARTAO, DESCRICAO_DOS_BOTOES, enfeitesDe, linhasDosEnfeites, mensagemComBotoes, MAXIMO_DO_TEXTO_COM_BOTOES, montarCartaoDaPessoa, montarMensagem, textoDaMensagem, type Enfeites, type MensagemComModelo, type MensagemDeTexto } from "../botoes-e-cartao.ts";
@@ -36,8 +37,6 @@ export function conferirTextoDeDm(texto: string): void {
 const TIPOS: ReadonlyArray<TipoDeAnexo> = ["image", "video", "audio", "file"];
 const ROTULO_DO_TIPO: Record<TipoDeAnexo, string> = { image: "imagem", video: "vídeo", audio: "áudio", file: "arquivo" };
 
-const dataLocal = new Intl.DateTimeFormat("pt-BR", { timeZone: "America/Sao_Paulo", day: "2-digit", month: "2-digit", hour: "2-digit", minute: "2-digit", hourCycle: "h23" });
-const dataCompleta = new Intl.DateTimeFormat("pt-BR", { timeZone: "America/Sao_Paulo", day: "2-digit", month: "2-digit", year: "numeric", hour: "2-digit", minute: "2-digit", hourCycle: "h23" });
 
 interface JanelaAberta {
   conversa_id: string;
@@ -75,8 +74,8 @@ export async function exigirJanelaAberta(ctx: Contexto, usuarioId: string, signa
   }
   if (!janela.aberta) {
     throw new Error(
-      `Fora da janela de 24 h: a última mensagem de ${nome} foi em ${dataCompleta.format(new Date(janela.ultima_da_pessoa))}. ` +
-        `A Meta só permite responder até ${dataCompleta.format(new Date(janela.ate))}. Nada foi enviado.`,
+      `Fora da janela de 24 h: a última mensagem de ${nome} foi em ${formatarLocal(janela.ultima_da_pessoa)}. ` +
+        `A Meta só permite responder até ${formatarLocal(janela.ate)}. Nada foi enviado.`,
     );
   }
   return { conversa_id: achada.conversa_id, usuario_id: achada.usuario_id, username: achada.username, janela: { ...janela, aberta: true, ate: janela.ate }, nome };
@@ -227,7 +226,7 @@ export async function prepararRespostaDeDm(
         alvo: `IGSID ${alvo.usuario_id}`,
         ...(alvo.username ? { conteudo_de_terceiros: { username: `@${alvo.username}` } } : {}),
         ...(comCartao ? {} : { texto }),
-        detalhes: [`Janela aberta até ${dataLocal.format(new Date(alvo.janela.ate))}`, ...(comCartao ? [] : [`Tamanho: ${medida}`]), ...linhasDoEnfeite],
+        detalhes: [`Janela aberta até ${formatarLocal(alvo.janela.ate)}`, ...(comCartao ? [] : [`Tamanho: ${medida}`]), ...linhasDoEnfeite],
         botao: "Enviar",
         formulario: {
           blocos: [[`Responder ${arrobaDoAlvo(alvo) ?? "esta pessoa"} por DM.`], ...(linhasDoEnfeite.length > 0 ? [linhasDoEnfeite] : [])],
@@ -413,7 +412,7 @@ export function registrarDmsEscrita(server: McpServer, _base: Contexto): void {
         conta: nomeDaConta(ctx),
         alvo: `IGSID ${alvo.usuario_id}`,
         ...(alvo.username ? { conteudo_de_terceiros: { username: `@${alvo.username}` } } : {}),
-        detalhes: [`Janela aberta até ${dataLocal.format(new Date(alvo.janela.ate))}`, origem],
+        detalhes: [`Janela aberta até ${formatarLocal(alvo.janela.ate)}`, origem],
         arquivos: [onde],
         botao: "Enviar",
         formulario: {
