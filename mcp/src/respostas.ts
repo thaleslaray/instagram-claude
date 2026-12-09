@@ -7,9 +7,10 @@
 import { CLIENT_CAPABILITIES_META_KEY, type CallToolResult, type ClientCapabilities, type McpServer, type RegisteredTool, type ServerContext, type StandardSchemaWithJSON, type ToolAnnotations, type ToolCallback } from "@modelcontextprotocol/server";
 import { getUiCapability } from "@modelcontextprotocol/ext-apps/server";
 import { createHash } from "node:crypto";
+import { inputRequired, inputResponse } from "@modelcontextprotocol/server";
 import * as z from "zod/v4";
-import { contextoDaConta, contextoDaPrimeiraConta } from "./contas.ts";
-import type { RetornoDoFormulario } from "./confirmacao.ts";
+import { arrobaOuId, contextoDaPrimeiraConta, derivarContexto, escolherConta, type ContaDoRegistro } from "./contas.ts";
+import { idDoEstadoDoFormulario, type RetornoDoFormulario } from "./confirmacao.ts";
 import type { Contexto } from "./contexto.ts";
 import { escondidaSemFormulario, executarEscrita, soComFormulario, ferramentaTemFormulario, mensagemSemFormulario, responderFormulario, URI_TELA, type Escrever } from "./escrita.ts";
 import { limpar } from "./segredos.ts";
@@ -85,14 +86,82 @@ export const FERRAMENTAS_SO_DA_PRIMEIRA_CONTA: ReadonlySet<string> = new Set([
   "ig_eventos_recebidos",
 ]);
 
-const DESCRICAO_DO_PARAMETRO_CONTA = "@ ou ID da conta; obrigatório quando há mais de uma";
-const DESCRICAO_DO_PARAMETRO_CONTA_DA_PRIMEIRA = "@ ou ID da conta; por enquanto só a primeira conta da lista funciona aqui (sem `conta`, é ela)";
+const DESCRICAO_DO_PARAMETRO_CONTA = "@ ou ID da conta, ou o nome do cliente; obrigatório quando há mais de uma";
+const DESCRICAO_DO_PARAMETRO_CONTA_DA_PRIMEIRA = "@ ou ID da conta, ou o nome do cliente; por enquanto só a primeira conta da lista funciona aqui (sem `conta`, é ela)";
 
 /** O esquema da ferramenta com o parâmetro opcional `conta` a mais (o que sobra nos argumentos nunca chega a ser usado pelo manipulador). */
 function comParametroConta<Entrada extends StandardSchemaWithJSON>(schema: Entrada, nome: string): Entrada {
   if (!(schema instanceof z.ZodObject)) return schema;
   const descricao = FERRAMENTAS_SO_DA_PRIMEIRA_CONTA.has(nome) ? DESCRICAO_DO_PARAMETRO_CONTA_DA_PRIMEIRA : DESCRICAO_DO_PARAMETRO_CONTA;
   return schema.safeExtend({ conta: z.string().max(100).optional().describe(descricao) }) as unknown as Entrada;
+}
+
+/** O esquema de saída com `conta` e `cliente` (opcionais) a mais: com várias contas, cada resultado diz de qual conta é. */
+function comIdentificacaoNaSaida<Saida extends StandardSchemaWithJSON>(schema: Saida | undefined): Saida | undefined {
+  if (!schema || !(schema instanceof z.ZodObject)) return schema;
+  const campos = (schema as z.ZodObject).shape;
+  const extra: Record<string, z.ZodType> = {};
+  if (!("conta" in campos)) extra.conta = z.string().optional().describe("Só com várias contas: de qual conta é este resultado (@ ou ID)");
+  if (!("cliente" in campos)) extra.cliente = z.string().optional().describe("Só com várias contas e quando a conta tem nome de cliente");
+  return Object.keys(extra).length > 0 ? ((schema as z.ZodObject).safeExtend(extra) as unknown as Saida) : schema;
+}
+
+/**
+ * Com mais de uma conta, o resultado de uma ferramenta que agiu numa conta ganha `conta` (e `cliente`, se houver nome) no topo do
+ * structuredContent e do JSON em texto. Erros, formulários pendentes e resultados que já trazem `conta` ficam como estão.
+ */
+function comIdentificacaoDaConta(r: CallToolResult, base: Contexto, c: ContaDoRegistro | undefined): CallToolResult {
+  const registro = base.contas;
+  if (!c || registro.contas.length <= 1 || r.isError || !Array.isArray(r.content)) return r;
+  const cliente = registro.clienteDaConta(c);
+  const ident: Record<string, unknown> = { conta: arrobaOuId(c), ...(cliente ? { cliente } : {}) };
+  const sc = r.structuredContent as Record<string, unknown> | undefined;
+  const saida: CallToolResult = { ...r };
+  if (sc && typeof sc === "object" && !("conta" in sc)) saida.structuredContent = { ...ident, ...sc };
+  const primeiro = r.content[0];
+  if (primeiro && primeiro.type === "text") {
+    try {
+      const dados: unknown = JSON.parse(primeiro.text);
+      if (typeof dados === "object" && dados !== null && !Array.isArray(dados) && !("conta" in dados)) {
+        saida.content = [{ ...primeiro, text: JSON.stringify({ ...ident, ...(dados as Record<string, unknown>) }, null, 2) }, ...r.content.slice(1)];
+      }
+    } catch {
+      // texto que não é JSON: o structuredContent já diz a conta
+    }
+  }
+  return saida;
+}
+
+// ---- 0.10.0: escrita sem `conta`: o formulário "Em qual conta?" ----
+
+/** O `requestState` da pergunta de conta (o do formulário principal começa com `ig1.`). Leva o hash da chamada: só vale para ela. */
+const PREFIXO_DA_ESCOLHA = "ig2.conta.";
+export const ehEstadoDaEscolha = (estado: unknown): boolean => typeof estado === "string" && estado.startsWith(PREFIXO_DA_ESCOLHA);
+const CHAVE_DA_ESCOLHA = "conta";
+
+/** Qual conta cada pedido de formulário aberto escolheu (para o resultado dizer a conta quando a volta chega sem `conta`). */
+const contasDosPedidos = new WeakMap<Contexto, Map<string, string>>();
+function lembrarConta(base: Contexto, resultado: unknown, c: ContaDoRegistro): void {
+  const id = idDoEstadoDoFormulario((resultado as { requestState?: unknown } | null | undefined)?.requestState);
+  if (!id) return;
+  let mapa = contasDosPedidos.get(base);
+  if (!mapa) contasDosPedidos.set(base, (mapa = new Map()));
+  mapa.set(id, c.id);
+  if (mapa.size > 200) mapa.delete(mapa.keys().next().value as string);
+}
+
+function formularioDeConta(candidatas: readonly ContaDoRegistro[], estado: string): CallToolResult {
+  const opcoes = candidatas.map(arrobaOuId);
+  const r = inputRequired({
+    inputRequests: {
+      [CHAVE_DA_ESCOLHA]: inputRequired.elicit({
+        message: "Em qual conta?",
+        requestedSchema: { type: "object", properties: { conta: { type: "string", title: "Conta", enum: opcoes } }, required: ["conta"] },
+      }),
+    },
+    requestState: estado,
+  });
+  return r as unknown as CallToolResult;
 }
 
 export function textoDoErro(erro: unknown): string {
@@ -242,27 +311,62 @@ function registrar<Entrada extends StandardSchemaWithJSON, Saida extends Standar
   annotations: ToolAnnotations,
   manipulador: Manipulador<Entrada>,
   meta?: Record<string, unknown>,
+  /** Escrita que abre formulário: sem `conta` e com várias contas, abre antes o formulário "Em qual conta?". */
+  escritaComFormulario = false,
 ): RegisteredTool {
   if (!nome.startsWith("ig_")) throw new Error(`Ferramenta ${nome} sem o prefixo ig_.`);
   const comConta = !FERRAMENTAS_SEM_PARAMETRO_CONTA.has(nome);
+  const soDaPrimeira = FERRAMENTAS_SO_DA_PRIMEIRA_CONTA.has(nome);
   const envolvido: Manipulador<Entrada> = async (args, mcp) => {
     try {
       // 0.10.0: a conta da chamada. Sem o parâmetro (as poucas ferramentas de FERRAMENTAS_SEM_PARAMETRO_CONTA), o Contexto geral.
-      const base = comConta ? contextoDe(server) : (contextos.get(server) as Contexto);
-      const pedida = (args as { conta?: unknown }).conta;
-      const daChamada = !comConta
-        ? base
-        : FERRAMENTAS_SO_DA_PRIMEIRA_CONTA.has(nome)
-          ? await contextoDaPrimeiraConta(base, typeof pedida === "string" ? pedida : undefined)
-          : await contextoDaConta(base, typeof pedida === "string" ? pedida : undefined);
-      return await manipulador(args, mcp, daChamada);
+      if (!comConta) return await manipulador(args, mcp, contextos.get(server) as Contexto);
+      const base = contextoDe(server);
+      const pedida = typeof (args as { conta?: unknown }).conta === "string" ? ((args as { conta: string }).conta as string) : undefined;
+      let escolhida: ContaDoRegistro | undefined;
+      let daChamada: Contexto | undefined;
+      const retorno = escritaComFormulario ? retornoDoFormulario(mcp) : undefined;
+      if (escritaComFormulario && retorno?.estado !== undefined && !ehEstadoDaEscolha(retorno.estado)) {
+        // A volta do formulário principal: o pedido já sabe de qual conta é (a volta pode chegar sem `conta`).
+        const id = idDoEstadoDoFormulario(retorno.estado);
+        const contaId = id ? contasDosPedidos.get(base)?.get(id) : undefined;
+        escolhida = contaId ? base.contas.contas.find((c) => c.id === contaId) : undefined;
+        if (escolhida) daChamada = derivarContexto(base, escolhida);
+        else if (pedida === undefined) daChamada = base;
+      }
+      if (!daChamada) {
+        if (soDaPrimeira) {
+          daChamada = await contextoDaPrimeiraConta(base, pedida);
+          escolhida = base.contas.contas.find((c) => c.id === daChamada!.config.contaId);
+        } else {
+          const e = await escolherConta(base.contas, pedida);
+          if ("conta" in e) escolhida = e.conta;
+          else if (escritaComFormulario && e.perguntar.length > 1 && clienteTemFormulario(server, mcp)) {
+            const estado = `${PREFIXO_DA_ESCOLHA}${hashDaChamada(nome, args).slice(0, 32)}`;
+            if (retorno?.estado !== estado) return formularioDeConta(e.perguntar, estado);
+            const r = inputResponse(retorno.respostas, CHAVE_DA_ESCOLHA);
+            if (r.kind !== "elicit" || r.action !== "accept") {
+              const quem = r.kind === "elicit" && r.action === "decline" ? "recusou" : "fechou";
+              return { content: [{ type: "text", text: `O dono da conta ${quem} a pergunta "Em qual conta?". Nada foi feito. Não chame de novo, a não ser que ele peça.` }], structuredContent: { estado: quem === "recusou" ? "recusado" : "fechado" } };
+            }
+            const escolha = (r.content as { conta?: unknown } | undefined)?.conta;
+            escolhida = e.perguntar.find((c) => arrobaOuId(c) === escolha);
+            if (!escolhida) throw new Error("A conta escolhida não está entre as opções. Nada foi feito.");
+          } else throw new Error(e.erro);
+        }
+        daChamada = derivarContexto(base, escolhida!);
+      }
+      const resultado = await manipulador(args, mcp, daChamada);
+      if (escolhida && escritaComFormulario) lembrarConta(base, resultado, escolhida);
+      return comIdentificacaoDaConta(resultado, base, escolhida);
     } catch (erro) {
       return respostaErro(erro);
     }
   };
+  const saida = comConta ? comIdentificacaoNaSaida(definicao.outputSchema) : definicao.outputSchema;
   return server.registerTool<Saida, Entrada>(
     nome,
-    { ...definicao, ...(comConta ? { inputSchema: comParametroConta(definicao.inputSchema, nome) } : {}), annotations: { title: definicao.title, ...annotations }, ...(meta ? { _meta: meta } : {}) },
+    { ...definicao, ...(saida ? { outputSchema: saida } : {}), ...(comConta ? { inputSchema: comParametroConta(definicao.inputSchema, nome) } : {}), annotations: { title: definicao.title, ...annotations }, ...(meta ? { _meta: meta } : {}) },
     // O tipo condicional do SDK não se resolve com Entrada genérica; o formato é o mesmo.
     envolvido as ToolCallback<Entrada>,
   );
@@ -306,7 +410,7 @@ export function registrarEscrita<Entrada extends StandardSchemaWithJSON, Saida e
       const formulario = { argumentos: hashDaChamada(nome, args) };
       // A volta de um formulário não roda a ferramenta de novo: vai ao pedido guardado (a resposta nunca é argumento do modelo).
       const retorno = retornoDoFormulario(mcp);
-      if (retorno?.estado !== undefined) return responderFormulario(ctx.pedidos, nome, formulario, retorno);
+      if (retorno?.estado !== undefined && !ehEstadoDaEscolha(retorno.estado)) return responderFormulario(ctx.pedidos, nome, formulario, retorno);
       const temFormulario = clienteTemFormulario(server, mcp);
       // 0.5.0: as onze ações não rodam num app sem formulário (nem a leitura que a prévia faria): "Bloqueado", sem pedido, cartão nem janela.
       if (!temFormulario && escondidaSemFormulario(nome) && !comCartaoSemFormulario.has(server)) return Promise.resolve(respostaErro(mensagemSemFormulario(nome, ctx.config.contaId)));
@@ -316,6 +420,7 @@ export function registrarEscrita<Entrada extends StandardSchemaWithJSON, Saida e
     },
     // O lote (só formulário) não tem cartão: não aponta para a tela.
     soComFormulario(nome) ? undefined : metaDaTela(),
+    true,
   );
 }
 
