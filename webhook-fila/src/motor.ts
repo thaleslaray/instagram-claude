@@ -74,7 +74,7 @@ export async function enviarMensagem(env: Env, token: string, conta: string, pes
       method: "POST",
       headers: { authorization: `Bearer ${token}`, "content-type": "application/json" },
       body: JSON.stringify({ recipient: { id: pessoa }, message }),
-      redirect: "error",
+      redirect: "manual",
       signal: AbortSignal.timeout(TEMPO_DO_ENVIO_MS),
     });
     if (r.ok) return { ok: true };

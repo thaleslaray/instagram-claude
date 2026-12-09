@@ -69,7 +69,7 @@ async function pedirAGraph(env: Env, token: string, metodo: "GET" | "POST", cont
   const v = versaoDaGraph(env);
   const base = token.startsWith("IGAA") ? "https://graph.instagram.com" : "https://graph.facebook.com";
   const url = new URL(`${base}/${v}/${caminho.startsWith("@") ? `${encodeURIComponent(conta)}/${caminho.slice(1)}` : encodeURIComponent(caminho)}`);
-  const init: RequestInit = { method: metodo, headers: { authorization: `Bearer ${token}`, accept: "application/json" }, redirect: "error", signal: AbortSignal.timeout(TEMPO_DO_PEDIDO_MS) };
+  const init: RequestInit = { method: metodo, headers: { authorization: `Bearer ${token}`, accept: "application/json" }, redirect: "manual", signal: AbortSignal.timeout(TEMPO_DO_PEDIDO_MS) };
   if (metodo === "GET") for (const [k, valor] of Object.entries(dados)) url.searchParams.set(k, String(valor));
   else {
     (init.headers as Record<string, string>)["content-type"] = "application/json";
@@ -87,6 +87,7 @@ async function pedirAGraph(env: Env, token: string, metodo: "GET" | "POST", cont
     return { ok: true, dados: (typeof corpo === "object" && corpo !== null ? corpo : {}) as Record<string, unknown> };
   } catch (e) {
     const tempo = e instanceof Error && e.name === "TimeoutError";
+    console.log(`publicador: pedido à Graph falhou antes da resposta: ${e instanceof Error ? `${e.name}: ${e.message}` : String(e)}`.slice(0, 300));
     return { ok: false, motivo: tempo ? "A Meta não respondeu a tempo." : "Não consegui falar com a Meta.", ambiguo: true };
   }
 }

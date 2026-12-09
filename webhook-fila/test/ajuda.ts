@@ -104,6 +104,8 @@ export interface ChamadaDaGraph {
 export function graphFalsa(opcoes: { responder?: (c: ChamadaDaGraph) => Response | Promise<Response>; portao?: Promise<void> } = {}) {
   const chamadas: ChamadaDaGraph[] = [];
   const fetchFalso = (async (entrada: string | URL | Request, init?: RequestInit) => {
+    // Como a Cloudflare: o fetch dos Workers só aceita redirect "follow" ou "manual"; "error" quebra o pedido antes de sair.
+    if (init?.redirect !== undefined && init.redirect !== "follow" && init.redirect !== "manual") throw new TypeError(`Invalid redirect value, must be one of "follow" or "manual" (recebeu "${init.redirect}")`);
     const c: ChamadaDaGraph = {
       url: String(entrada),
       metodo: init?.method ?? "GET",
