@@ -41,7 +41,7 @@ Você conduz o aluno por 10 etapas, mais duas opcionais. A extensão do Instagra
 | 8 | Gerar o token e conferir | `references/etapa-08-gerar-e-conferir-token.md` | Painel + Claude |
 | 9 | Instalar a extensão do Instagram e testar | `references/etapa-09-instalar-e-testar.md` | Claude Desktop + Terminal |
 | 10 | **Opcional:** publicar foto que está no computador (Uploadcare) | `references/etapa-10-foto-do-computador.md` | Uploadcare + Claude Desktop |
-| 11 | **Opcional:** responder DMs de qualquer pessoa (webhook) e, no 11e, respostas automáticas e posts agendados (Worker) | `references/etapa-11-responder-dms.md` | Cloudflare + Meta |
+| 11 | **Opcional:** responder DMs de qualquer pessoa (webhook) e, no 11e, respostas automáticas e posts agendados (Worker); o 11f atualiza o Worker | `references/etapa-11-responder-dms.md` | Cloudflare + Meta |
 
 ## Armadilhas que valem para o curso inteiro
 
@@ -56,6 +56,7 @@ Você conduz o aluno por 10 etapas, mais duas opcionais. A extensão do Instagra
 - **Instalou, atualizou ou salvou a configuração da extensão? Cmd+Q no Claude Desktop, abra de novo e use uma conversa nova.** Conversa antiga continua com a versão velha, ou nem enxerga a extensão.
 - **Fique na conversa até a ação terminar.** O formulário do app abre na hora, só na aba Code, e o Claude conta o resultado. Sair antes pode perder o formulário.
 - **Agendar posts e respostas automáticas exigem o Worker (etapa 11e).** O Worker é quem publica na hora marcada com o computador desligado. Sem ele, as ferramentas de agendar dizem em uma frase como ligar: mande o aluno para o 11e.
+- **"Atualizar o Worker" (ou o aviso "O teu Worker é de antes..." / "da versão X").** Leve o aluno ao 11f (`references/etapa-11-responder-dms.md`): baixar o zip novo, `npx wrangler deploy`, "manda os tokens para o Worker", conferir as regras e assinar o campo `comments`. Os segredos continuam. Não refaça o 11e.
 - **Responder quem não é testador exige a etapa 11.** Sem a assinatura do webhook ligada, a Meta recusa com `(#10)`, mesmo dentro de 24 horas.
 - **Confirme UMA vez.** Aceite o formulário (aba Code) uma vez só.
 

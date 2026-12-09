@@ -99,6 +99,17 @@ São cinco passos curtos. O aluno digita ou cola as senhas **só no Terminal del
 
 **Como saber que deu certo:** peça "liste minhas regras" (o Claude mostra o Worker com as contas e os tokens), depois "agende um post de teste para amanhã às 10h" e, em seguida, "cancele esse agendamento". Nada é publicado nesse teste.
 
+## 11f. Atualizar o Worker (quem já tem o Worker)
+
+Use quando o aluno pede **"atualizar o Worker"**, ou quando uma ferramenta avisa que o Worker dele é de antes da versão do conector ("Publique o Worker de novo..."). As senhas já estão no Cloudflare e os segredos **continuam**: ele não refaz o 11e inteiro. Quatro passos:
+
+1. **Baixar o Worker novo.** O mesmo link do passo 1 do 11e (https://github.com/thaleslaray/instagram-claude/archive/refs/heads/main.zip). Ele descompacta e abre o Terminal na pasta `webhook-fila`.
+2. **Publicar de novo.** `npx wrangler deploy`. Se pedir, `npx wrangler login` antes. Os segredos (`RELAY_TOKEN`, `ADMIN_SECRET`, `APP_SECRET`, `VERIFY_TOKEN`) não mudam.
+3. **Mandar os tokens e conferir as regras.** Na aba Code, ele pede "manda os tokens para o Worker" (formulário, ele diz sim) e depois "quais regras eu tenho?". **Atenção:** quem tinha o Worker de antes da versão 0.10.1 ganha um cofre novo, vazio. As regras e os agendamentos antigos **não aparecem** e precisam ser criados de novo. Avise isso antes de ele publicar.
+4. **Assinar os comentários.** Para o comentário que vira DM, o app da Meta precisa assinar o campo `comments`. Repita o 11b, item 3, com `fields: ["messages", "messaging_postbacks", "messaging_referral", "comments"]` e o endereço do Worker dele. Sem isso, as regras de comentário nunca disparam.
+
+Confira: "quais regras eu tenho?" não traz mais o aviso de Worker atrasado.
+
 ## Como saber que deu certo
 
 A resposta enviada pelo formulário (aba Code) chega no celular de uma pessoa que não é testadora do app. (O 11e tem o teste dele.)
@@ -114,4 +125,5 @@ A resposta enviada pelo formulário (aba Code) chega no celular de uma pessoa qu
 | Um agendado aparece como `falhou: Passou da hora` | O Worker ficou mais de 1 hora sem conseguir publicar. Diga o novo horário: "reagenda esse post para hoje às 20h". |
 | Um agendado falhou por token (`código 190`) | O token venceu: gere outro (etapa 8), atualize a extensão e peça de novo "manda os tokens para o Worker". |
 | A Meta pede "foi você?", um código ou a troca de senha logo depois do primeiro agendamento ou da primeira resposta | Normal com automação nova. Confirme no app do Instagram que foi você e siga. Para não repetir: primeiro agendamento com imagem nova (nunca a de um post já publicado) e sem testes em rajada. |
+| O Claude avisa "O teu Worker é da versão X" ou "de antes da ..." | O Worker publicado está atrasado em relação ao conector. Siga o 11f (atualizar o Worker). Nada trava: só as novidades não chegam. |
 | A DM de outra pessoa nem aparece na lista | Veja Solicitações e Pedidos ocultos (etapa 9d) e confira o modo Live (11c). |
