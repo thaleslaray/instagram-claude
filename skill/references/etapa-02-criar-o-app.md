@@ -6,7 +6,7 @@ Já conferido na etapa 0. Se o MCP não está disponível para a conta, vá dire
 
 ## 2b. Escolher o nome e o e-mail
 
-Use o que você anotou na etapa 0. Lembre: até 30 caracteres, sem Instagram, Insta, Gram, Facebook, FB, Face, Book.
+Use o que você anotou na etapa 0. Lembre: até 30 caracteres, sem Instagram, Insta, IG, Gram, Facebook, FB, Face, Book. A Meta também recusa o que achar "parecido" (já recusou "TesteIG"): se vier `is not an allowed app name`, nada foi criado; peça outro nome ao aluno, sugerindo dois ou três.
 
 ## 2c. Criar o app (confirmação em duas etapas)
 

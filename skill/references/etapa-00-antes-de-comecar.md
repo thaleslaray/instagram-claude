@@ -48,7 +48,7 @@ Pergunte se ele já tem um app na Meta e um portfólio empresarial. Não confie 
 
 - O @ da conta do Instagram que será pilotada.
 - Um e-mail de contato para o app.
-- Um nome para o app: **até 30 caracteres e sem marca da Meta** (nada de Instagram, Insta, Gram, Facebook, FB, Face, Book). Exemplo: "Meu Piloto de DMs".
+- Um nome para o app: **até 30 caracteres e sem marca da Meta** (nada de Instagram, Insta, IG, Gram, Facebook, FB, Face, Book; a Meta também recusa o que achar parecido, então tenha um nome reserva). Exemplo: "Meu Piloto de DMs".
 
 ## Como saber que deu certo
 

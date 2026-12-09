@@ -12,3 +12,7 @@ As etapas 1 a 8 acontecem na Meta e no Instagram e funcionam em qualquer sistema
 | Colar o token na extensão (etapa 9b) | Cmd+V | Ctrl+V |
 | Onde o token fica guardado | cofre do Mac | cofre do Windows, pelo Claude Desktop |
 
+
+## Instalar a extensão no Windows
+
+Dos três jeitos da etapa 9b, prefira o menu: **Configurações › Aplicativo de desktop › Gerenciar** (ao lado de Extensões; no menu antigo, Configurações > Extensões), depois **Configurações avançadas** > seção Extension Developer > **Instalar extensão…** e escolher o `instagram-mcp.mcpb`. Para reiniciar o Claude Desktop, sair pelo ícone da bandeja do sistema: fechar a janela não basta.

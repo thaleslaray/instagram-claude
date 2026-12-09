@@ -10,7 +10,14 @@ Se não estiver lá, ele baixa o `instagram-mcp.mcpb` da última versão em http
 
 ## 9b. Instalar
 
-1. Dois cliques no arquivo `instagram-mcp.mcpb`. Ou: arrastar o arquivo para **Claude Desktop > Configurações > Extensões**.
+**A extensão já está instalada?** (Confira com `ls ~/Library/Application\ Support/Claude/Claude\ Extensions/ | grep instagram`.) Duas saídas: só trocar o token (na página de Extensões, abrir Instagram e clicar em **Configurar**, colar o token novo e salvar) ou desinstalar e instalar do zero, como abaixo. A cópia da aba Code (passo 9e) aponta para a pasta da extensão e volta a funcionar sozinha quando a extensão é reinstalada: não precisa refazer o 9e.
+
+A página de Extensões fica em **Configurações › Aplicativo de desktop › Gerenciar** (ao lado de Extensões; no menu antigo, Configurações > Extensões).
+
+1. Instalar por um destes três jeitos (o terceiro é o mais seguro no Windows):
+   - dois cliques no arquivo `instagram-mcp.mcpb`;
+   - arrastar o arquivo para a página de Extensões;
+   - na página de Extensões, **Configurações avançadas** > seção Extension Developer > **Instalar extensão…** e escolher o arquivo.
 2. O Claude Desktop avisa que o pacote não tem assinatura. **Isso é esperado.** O aluno confirma a instalação.
 3. Na tela **"Configurar Instagram"**, preencher:
    - **Token do Instagram (um ou mais)**: Cmd+V (o token que ele copiou na etapa 8 ainda está na área de transferência). No Windows, Ctrl+V. Se as contas estão em portfólios diferentes, um token para cada, separados por vírgula (ou um por linha). Um token só cobre todas as contas do mesmo portfólio.
@@ -19,7 +26,7 @@ Se não estiver lá, ele baixa o `instagram-mcp.mcpb` da última versão em http
 4. Salvar.
 5. **Feche o Claude Desktop por completo** (Cmd+Q) e abra de novo. Só fechar a janela não basta. Depois, use sempre uma **conversa nova**: conversa antiga continua com a versão velha da extensão (ou nem enxerga a extensão).
 
-**Atualizar a extensão:** abra o arquivo novo por cima, depois Cmd+Q e conversa nova, como acima. O número da versão aparece em **Configurações > Extensões > Instagram**. Se a tela de configuração vier com campos diferentes dos três acima, é a configuração de uma versão antiga: cancelar, desinstalar o Instagram em **Configurações > Extensões** e abrir o arquivo de novo.
+**Atualizar a extensão:** abra o arquivo novo por cima, depois Cmd+Q e conversa nova, como acima. O número da versão aparece na página de Extensões, em Instagram. Se a tela de configuração vier com campos diferentes dos três acima, é a configuração de uma versão antiga: cancelar, desinstalar o Instagram na página de Extensões e abrir o arquivo de novo.
 
 **Nome repetido:** além da cópia da aba Code (passo 9e), que é de propósito, não pode existir outro servidor chamado `instagram` na mesma sessão (por exemplo, um antigo instalado à mão pelo professor). Com dois iguais, as ações podem ir para a cópia errada. Se o aluno nunca instalou nada do Instagram, isso não se aplica.
 

@@ -21,7 +21,7 @@ Essa chave **não é segredo** (a própria tela diz que pode ficar visível). N�
 
 ## 10c. Colar na extensão
 
-1. Abra o **Claude Desktop**, vá em **Configurações > Extensões** e abra a extensão **Instagram**. Procure o botão de configurar dela.
+1. Abra o **Claude Desktop**, vá em **Configurações › Aplicativo de desktop › Gerenciar** (ao lado de Extensões; no menu antigo, Configurações > Extensões) e abra a extensão **Instagram**. Procure o botão de configurar dela.
 2. No campo **"Opcional (etapa 10): chave pública do Uploadcare"**, cole a chave (Cmd+V).
 3. Salve.
 4. **Cmd+Q** no Claude Desktop e abra de novo. Só salvar não basta: o Claude continua com a versão antiga até você fechar o app por completo.
