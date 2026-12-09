@@ -199,7 +199,7 @@ describe("regras por conta", () => {
   });
 
   it("a mesma pessoa pode ser respondida por duas contas (uma vez por pessoa vale por regra, e a regra é uma só)", async () => {
-    await criar(m, regra({ contas: [LOJA, FILIAL] }));
+    await criar(m, regra({ contas: [LOJA, FILIAL], travas: { uma_vez_por_pessoa: true } }));
     await postar(m.env, webhook(evento(LOJA, "e1"), evento(FILIAL, "e2")));
     assert.equal(m.graph.chamadas.length, 1, "uma vez por pessoa, na regra");
   });

@@ -143,7 +143,7 @@ export function normalizarTravas(bruto: unknown, agora: number | null, base?: Tr
   const t = (bruto ?? {}) as Record<string, unknown>;
   const extra = Object.keys(t).filter((k) => !["uma_vez_por_pessoa", "por_hora", "ate", "so_para"].includes(k));
   if (extra.length > 0) throw new ErroDeRegra(`Travas: campo desconhecido (${crases(extra)}). As travas são \`uma_vez_por_pessoa\`, \`por_hora\`, \`ate\` e \`so_para\`.`);
-  const padrao: Travas = base ?? { uma_vez_por_pessoa: true, por_hora: POR_HORA_PADRAO, ate: null, so_para: null };
+  const padrao: Travas = base ?? { uma_vez_por_pessoa: false, por_hora: POR_HORA_PADRAO, ate: null, so_para: null };
   let uma = padrao.uma_vez_por_pessoa;
   if (t.uma_vez_por_pessoa !== undefined && t.uma_vez_por_pessoa !== null) {
     if (typeof t.uma_vez_por_pessoa !== "boolean") throw new ErroDeRegra("Travas: `uma_vez_por_pessoa` é verdadeiro ou falso.");

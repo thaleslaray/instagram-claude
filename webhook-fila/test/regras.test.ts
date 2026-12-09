@@ -106,7 +106,7 @@ describe("validação forte da regra (o Worker não confia no cliente)", () => {
     assert.equal(r.nome, "Preço");
     assert.equal(r.ligada, true);
     assert.deepEqual(r.gatilho, { tipo: "palavra_chave_dm", palavras: ["preço", "Valor"], modo: "contem" });
-    assert.deepEqual(r.travas, { uma_vez_por_pessoa: true, por_hora: 30, ate: null, so_para: null });
+    assert.deepEqual(r.travas, { uma_vez_por_pessoa: false, por_hora: 30, ate: null, so_para: null });
     assert.equal(r.criada_em, new Date(AGORA).toISOString());
     assert.equal(r.disparos, 0);
   });
@@ -207,7 +207,7 @@ describe("validação forte da regra (o Worker não confia no cliente)", () => {
     assert.equal(ed.status, 200);
     const nova = ((await ler(ed)) as { regra: Corpo }).regra;
     assert.equal(nova.nome, "Novo nome");
-    assert.deepEqual(nova.travas, { uma_vez_por_pessoa: true, por_hora: 7, ate: null, so_para: [PESSOA] });
+    assert.deepEqual(nova.travas, { uma_vez_por_pessoa: false, por_hora: 7, ate: null, so_para: [PESSOA] });
     assert.deepEqual(nova.acao, regra.acao);
     assert.equal(nova.criada_em, regra.criada_em);
     const limpa = await ler(await admin(m.env, "PUT", `/regras/${regra.id}`, { travas: { so_para: null } }));
@@ -277,8 +277,16 @@ describe("disparo: o que sai para a Meta", () => {
     assert.deepEqual(msgs[2], { text: "Escolha", quick_replies: [{ content_type: "text", title: "Sim", payload: "S" }, { content_type: "text", title: "Não", payload: "Não" }] });
   });
 
-  it("uma vez por pessoa: a segunda vez não responde; outra pessoa responde; sem a trava, responde sempre", async () => {
-    await criar(m.env, regraDePostback());
+  it("0.10.4: sem pedir nada, a trava vem desligada e a pessoa é respondida toda vez", async () => {
+    const livre = montarEnvDeRegras();
+    const r = await criar(livre.env, regraDePostback());
+    assert.equal((r.travas as { uma_vez_por_pessoa: boolean }).uma_vez_por_pessoa, false);
+    for (const mid of ["a", "b"]) await postar(livre.env, webhook(itemDeAgora("postback", "PRECO", mid)));
+    assert.equal(livre.graph.chamadas.length, 2);
+  });
+
+  it("uma vez por pessoa (pedida): a segunda vez não responde; outra pessoa responde; sem a trava, responde sempre", async () => {
+    await criar(m.env, regraDePostback({ travas: { uma_vez_por_pessoa: true } }));
     await mandar(itemDeAgora("postback", "PRECO", "mid.1"));
     await mandar(itemDeAgora("postback", "PRECO", "mid.2"));
     assert.equal(m.graph.chamadas.length, 1);
