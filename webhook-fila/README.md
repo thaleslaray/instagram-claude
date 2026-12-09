@@ -147,8 +147,33 @@ Cada assinatura vale **uma vez** (o Durable Object guarda as usadas por 10 minut
 | `GET /disparos?after=&limite=&conta=` | histórico |
 | `PUT /tokens` | `{"tokens": [{"token": "...", "contas": [{"id": "...", "arroba": "..."}]}], "primeira": "<id>"}`: troca TODOS os tokens e contas (lista vazia apaga); guarda cifrado; devolve só quantos e quando |
 | `PUT /token` | o token único de antes: `{"token": "..."}`. Recusado com `409` depois que o Worker conhece contas |
+| `GET /agendamentos?conta=&estado=&limite=` | os posts agendados (`estado`: `todos`, `ativos`, `agendado`, `publicado` ou `falhou`): quem ainda vai sair vem primeiro, do mais próximo ao mais distante; depois o que já passou |
+| `POST /agendamentos` | agenda: `{"conta": "<id>", "quando": "<data ISO com fuso>", "fuso": "America/Sao_Paulo", "pedido": {...}}`; devolve `{agendamento}` com `201` |
+| `GET`, `PUT`, `DELETE /agendamentos/:id` | um agendado; `PUT` muda `quando`, `fuso` e/ou `legenda` (um que falhou volta a "agendado" com as tentativas zeradas); `DELETE` cancela |
 
 O Worker valida a regra inteira de novo (não confia no cliente) e responde `400 {"erro": "frase em português"}`.
+
+## Agendamento de posts (0.10.0)
+
+O Worker publica posts nas horas marcadas, com o Mac desligado. O conector (`ig_agendar`, `ig_listar_agendados`, `ig_reagendar`, `ig_cancelar_agendado`) manda o pedido (post, carrossel, Reels ou story, com a mídia já num endereço https) e o Worker guarda o horário em UTC e o fuso de quem agendou.
+
+**Quem dispara: um Cron Trigger a cada minuto** (`"triggers": {"crons": ["* * * * *"]}` no `wrangler.jsonc`; o `wrangler deploy` já o liga, não há nada a configurar). Escolhido no lugar do alarme do Durable Object porque é uma linha, não guarda estado que possa se perder e uma rodada que falha é refeita na seguinte. O custo é a precisão: o post sai até 1 minuto depois da hora marcada.
+
+Cada rodada (`scheduled` em `src/index.ts`, `src/publicador.ts`) pega até 10 agendados que já podem andar e leva cada um um passo adiante. Quem pega fica com uma trava de 5 minutos, então duas rodadas ao mesmo tempo nunca pegam o mesmo agendado.
+
+```
+agendado → cria o container → espera ficar pronto (FINISHED) → publica → publicado
+            (carrossel: cria os filhos, espera, cria o pai, espera)
+```
+
+- **Mesma Graph do conector**: `POST /<conta>/media` (`image_url`, `video_url`, `media_type`, `caption`, `children`...), `GET /<container>?fields=status_code,status`, `POST /<conta>/media_publish`, na versão `GRAPH_VERSION` (padrão v27.0), com o token da conta (`resolverTokenDaConta`).
+- **Vídeo não bloqueia**: foto espera uns segundos na própria rodada e sai na hora. Vídeo (ou foto que não fique pronta em ~10 s) guarda o estado (`processando`, com o id do container) e é conferido de novo na rodada seguinte, a cada 30 s no mínimo. Se a Meta passar de 15 minutos sem terminar, desiste dessa tentativa.
+- **Falhou** (token, mídia, resposta da Meta): tenta de novo, no máximo 3 vezes, uma a cada 5 minutos (a 1ª na hora marcada, a 2ª 5 min depois, a 3ª 10 min depois). Depois fica `falhou`, com o motivo em português.
+- **Atrasou mais de 1 hora** (Worker fora do ar, por exemplo): não publica, fica `falhou: Passou da hora...`. Atraso de até 1 hora publica. Reagendar (`PUT /agendamentos/:id` com `quando`) tira do `falhou`.
+- **100 posts por 24 h por conta**: antes de criar o container, vale o maior entre `quota_usage` da Meta (`content_publishing_limit`) e os posts que o próprio Worker publicou nas últimas 24 h. No limite, falha na hora, sem tentar de novo.
+- **Rede que cai exatamente na hora de publicar não vira tentativa nova**: o post pode ter saído, e repetir seria postar duas vezes. Fica `falhou` com a frase "olhe o perfil antes de agendar de novo". O mesmo vale se o Worker parar no meio da publicação.
+- **Cancelar** só vale até começar a publicar; um post já publicado não se apaga por aqui (a API do Instagram não apaga).
+- Até 300 agendados ativos; o que saiu ou falhou é esquecido depois de 30 dias. O log do Worker só tem contagens: nunca legenda, endereço de mídia, @ nem token.
 
 ## Publicar
 
@@ -159,7 +184,7 @@ cd webhook-fila
 npx wrangler secret put APP_SECRET
 npx wrangler secret put RELAY_TOKEN
 npx wrangler secret put ADMIN_SECRET   # 0.12.0, para as respostas automáticas (ative o 2FA na Cloudflare antes)
-npx wrangler deploy        # cria o Durable Object `Fila` (migração v1) e troca o código
+npx wrangler deploy        # cria o Durable Object `Fila` (migração v1), liga o Cron do agendamento (a cada minuto) e troca o código
 curl https://instagram-webhook-minimo.<conta>.workers.dev/health          # ok
 ```
 

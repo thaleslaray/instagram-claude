@@ -5,12 +5,15 @@
 // - GET  /pull         : o conector puxa os eventos novos (?after=<id>&limite=<n>), com `Authorization: Bearer <RELAY_TOKEN>`.
 // - 0.12.0: depois do 200, `ctx.waitUntil` roda as regras de resposta automática (motor.ts) e as rotas de administração delas
 //   (admin.ts: /estado, /regras, /pausa, /disparos, /token), todas com Bearer + assinatura HMAC.
+// - 0.10.0 (agendamento): o Cron Trigger (a cada minuto, ver wrangler.jsonc) chama `scheduled`, que roda o publicador (publicador.ts) dos
+//   posts agendados; as rotas `/agendamentos` (admin.ts) criam, listam, reagendam e cancelam.
 // O texto das DMs nunca vai para o log.
 
 import { ehRotaDeAdmin, tratarAdmin } from "./admin.ts";
 import { assinaturaValida, iguaisConstante } from "./cripto.ts";
 import { extrairEventos } from "./eventos.ts";
 import { agoraDe, processarEventos } from "./motor.ts";
+import { rodarAgendamentos } from "./publicador.ts";
 import type { EventoInserido } from "./repositorio.ts";
 import type { ContextoDeExecucao, Env, NovoEvento } from "./tipos.ts";
 
@@ -78,5 +81,12 @@ export default {
     if (ehRotaDeAdmin(url.pathname)) return tratarAdmin(req, url, env, fila(), agoraDe(env));
 
     return new Response("nao encontrado", { status: 404 });
+  },
+
+  /** O Cron Trigger (a cada minuto): leva os posts agendados um passo adiante. `waitUntil` garante que a rodada termina mesmo depois do retorno. */
+  async scheduled(_controle: unknown, env: Env, ctx?: ContextoDeExecucao): Promise<void> {
+    const rodada = rodarAgendamentos(env, env.FILA.get(env.FILA.idFromName("principal")));
+    if (ctx?.waitUntil) ctx.waitUntil(rodada);
+    else await rodada;
   },
 };

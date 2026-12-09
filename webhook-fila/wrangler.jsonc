@@ -9,7 +9,11 @@
   "durable_objects": {
     "bindings": [{ "name": "FILA", "class_name": "Fila" }]
   },
-  "migrations": [{ "tag": "v1", "new_sqlite_classes": ["Fila"] }]
+  "migrations": [{ "tag": "v1", "new_sqlite_classes": ["Fila"] }],
+  // Agendamento de posts: a cada minuto o Worker olha os posts que já podem sair e leva cada um um passo adiante (publicador.ts).
+  // Cron Trigger em vez de alarme do Durable Object: é uma linha só, não tem estado para perder e uma rodada que falha é refeita na
+  // seguinte. O custo é a precisão: o post sai até 1 minuto depois da hora marcada.
+  "triggers": { "crons": ["* * * * *"] }
   // Segredos (VERIFY_TOKEN, APP_SECRET, RELAY_TOKEN e, para as respostas automáticas, ADMIN_SECRET e, opcional, IG_TOKEN) ficam em
   // `wrangler secret put`. Nunca em "vars". Em "vars" só vale GRAPH_VERSION (padrão v27.0) e LIMITE_GLOBAL_POR_HORA (padrão 100).
 }

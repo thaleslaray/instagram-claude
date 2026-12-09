@@ -46,6 +46,8 @@ export interface Env {
   FETCH_GRAPH?: typeof fetch;
   /** SÓ TESTES: o relógio (milissegundos). Em produção nunca existe. */
   RELOGIO?: () => number;
+  /** SÓ TESTES: a espera entre duas consultas ao container (milissegundos). Em produção nunca existe (espera de verdade). */
+  ESPERAR?: (ms: number) => Promise<void>;
 }
 
 /** O `ctx` do Worker: só o que o código usa. */

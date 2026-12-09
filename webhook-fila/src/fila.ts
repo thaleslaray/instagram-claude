@@ -6,6 +6,8 @@ import { LIMITE_MAXIMO, LIMITE_PADRAO, Repositorio } from "./repositorio.ts";
 import { ErroDeRegra } from "./mensagem.ts";
 import { aplicarEdicao, LIMITE_GLOBAL_PADRAO, validarNovaRegra } from "./regra.ts";
 import { RepositorioDeRegras, type TokenParaGravar } from "./regras-repositorio.ts";
+import { ErroDeAgendamento, validarPedido } from "./agendamento.ts";
+import { type EstadoDoAgendamento, MAXIMO_DE_AGENDADOS_ATIVOS, type Mudancas, RepositorioDeAgendamentos, visaoDe } from "./agendamentos-repositorio.ts";
 import type { EstadoDoObjeto, NovoEvento } from "./tipos.ts";
 
 const json = (corpo: unknown, status = 200): Response => Response.json(corpo, { status });
@@ -26,10 +28,12 @@ async function lerJson(req: Request): Promise<{ ok: true; valor: unknown } | { o
 export class Fila {
   readonly #repo: Repositorio;
   readonly #regras: RepositorioDeRegras;
+  readonly #agendamentos: RepositorioDeAgendamentos;
 
   constructor(estado: EstadoDoObjeto, _env?: unknown) {
     this.#repo = new Repositorio(estado.storage.sql);
     this.#regras = new RepositorioDeRegras(estado.storage.sql);
+    this.#agendamentos = new RepositorioDeAgendamentos(estado.storage.sql);
   }
 
   async fetch(req: Request): Promise<Response> {
@@ -60,6 +64,23 @@ export class Fila {
   // ---- o motor (chamado pelo Worker em segundo plano) ----
 
   async #motor(req: Request, url: URL, agora: number): Promise<Response> {
+    // Os posts agendados (o publicador, publicador.ts, pega, atualiza e confere a cota por aqui).
+    if (url.pathname === "/motor/agendamentos/pegar" && req.method === "POST") {
+      const { maximo } = (await req.json()) as { maximo?: number };
+      this.#agendamentos.limpar(agora);
+      return json({ agendamentos: this.#agendamentos.pegarVencidos(agora, Number.isInteger(maximo) && maximo! > 0 ? maximo! : 10) });
+    }
+    if (url.pathname === "/motor/agendamentos/atualizar" && req.method === "POST") {
+      const { id, mudancas } = (await req.json()) as { id: string; mudancas: Mudancas };
+      return json({ agendamento: this.#agendamentos.atualizar(String(id), mudancas, agora) });
+    }
+    if (url.pathname === "/motor/agendamentos/publicando" && req.method === "POST") {
+      const { id } = (await req.json()) as { id: string };
+      return json({ ok: this.#agendamentos.marcarPublicando(String(id), agora) });
+    }
+    if (url.pathname === "/motor/agendamentos/publicados24h" && req.method === "GET") {
+      return json({ n: this.#agendamentos.publicadosNas24h(url.searchParams.get("conta") ?? "", agora) });
+    }
     if (url.pathname === "/motor/decidir" && req.method === "POST") {
       const { evento, pode_enviar, limite_global } = (await req.json()) as { evento: NovoEvento & { id: number }; pode_enviar: boolean; limite_global?: number };
       const limite = Number.isInteger(limite_global) && limite_global! > 0 ? limite_global! : LIMITE_GLOBAL_PADRAO;
@@ -183,6 +204,8 @@ export class Fila {
       return json({ disparos, cursor: disparos.length > 0 ? disparos[disparos.length - 1]!.id : depois, tem_mais: temMais });
     }
 
+    if (caminho === "/agendamentos" || caminho.startsWith("/agendamentos/")) return this.#agendamentosAdmin(req, url, caminho, metodo, agora);
+
     if (caminho === "/token" && metodo === "PUT") {
       // O token único de antes: só enquanto o Worker não conhece contas. Depois, o conector precisa mandar todos (PUT /tokens).
       if (this.#regras.contas().length > 0) {
@@ -200,5 +223,112 @@ export class Fila {
     }
 
     return new Response("nao encontrado", { status: 404 });
+  }
+
+  // ---- os posts agendados (administração) ----
+
+  async #agendamentosAdmin(req: Request, url: URL, caminho: string, metodo: string, agora: number): Promise<Response> {
+    const UM_ANO_MS = 366 * 24 * 60 * 60 * 1000;
+    const fusoValido = (f: unknown): f is string => {
+      if (typeof f !== "string" || f.length === 0 || f.length > 64) return false;
+      try {
+        new Intl.DateTimeFormat("en-US", { timeZone: f });
+        return true;
+      } catch {
+        return false;
+      }
+    };
+    const lerQuando = (v: unknown): number | null => {
+      const ms = typeof v === "number" ? v : typeof v === "string" ? Date.parse(v) : Number.NaN;
+      return Number.isFinite(ms) ? Math.trunc(ms) : null;
+    };
+    const conferirQuando = (ms: number): string | null => (ms <= agora ? "Esse horário já passou. Escolha um horário no futuro." : ms > agora + UM_ANO_MS ? "O horário está a mais de um ano daqui; o máximo é um ano." : null);
+
+    if (caminho === "/agendamentos" && metodo === "GET") {
+      const estado = url.searchParams.get("estado") ?? "todos";
+      if (!["todos", "ativos", "agendado", "publicado", "falhou"].includes(estado)) return erro("`estado` é todos, ativos, agendado, publicado ou falhou.");
+      const conta = url.searchParams.get("conta") ?? undefined;
+      if (conta !== undefined && !/^\d{5,30}$/.test(conta)) return erro("`conta` é o ID numérico da conta do Instagram.");
+      const pedido = Math.trunc(Number(url.searchParams.get("limite") ?? 100));
+      const limite = Math.min(300, Math.max(1, Number.isFinite(pedido) && pedido > 0 ? pedido : 100));
+      const lista = this.#agendamentos.listar({ ...(conta ? { conta } : {}), ...(estado !== "todos" ? { estado: estado as EstadoDoAgendamento | "ativos" } : {}), limite });
+      return json({ agendamentos: lista.map(visaoDe), total: lista.length });
+    }
+
+    if (caminho === "/agendamentos" && metodo === "POST") {
+      const corpo = await lerJson(req);
+      if (!corpo.ok || typeof corpo.valor !== "object" || corpo.valor === null || Array.isArray(corpo.valor)) return erro("O corpo não é um JSON válido.");
+      const v = corpo.valor as Record<string, unknown>;
+      const formato = 'Mande {"conta": "<id>", "quando": "<data ISO>", "fuso": "America/Sao_Paulo", "pedido": {...}}.';
+      if (Object.keys(v).some((k) => !["conta", "arroba", "quando", "fuso", "pedido"].includes(k))) return erro(formato);
+      if (typeof v.conta !== "string" || !/^\d{5,30}$/.test(v.conta)) return erro("`conta` é o ID numérico da conta do Instagram.");
+      const contas = this.#regras.contas();
+      if (contas.length > 0 && !contas.some((c) => c.id === v.conta)) return erro("Essa conta não está no Worker: envie os tokens com ig_enviar_token_ao_webhook. Nada foi agendado.", 409);
+      if (v.arroba !== undefined && v.arroba !== null && (typeof v.arroba !== "string" || v.arroba.length > 100)) return erro("O @ da conta não serve.");
+      const quando = lerQuando(v.quando);
+      if (quando === null) return erro("`quando` precisa ser uma data com hora e fuso (2026-12-11T19:00:00-03:00).");
+      const passou = conferirQuando(quando);
+      if (passou) return erro(passou);
+      if (!fusoValido(v.fuso)) return erro("`fuso` precisa ser um fuso válido, como America/Sao_Paulo.");
+      let pedido;
+      try {
+        pedido = validarPedido(v.pedido);
+      } catch (e) {
+        if (e instanceof ErroDeAgendamento) return erro(e.message);
+        throw e;
+      }
+      if (this.#agendamentos.ativos() >= MAXIMO_DE_AGENDADOS_ATIVOS) return erro(`Já existem ${MAXIMO_DE_AGENDADOS_ATIVOS} posts agendados: cancele ou espere alguns saírem.`, 409);
+      const arroba = typeof v.arroba === "string" && v.arroba !== "" ? v.arroba : (contas.find((c) => c.id === v.conta)?.arroba ?? null);
+      const novo = this.#agendamentos.criar({ conta_id: v.conta, arroba, pedido, quando, fuso: v.fuso }, novoId(), agora);
+      return json({ agendamento: visaoDe(novo) }, 201);
+    }
+
+    const dele = /^\/agendamentos\/([A-Za-z0-9_-]{1,64})$/.exec(caminho);
+    if (!dele) return new Response("nao encontrado", { status: 404 });
+    const atual = this.#agendamentos.obter(dele[1]!);
+    if (!atual) return erro("Não existe agendamento com esse id.", 404);
+
+    if (metodo === "GET") return json({ agendamento: visaoDe(atual) });
+
+    if (metodo === "DELETE") {
+      if (atual.estado === "publicado") return erro("Esse post já foi publicado; o Instagram não deixa apagar por aqui. Apague pelo app do Instagram.", 409);
+      if (atual.fase === "publicando") return erro("Esse post está sendo publicado agora; não dá mais para cancelar.", 409);
+      this.#agendamentos.apagar(atual.id);
+      return json({ cancelado: true, id: atual.id });
+    }
+
+    if (metodo === "PUT") {
+      const corpo = await lerJson(req);
+      if (!corpo.ok || typeof corpo.valor !== "object" || corpo.valor === null || Array.isArray(corpo.valor)) return erro("O corpo não é um JSON válido.");
+      const v = corpo.valor as Record<string, unknown>;
+      if (Object.keys(v).length === 0 || Object.keys(v).some((k) => !["quando", "fuso", "legenda"].includes(k))) return erro("Mande `quando`, `fuso` e/ou `legenda`.");
+      if (atual.estado === "publicado") return erro("Esse post já foi publicado; não dá para reagendar.", 409);
+      if (atual.estado === "processando" || atual.fase === "publicando") return erro("Esse post está sendo publicado agora; espere terminar.", 409);
+      let quando: number | undefined;
+      if (v.quando !== undefined) {
+        const ms = lerQuando(v.quando);
+        if (ms === null) return erro("`quando` precisa ser uma data com hora e fuso (2026-12-11T19:00:00-03:00).");
+        const passou = conferirQuando(ms);
+        if (passou) return erro(passou);
+        quando = ms;
+      } else if (atual.estado === "falhou") {
+        return erro("Esse post falhou: para tentar de novo, diga o novo horário.", 400);
+      }
+      if (v.fuso !== undefined && !fusoValido(v.fuso)) return erro("`fuso` precisa ser um fuso válido, como America/Sao_Paulo.");
+      let pedido;
+      if (v.legenda !== undefined) {
+        if (typeof v.legenda !== "string") return erro("A legenda precisa ser um texto.");
+        const { legenda: _antiga, ...resto } = atual.pedido;
+        try {
+          pedido = validarPedido(v.legenda.trim() === "" ? resto : { ...resto, legenda: v.legenda });
+        } catch (e) {
+          if (e instanceof ErroDeAgendamento) return erro(e.message);
+          throw e;
+        }
+      }
+      const novo = this.#agendamentos.reagendar(atual.id, { ...(quando !== undefined ? { quando } : {}), ...(typeof v.fuso === "string" ? { fuso: v.fuso } : {}), ...(pedido ? { pedido } : {}) }, agora);
+      return novo ? json({ agendamento: visaoDe(novo) }) : erro("Esse post não pode mais ser mudado.", 409);
+    }
+    return erro("Use GET, PUT ou DELETE.", 405);
   }
 }

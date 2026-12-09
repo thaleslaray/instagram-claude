@@ -14,7 +14,7 @@ const MAXIMO_DO_CORPO = 64 * 1024;
 
 /** O caminho (sem query) é uma rota de administração deste Worker? */
 export function ehRotaDeAdmin(caminho: string): boolean {
-  return caminho === "/estado" || caminho === "/regras" || /^\/regras\/[^/]+$/.test(caminho) || caminho === "/pausa" || caminho === "/disparos" || caminho === "/token" || caminho === "/tokens";
+  return caminho === "/estado" || caminho === "/regras" || /^\/regras\/[^/]+$/.test(caminho) || caminho === "/pausa" || caminho === "/disparos" || caminho === "/token" || caminho === "/tokens" || caminho === "/agendamentos" || /^\/agendamentos\/[^/]+$/.test(caminho);
 }
 
 const resposta = (corpo: unknown, status = 200): Response => Response.json(corpo, { status, headers: { "cache-control": "no-store" } });
@@ -179,6 +179,10 @@ export async function tratarAdmin(req: Request, url: URL, env: Env, fila: PecaDa
     return recusa("Use GET ou POST.", 405);
   }
   if (caminho === "/pausa") return req.method === "POST" ? viaFila(fila, "POST", caminho, corpo, agora) : recusa("Use POST.", 405);
+  if (caminho === "/agendamentos" || caminho.startsWith("/agendamentos/")) {
+    if (!["GET", "POST", "PUT", "DELETE"].includes(req.method)) return recusa("Use GET, POST, PUT ou DELETE.", 405);
+    return viaFila(fila, req.method, `${caminho}${url.search}`, escreve && req.method !== "DELETE" ? corpo : undefined, agora);
+  }
   if (caminho === "/disparos") return req.method === "GET" ? viaFila(fila, "GET", `${caminho}${url.search}`, undefined, agora) : recusa("Use GET.", 405);
   // /regras/:id
   if (req.method === "PUT") return viaFila(fila, "PUT", caminho, corpo, agora);
