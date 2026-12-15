@@ -129,10 +129,10 @@ Toda ação marcada com "Sim" pede o seu sim antes de ir para o Instagram, e ess
 
 Por que assim: na aba Code o Claude enxerga duas cópias do conector, a extensão que o Claude Desktop abre e a que o Claude Code abre. Só a segunda recebe o formulário. Com as ações visíveis nas duas, ele podia escolher a cópia sem formulário, e você via um cartão em vez do formulário.
 
-**Precisa de uma ligação a mais, uma vez: o plugin do Claude Code.** A cópia da aba Code é o plugin `instagram`, do marketplace público `instagram-claude` (o repositório `thaleslaray/instagram-claude-plugin`, que só leva o plugin pronto, sem código-fonte). Na aba Code (ou no Claude Code do terminal), digite, um de cada vez:
+**Precisa de uma ligação a mais, uma vez: o plugin do Claude Code.** A cópia da aba Code é o plugin `instagram`, do marketplace público `instagram-claude` (este repositório: o plugin pronto vai anexado a cada release). Na aba Code (ou no Claude Code do terminal), digite, um de cada vez:
 
 ```
-/plugin marketplace add thaleslaray/instagram-claude-plugin
+/plugin marketplace add thaleslaray/instagram-claude
 /plugin install instagram@instagram-claude
 ```
 

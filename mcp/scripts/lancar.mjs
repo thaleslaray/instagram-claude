@@ -4,12 +4,14 @@
 //   npm run lancar -- publicar 0.4.16 --notas "texto" [--simular]
 //
 // preparar: confere o ponto de partida, troca a versão nos 8 arquivos (5 do conector e 3 do Worker), roda o check,
-//           gera os três arquivos da release UMA vez (.mcpb, .sha256 e .skill) e roda a
+//           gera os quatro arquivos da release UMA vez (.mcpb, .sha256, .skill e instagram-plugin.zip),
+//           reescreve o .claude-plugin/marketplace.json da raiz (versão e SHA-256 do zip do plugin) e roda a
 //           conferência. Não faz commit. INSTALL e README não mudam: não têm versão.
 // publicar: confere que a árvore está como o preparar deixou, roda a conferência de novo
-//           (sem empacotar), faz commit, tag, push e release com os três arquivos, e confere o
-//           que foi publicado: o tarball da tag e os três arquivos da última release,
-//           ambos baixados pelo login do `gh` (o repositório é privado).
+//           (sem empacotar), faz commit e tag, envia a TAG, cria a release com os quatro arquivos e só
+//           então envia o main (o marketplace.json do main nunca aponta para um zip que ainda não existe),
+//           e confere o que foi publicado: o tarball da tag, os quatro arquivos da última release e o
+//           marketplace.json do main, pelo `gh`.
 //
 // O instalador baixa da ÚLTIMA release e a tag não se move: qualquer erro achado depois dela só
 // se corrige com versão nova. Por isso a conferência vem antes, e a final olha o publicado.
@@ -21,7 +23,7 @@ import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, 
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
-import { ARQUIVOS_DA_RELEASE, conferirArvore, NOME_PACOTE, NOME_SHA256, NOME_SKILL_ZIP, sha256Arquivo, versaoDoPacote } from "./lancamento/conferencia.mjs";
+import { ARQUIVOS_DA_RELEASE, CAMINHO_MARKETPLACE, CAMINHO_PLUGIN_ZIP, conferirArvore, NOME_PACOTE, NOME_PLUGIN_ZIP, NOME_SHA256, NOME_SKILL_ZIP, sha256Arquivo, urlDoPluginZip, versaoDoPacote } from "./lancamento/conferencia.mjs";
 
 const RAIZ = resolve(join(dirname(fileURLToPath(import.meta.url)), "../.."));
 const MCP = join(RAIZ, "mcp");
@@ -39,6 +41,11 @@ export const ARQUIVOS_DA_VERSAO = [
   "webhook-fila/package.json",
   "webhook-fila/src/versao.ts",
 ];
+
+/** O que o preparar deixa modificado além da versão: o marketplace.json da raiz, reescrito pelo pacote-da-release. */
+export const ARQUIVOS_DO_PREPARAR = [...ARQUIVOS_DA_VERSAO, CAMINHO_MARKETPLACE];
+/** O commit da release: o que o preparar deixou e o CHANGELOG. */
+export const ARQUIVOS_DO_COMMIT = [...ARQUIVOS_DO_PREPARAR, "CHANGELOG.md"];
 
 /** Falha esperada: a mensagem já diz o que houve. `desfazer` diz como voltar. */
 class Falha extends Error {
@@ -163,7 +170,7 @@ function preparar(versao) {
   exigirTagLivre(versao);
   console.log(`  ${atual} -> ${versao}, main limpa e igual a origin/main, tag v${versao} livre`);
 
-  const desfazer = `git checkout -- .   (os três arquivos da release são ignorados pelo git; pode apagar ${ARQUIVOS_DA_RELEASE.join(", ")})`;
+  const desfazer = `git checkout -- .   (os quatro arquivos da release são ignorados pelo git; pode apagar ${ARQUIVOS_DA_RELEASE.join(", ")})`;
   try {
     passo(`Trocando a versão em ${ARQUIVOS_DA_VERSAO.length} arquivos`);
     trocarVersaoNosArquivos(atual, versao);
@@ -171,10 +178,11 @@ function preparar(versao) {
     passo("npm run check");
     externo("npm", ["run", "check"], { cwd: MCP, herdar: true });
 
-    passo("npm run pacote-da-release (único empacotamento: .mcpb, .sha256 e .skill)");
+    passo("npm run pacote-da-release (único empacotamento: .mcpb, .sha256, .skill, zip do plugin e marketplace.json)");
     externo("npm", ["run", "pacote-da-release"], { cwd: MCP, herdar: true });
     for (const arquivo of ARQUIVOS_DA_RELEASE) if (!existsSync(join(RAIZ, arquivo))) throw new Falha(`${arquivo} não foi gerado`);
     const hash = sha256Arquivo(join(RAIZ, ARQUIVOS_DA_RELEASE[0]));
+    const hashDoPlugin = sha256Arquivo(join(RAIZ, CAMINHO_PLUGIN_ZIP));
 
     passo("Conferência de lançamento (com o pacote)");
     const problemas = conferirArvore(RAIZ, { exigirPacote: true });
@@ -184,6 +192,7 @@ function preparar(versao) {
     passo("Resultado");
     console.log(git("diff", "--stat"));
     console.log(`\nSHA-256 do pacote: ${hash}`);
+    console.log(`SHA-256 do plugin (no ${CAMINHO_MARKETPLACE}): ${hashDoPlugin}`);
     console.log(`\nPróximo passo: revise o diff (git diff) e, estando de acordo, rode:\n  npm run lancar -- publicar ${versao} --notas "o que mudou"\n(Nada foi commitado.)`);
   } catch (erro) {
     if (erro instanceof Falha && !erro.desfazer) erro.desfazer = desfazer;
@@ -205,11 +214,14 @@ function exigirEstadoDoPreparar(versao) {
   const estranhos = [];
   for (const linha of linhas) {
     const caminho = linha.slice(3);
-    if (linha.slice(0, 2).trim() === "M" && ARQUIVOS_DA_VERSAO.includes(caminho)) modificados.add(caminho);
+    const estado = linha.slice(0, 2).trim();
+    // O marketplace.json pode estar novo (a primeira versão com plugin) ou modificado.
+    if ((estado === "M" || (estado === "??" && caminho === CAMINHO_MARKETPLACE)) && ARQUIVOS_DO_PREPARAR.includes(caminho)) modificados.add(caminho);
+    else if (estado === "??" && caminho === ".claude-plugin/") modificados.add(CAMINHO_MARKETPLACE);
     else estranhos.push(linha);
   }
   if (estranhos.length) throw new Falha(`há mudanças fora do que o preparar deixa:\n${estranhos.map((l) => `  ${l}`).join("\n")}`);
-  const faltando = ARQUIVOS_DA_VERSAO.filter((a) => !modificados.has(a));
+  const faltando = ARQUIVOS_DO_PREPARAR.filter((a) => !modificados.has(a));
   if (faltando.length) throw new Falha(`o preparar deixaria modificados também: ${faltando.join(", ")}`);
   const ausentes = ARQUIVOS_DA_RELEASE.filter((a) => !existsSync(join(RAIZ, a)));
   if (ausentes.length) throw new Falha(`faltam ${ausentes.join(", ")}. Rode preparar ${versao} (publicar não empacota).`);
@@ -227,15 +239,15 @@ function repoDoGitHub() {
 const esperar = (ms) => new Promise((pronto) => setTimeout(pronto, ms));
 
 /**
- * Roda um `gh` de leitura. O repositório é privado: não existe download anônimo, tudo passa pelo
- * login do `gh`. Sem login, a conferência falha dizendo o que fazer (em vez de acusar defeito).
+ * Roda um `gh` de leitura. O repositório é público, mas a conferência passa pelo `gh` (é o que sabe baixar o tarball
+ * da tag e os anexos). Sem login, a conferência falha dizendo o que fazer (em vez de acusar defeito).
  */
 function gh(...args) {
   try {
     return externo("gh", args);
   } catch (erro) {
     if (/gh auth login|not logged in|authentication|HTTP 401|GH_TOKEN/i.test(erro.message)) {
-      throw new Falha(`o gh não está logado, e o repositório é privado: rode "gh auth login" e confira de novo.\n${erro.message}`);
+      throw new Falha(`o gh não está logado: rode "gh auth login" e confira de novo.\n${erro.message}`);
     }
     throw erro;
   }
@@ -269,10 +281,11 @@ async function esperarUltimaSer(repo, tag) {
 }
 
 /**
- * Confere o que foi publicado, pelo login do `gh` (o repositório é privado). (a) O tarball da tag:
- * as regras de texto, versão e skill valem nele. (b) Os três arquivos da última release, que é o
- * que o instalador baixa: a última release tem de ser esta tag, o .mcpb tem de bater com o
- * .sha256 e o .skill tem de ser igual à skill/ do tarball. Devolve os problemas.
+ * Confere o que foi publicado, pelo `gh`. (a) O tarball da tag: as regras de texto, versão e skill valem nele.
+ * (b) Os quatro arquivos da última release, que é o que o instalador baixa: a última release tem de ser esta tag, o
+ * .mcpb tem de bater com o .sha256, o .skill tem de ser igual à skill/ do tarball e o zip do plugin tem de bater com
+ * o marketplace.json do tarball (SHA-256, versão e conteúdo). (c) O marketplace.json do main é o da tag: é ele que o
+ * Claude Code do aluno lê para saber da versão nova. Devolve os problemas.
  */
 async function conferirPublicado(versao) {
   const repo = repoDoGitHub();
@@ -307,7 +320,7 @@ async function conferirPublicado(versao) {
       return problemas;
     }
 
-    // Os três arquivos, da última release (sem tag), que é o que o INSTALL baixa.
+    // Os quatro arquivos, da última release (sem tag), que é o que o INSTALL baixa.
     mkdirSync(join(raizExtraida, "mcp"), { recursive: true });
     for (const arquivo of ARQUIVOS_DA_RELEASE) {
       const nome = arquivo.split("/").pop();
@@ -318,12 +331,41 @@ async function conferirPublicado(versao) {
     const hashBaixado = sha256Arquivo(join(raizExtraida, ARQUIVOS_DA_RELEASE[0]));
     console.log(`  SHA-256 do ${NOME_PACOTE} baixado da última release: ${hashBaixado}`);
     console.log(`  ${NOME_SHA256} baixado: ${readFileSync(join(raizExtraida, ARQUIVOS_DA_RELEASE[1]), "utf8").trim()}`);
-    console.log(`  (b) ${NOME_SKILL_ZIP} comparado com a skill/ do tarball`);
+    console.log(`  (b) ${NOME_SKILL_ZIP} comparado com a skill/ do tarball; ${NOME_PLUGIN_ZIP} comparado com o ${CAMINHO_MARKETPLACE} do tarball`);
     problemas.push(...conferirArvore(raizExtraida, { exigirPacote: true }).filter((p) => !problemas.includes(`tarball da tag: ${p}`)).map((p) => `release baixada: ${p}`));
+    problemas.push(...(await conferirMarketplaceDoMain(repo, versao, sha256Arquivo(join(raizExtraida, CAMINHO_PLUGIN_ZIP)))));
     return problemas;
   } finally {
     rmSync(pasta, { recursive: true, force: true });
   }
+}
+
+/**
+ * (c) O marketplace.json do main no GitHub: aponta para o zip desta versão, com a versão desta release e o SHA-256 do zip
+ * baixado da release. O GitHub pode demorar uns segundos a servir o main novo.
+ */
+async function conferirMarketplaceDoMain(repo, versao, hashDoZip) {
+  console.log(`  (c) ${CAMINHO_MARKETPLACE} do main`);
+  let mkt;
+  try {
+    const texto = await comTentativas(`não consegui ler o ${CAMINHO_MARKETPLACE} do main`, 6, 5000, () =>
+      gh("api", "-H", "Accept: application/vnd.github.raw", `repos/${repo}/contents/${CAMINHO_MARKETPLACE}?ref=main`),
+    );
+    mkt = JSON.parse(texto);
+  } catch (erro) {
+    return [`main: ${erro.message}`];
+  }
+  return problemasDoMarketplaceDoMain(mkt, versao, hashDoZip);
+}
+
+/** Compara o marketplace.json do main com a versão publicada e o SHA-256 do zip baixado. */
+export function problemasDoMarketplaceDoMain(mkt, versao, hashDoZip) {
+  const entrada = mkt?.plugins?.[0];
+  const problemas = [];
+  if (entrada?.version !== versao) problemas.push(`main: ${CAMINHO_MARKETPLACE} com version ${JSON.stringify(entrada?.version)}, esperava ${versao} (o aluno não recebe a atualização)`);
+  if (entrada?.source?.url !== urlDoPluginZip(versao)) problemas.push(`main: ${CAMINHO_MARKETPLACE} com url ${JSON.stringify(entrada?.source?.url)}, esperava ${urlDoPluginZip(versao)}`);
+  if (entrada?.source?.sha256 !== hashDoZip) problemas.push(`main: ${CAMINHO_MARKETPLACE} com sha256 ${JSON.stringify(entrada?.source?.sha256)}, esperava ${hashDoZip} (o do ${NOME_PLUGIN_ZIP} baixado da release)`);
+  return problemas;
 }
 
 /**
@@ -340,6 +382,29 @@ export function acrescentarAoChangelog(caminho, tag, notas, hoje = new Date()) {
   writeFileSync(caminho, novo);
 }
 
+/**
+ * A ordem do envio, com o "como desfazer" de depois de cada passo. A tag sobe antes do main e a release sai entre os
+ * dois: o marketplace.json do main só aponta para o zip da versão nova quando a release com o zip já existe.
+ */
+export function passosDoEnvio(tag, notas, mensagem, raiz = RAIZ) {
+  return [
+    { comando: "git", args: ["add", ...ARQUIVOS_DO_COMMIT], desfazerDepois: `git reset   (nada foi commitado; o CHANGELOG.md já tem ${tag})` },
+    { comando: "git", args: ["commit", "-m", mensagem], desfazerDepois: "git reset --soft HEAD~1   (o commit ainda não foi enviado)" },
+    { comando: "git", args: ["tag", "-a", tag, "-m", tag], desfazerDepois: `git tag -d ${tag} && git reset --soft HEAD~1   (nada foi enviado ainda)` },
+    {
+      comando: "git",
+      args: ["push", "origin", tag],
+      desfazerDepois: `a tag ${tag} JÁ ESTÁ no remoto e não se move; o main ainda não foi enviado. Crie a release com gh release create ${tag} ${ARQUIVOS_DA_RELEASE.join(" ")} --verify-tag e depois git push origin main (ou corrija com uma versão nova)`,
+    },
+    {
+      comando: "gh",
+      args: ["release", "create", tag, ...ARQUIVOS_DA_RELEASE.map((a) => join(raiz, a)), "--title", tag, "--notes", notas, "--verify-tag"],
+      desfazerDepois: `a release ${tag} JÁ ESTÁ publicada; falta só git push origin main (até lá o marketplace do main aponta para a versão anterior)`,
+    },
+    { comando: "git", args: ["push", "origin", "main"], desfazerDepois: `o commit, a tag e a release ${tag} JÁ ESTÃO no remoto; a tag não se move: corrija com uma versão nova` },
+  ];
+}
+
 async function publicar(versao, notas) {
   exigirVersaoNova(versao);
   if (!notas || !notas.trim()) throw new Falha('--notas é obrigatório: npm run lancar -- publicar X.Y.Z --notas "o que mudou"');
@@ -350,7 +415,7 @@ async function publicar(versao, notas) {
   exigirMainLimpaEAtualizada({ exigirArvoreLimpa: false });
   exigirEstadoDoPreparar(versao);
   exigirTagLivre(versao);
-  console.log(`  versão ${versao} nos arquivos, só os ${ARQUIVOS_DA_VERSAO.length} arquivos esperados modificados, os três arquivos da release presentes`);
+  console.log(`  versão ${versao} nos arquivos, só os ${ARQUIVOS_DO_PREPARAR.length} arquivos esperados modificados, os quatro arquivos da release presentes`);
 
   passo("Conferência de lançamento (com o pacote, sem empacotar de novo)");
   const problemas = conferirArvore(RAIZ, { exigirPacote: true });
@@ -369,15 +434,11 @@ async function publicar(versao, notas) {
       console.log(`  ${tag} no topo do CHANGELOG.md`);
       desfazer = "git checkout -- CHANGELOG.md   (só o changelog mudou)";
     }
-    passo("Commit, tag, push e release");
-    externo("git", ["add", ...ARQUIVOS_DA_VERSAO, "CHANGELOG.md"], { escreve: true });
-    externo("git", ["commit", "-m", mensagem], { escreve: true });
-    desfazer = `git reset --soft HEAD~1   (o commit ainda não foi enviado)`;
-    externo("git", ["tag", "-a", tag, "-m", tag], { escreve: true });
-    desfazer = `git tag -d ${tag} && git reset --soft HEAD~1   (nada foi enviado ainda)`;
-    externo("git", ["push", "origin", "main", tag], { escreve: true });
-    desfazer = `o commit e a tag ${tag} JÁ ESTÃO no remoto; a tag não se move: corrija com uma versão nova`;
-    externo("gh", ["release", "create", tag, ...ARQUIVOS_DA_RELEASE.map((a) => join(RAIZ, a)), "--title", tag, "--notes", notas, "--verify-tag"], { escreve: true });
+    passo("Commit, tag, envio da tag, release e envio do main");
+    for (const passoDoEnvio of passosDoEnvio(tag, notas, mensagem)) {
+      externo(passoDoEnvio.comando, passoDoEnvio.args, { escreve: true });
+      desfazer = passoDoEnvio.desfazerDepois;
+    }
   } catch (erro) {
     if (erro instanceof Falha) erro.desfazer = desfazer;
     throw erro;
@@ -385,7 +446,7 @@ async function publicar(versao, notas) {
 
   if (simular) {
     console.log("\nSimulação terminada: nenhum comando que escreve foi rodado.");
-    console.log(`Depois do release, a fase real baixaria, pelo login do gh, o tarball da tag ${tag} e os três arquivos da última release, confirmaria que a última release é ${tag} e conferiria tudo.`);
+    console.log(`Depois do release, a fase real baixaria, pelo gh, o tarball da tag ${tag} e os quatro arquivos da última release, confirmaria que a última release é ${tag}, leria o ${CAMINHO_MARKETPLACE} do main e conferiria tudo.`);
     return;
   }
 

@@ -17,8 +17,22 @@ export const NOME_SKILL_ZIP = "instagram-app-meta.skill";
 export const CAMINHO_PACOTE = `mcp/${NOME_PACOTE}`;
 export const CAMINHO_SHA256 = `mcp/${NOME_SHA256}`;
 export const CAMINHO_SKILL_ZIP = `mcp/${NOME_SKILL_ZIP}`;
-/** Os três arquivos de uma release, na ordem em que sobem. */
-export const ARQUIVOS_DA_RELEASE = [CAMINHO_PACOTE, CAMINHO_SHA256, CAMINHO_SKILL_ZIP];
+/** O plugin do Claude Code: a raiz do plugin no topo do zip (.claude-plugin/plugin.json, .mcp.json, server/, skills/). */
+export const NOME_PLUGIN_ZIP = "instagram-plugin.zip";
+export const CAMINHO_PLUGIN_ZIP = `mcp/${NOME_PLUGIN_ZIP}`;
+/** Os quatro arquivos de uma release, na ordem em que sobem. */
+export const ARQUIVOS_DA_RELEASE = [CAMINHO_PACOTE, CAMINHO_SHA256, CAMINHO_SKILL_ZIP, CAMINHO_PLUGIN_ZIP];
+/** O repositório público, que é também o marketplace do plugin. */
+export const REPOSITORIO = "thaleslaray/instagram-claude";
+export const NOME_DO_MARKETPLACE = "instagram-claude";
+export const NOME_DO_PLUGIN = "instagram";
+/** O marketplace.json da raiz: versionado no git, só muda pelo lancar (preparar reescreve, publicar commita). */
+export const CAMINHO_MARKETPLACE = ".claude-plugin/marketplace.json";
+
+/** O endereço do zip do plugin anexado à release vX.Y.Z (a tag não se move, então o endereço também não). */
+export function urlDoPluginZip(versao) {
+  return `https://github.com/${REPOSITORIO}/releases/download/v${versao}/${NOME_PLUGIN_ZIP}`;
+}
 /** Nomes que não entram no .skill (lixo do Finder e o .gitignore da pasta). */
 export const IGNORADOS_NA_SKILL = [".DS_Store", ".gitignore"];
 const BASE_LATEST = "releases/latest/download";
@@ -343,7 +357,7 @@ export function conferirContagemDeEtapas(raiz) {
 }
 
 // ---------------------------------------------------------------------------------------------
-// Pacote da release: .mcpb, .sha256 e .skill
+// Pacote da release: .mcpb, .sha256, .skill e o zip do plugin (com o marketplace.json da raiz)
 
 export function sha256Arquivo(caminho) {
   return createHash("sha256").update(readFileSync(caminho)).digest("hex");
@@ -368,7 +382,7 @@ export function arquivosDaSkill(pasta) {
  * Compara o .skill com uma pasta skill/: mesmos arquivos e mesmo conteúdo (hash de cada um), todos
  * sob a pasta instagram-app-meta/. Devolve os problemas.
  */
-export function conferirSkillEmpacotada(zip, pastaSkill, rotulo = CAMINHO_SKILL_ZIP) {
+export function conferirSkillEmpacotada(zip, pastaSkill, rotulo = CAMINHO_SKILL_ZIP, prefixo = `${NOME_DA_SKILL}/`, { soOPrefixo = false } = {}) {
   let entradas;
   try {
     entradas = execFileSync("unzip", ["-Z1", zip], { encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] })
@@ -378,11 +392,12 @@ export function conferirSkillEmpacotada(zip, pastaSkill, rotulo = CAMINHO_SKILL_
     return [`${rotulo}: não consegui abrir o zip (${String(erro.message).split("\n")[0]})`];
   }
   const problemas = [];
-  const prefixo = `${NOME_DA_SKILL}/`;
   const noZip = new Map();
   for (const entrada of entradas) {
-    if (!entrada.startsWith(prefixo) || entrada.split("/").includes("..")) problemas.push(`${rotulo}: ${entrada} fora da pasta ${prefixo}, esperava tudo dentro dela`);
-    else noZip.set(entrada.slice(prefixo.length), entrada);
+    if (entrada.split("/").includes("..")) problemas.push(`${rotulo}: ${entrada} sai da pasta do zip`);
+    else if (!entrada.startsWith(prefixo)) {
+      if (!soOPrefixo) problemas.push(`${rotulo}: ${entrada} fora da pasta ${prefixo}, esperava tudo dentro dela`);
+    } else noZip.set(entrada.slice(prefixo.length), entrada);
   }
   const esperados = existsSync(pastaSkill) ? arquivosDaSkill(pastaSkill) : [];
   for (const arq of esperados) if (!noZip.has(arq)) problemas.push(`${rotulo}: falta ${prefixo}${arq}, que está em skill/`);
@@ -435,6 +450,105 @@ export function conferirPacote(raiz, { exigirPacote = false } = {}) {
 
   // .skill: os mesmos arquivos e conteúdos de skill/, sob instagram-app-meta/.
   if (existsSync(zipSkill)) problemas.push(...conferirSkillEmpacotada(zipSkill, join(raiz, "skill")));
+
+  // Zip do plugin e o marketplace.json da raiz, que aponta para ele.
+  const zipPlugin = join(raiz, CAMINHO_PLUGIN_ZIP);
+  if (existsSync(zipPlugin)) problemas.push(...conferirPluginZip(zipPlugin, raiz));
+  problemas.push(...conferirMarketplace(raiz, { exigirPacote }));
+  return problemas;
+}
+
+const lerDoZip = (zip, entrada) => execFileSync("unzip", ["-p", zip, entrada], { stdio: ["ignore", "pipe", "pipe"], maxBuffer: 64 * 1024 * 1024 });
+
+/**
+ * O zip do plugin: a raiz do plugin no topo, plugin.json sem `version` (ela mora no marketplace), .mcp.json com o servidor
+ * em modo plugin, server/index.mjs igual ao do .mcpb (quando ele existe) e a skill igual à skill/.
+ */
+export function conferirPluginZip(zip, raiz, rotulo = CAMINHO_PLUGIN_ZIP) {
+  let entradas;
+  try {
+    entradas = execFileSync("unzip", ["-Z1", zip], { encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] }).split("\n").filter((e) => e && !e.endsWith("/"));
+  } catch (erro) {
+    return [`${rotulo}: não consegui abrir o zip (${String(erro.message).split("\n")[0]})`];
+  }
+  const problemas = [];
+  for (const obrigatoria of [".claude-plugin/plugin.json", ".mcp.json", "server/index.mjs", `skills/${NOME_DA_SKILL}/SKILL.md`]) {
+    if (!entradas.includes(obrigatoria)) problemas.push(`${rotulo}: falta ${obrigatoria} no topo do zip`);
+  }
+  const permitidas = /^(\.claude-plugin\/plugin\.json|\.mcp\.json|server\/index\.mjs|README\.md|LICENSE|skills\/.+)$/;
+  for (const e of entradas) if (!permitidas.test(e)) problemas.push(`${rotulo}: tem ${e}, que não faz parte do plugin`);
+  if (entradas.includes(".claude-plugin/plugin.json")) {
+    try {
+      const manifesto = JSON.parse(lerDoZip(zip, ".claude-plugin/plugin.json").toString("utf8"));
+      if (manifesto.name !== NOME_DO_PLUGIN) problemas.push(`${rotulo}: plugin.json com name ${JSON.stringify(manifesto.name)}, esperava "${NOME_DO_PLUGIN}"`);
+      if ("version" in manifesto) problemas.push(`${rotulo}: plugin.json declara version (${manifesto.version}); a versão mora só na entrada do ${CAMINHO_MARKETPLACE}`);
+    } catch (erro) {
+      problemas.push(`${rotulo}: plugin.json ilegível (${String(erro.message).split("\n")[0]})`);
+    }
+  }
+  if (entradas.includes(".mcp.json")) {
+    try {
+      const mcp = JSON.parse(lerDoZip(zip, ".mcp.json").toString("utf8"));
+      const servidor = mcp.mcpServers?.[NOME_DO_PLUGIN];
+      if (!servidor) problemas.push(`${rotulo}: .mcp.json sem o servidor "${NOME_DO_PLUGIN}"`);
+      else {
+        if (servidor.env?.IG_INSTALACAO !== "plugin") problemas.push(`${rotulo}: .mcp.json sem IG_INSTALACAO=plugin`);
+        if (!servidor.args?.some((a) => a === "${CLAUDE_PLUGIN_ROOT}/server/index.mjs")) problemas.push(`${rotulo}: .mcp.json não roda \${CLAUDE_PLUGIN_ROOT}/server/index.mjs`);
+        if (/IG_TOKEN"|EAA[A-Za-z0-9]{20}/.test(JSON.stringify(mcp))) problemas.push(`${rotulo}: .mcp.json não pode levar token`);
+      }
+    } catch (erro) {
+      problemas.push(`${rotulo}: .mcp.json ilegível (${String(erro.message).split("\n")[0]})`);
+    }
+  }
+  const pacote = join(raiz, CAMINHO_PACOTE);
+  if (entradas.includes("server/index.mjs") && existsSync(pacote)) {
+    try {
+      const doPlugin = createHash("sha256").update(lerDoZip(zip, "server/index.mjs")).digest("hex");
+      const doMcpb = createHash("sha256").update(lerDoZip(pacote, "server/index.mjs")).digest("hex");
+      if (doPlugin !== doMcpb) problemas.push(`${rotulo}: server/index.mjs diferente do que está no ${NOME_PACOTE} (os dois saem do mesmo build)`);
+    } catch (erro) {
+      problemas.push(`${rotulo}: não consegui comparar server/index.mjs com o do ${NOME_PACOTE} (${String(erro.message).split("\n")[0]})`);
+    }
+  }
+  problemas.push(...conferirSkillEmpacotada(zip, join(raiz, "skill"), rotulo, `skills/${NOME_DA_SKILL}/`, { soOPrefixo: true }));
+  return problemas;
+}
+
+/**
+ * O marketplace.json da raiz: um plugin `instagram` com fonte "archive" apontando para o zip da release da versão da
+ * entrada, SHA-256 fixado e `version` na entrada. Com `exigirPacote` (o lancar), a versão da entrada é a do conector e o
+ * SHA-256 é o do zip local. Sem ele (dia a dia), só a forma: entre releases a entrada aponta para a última release.
+ */
+export function conferirMarketplace(raiz, { exigirPacote = false } = {}) {
+  if (!existe(raiz, CAMINHO_MARKETPLACE)) return exigirPacote ? [`${CAMINHO_MARKETPLACE}: arquivo não existe, esperava o que o npm run pacote-da-release gera`] : [];
+  const [mkt, problema] = lerJson(raiz, CAMINHO_MARKETPLACE);
+  if (problema) return [problema];
+  const problemas = [];
+  if (mkt.name !== NOME_DO_MARKETPLACE) problemas.push(`${CAMINHO_MARKETPLACE}: name ${JSON.stringify(mkt.name)}, esperava "${NOME_DO_MARKETPLACE}"`);
+  const plugins = Array.isArray(mkt.plugins) ? mkt.plugins : [];
+  if (plugins.length !== 1 || plugins[0]?.name !== NOME_DO_PLUGIN) {
+    problemas.push(`${CAMINHO_MARKETPLACE}: esperava um plugin só, "${NOME_DO_PLUGIN}"`);
+    return problemas;
+  }
+  const entrada = plugins[0];
+  const versao = entrada.version;
+  if (typeof versao !== "string" || !SEMVER.test(versao)) {
+    problemas.push(`${CAMINHO_MARKETPLACE}: version da entrada ilegível (${JSON.stringify(versao)}), esperava X.Y.Z`);
+    return problemas;
+  }
+  const fonte = entrada.source ?? {};
+  if (fonte.source !== "archive") problemas.push(`${CAMINHO_MARKETPLACE}: fonte ${JSON.stringify(fonte.source)}, esperava "archive" (o zip da release)`);
+  if (fonte.url !== urlDoPluginZip(versao)) problemas.push(`${CAMINHO_MARKETPLACE}: url ${JSON.stringify(fonte.url)}, esperava ${urlDoPluginZip(versao)}`);
+  if (typeof fonte.sha256 !== "string" || !/^[0-9a-f]{64}$/.test(fonte.sha256)) problemas.push(`${CAMINHO_MARKETPLACE}: sha256 ausente ou torto, esperava 64 hexadecimais`);
+  if (exigirPacote) {
+    const doConector = versaoDoPacote(raiz);
+    if (versao !== doConector) problemas.push(`${CAMINHO_MARKETPLACE}: version ${versao}, esperava ${doConector} (a do conector)`);
+    const zip = join(raiz, CAMINHO_PLUGIN_ZIP);
+    if (existsSync(zip)) {
+      const real = sha256Arquivo(zip);
+      if (real !== fonte.sha256) problemas.push(`${CAMINHO_MARKETPLACE}: sha256 ${fonte.sha256}, esperava ${real} (o do ${CAMINHO_PLUGIN_ZIP})`);
+    }
+  }
   return problemas;
 }
 
@@ -447,7 +561,7 @@ export const REGRAS = [
   ["3. skill certa (instagram-app-meta, sem ManyCraft)", (raiz) => conferirSkillCerta(raiz)],
   ["4. etapas da skill coerentes", (raiz) => conferirEtapasDaSkill(raiz)],
   ["5. contagem de etapas igual em todo lugar", (raiz) => conferirContagemDeEtapas(raiz)],
-  ["6. pacote da release (.mcpb, .sha256 e .skill)", (raiz, opcoes) => conferirPacote(raiz, opcoes)],
+  ["6. pacote da release (.mcpb, .sha256, .skill e o plugin)", (raiz, opcoes) => conferirPacote(raiz, opcoes)],
 ];
 
 /** Roda todas as regras e devolve a lista de problemas (vazia = tudo certo). */

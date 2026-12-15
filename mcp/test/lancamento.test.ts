@@ -11,8 +11,8 @@ import { dirname, join } from "node:path";
 import { after, before, describe, it } from "node:test";
 import { crc32 } from "node:zlib";
 import { ARQUIVOS_DA_RELEASE, arquivosDaSkill, conferirArvore, conferirContagemDeEtapas, REGRAS } from "../scripts/lancamento/conferencia.mjs";
-import { gerarSha256, gerarSkill } from "../scripts/lancamento/pacote.mjs";
-import { ARQUIVOS_DA_VERSAO, trocarVersaoNosArquivos } from "../scripts/lancar.mjs";
+import { gerarPluginZip, gerarSha256, gerarSkill, gravarMarketplace } from "../scripts/lancamento/pacote.mjs";
+import { ARQUIVOS_DA_VERSAO, ARQUIVOS_DO_COMMIT, ARQUIVOS_DO_PREPARAR, passosDoEnvio, problemasDoMarketplaceDoMain, trocarVersaoNosArquivos } from "../scripts/lancar.mjs";
 
 const REPO = join(import.meta.dirname, "../..");
 const LIDOS = ["mcp/package.json", "mcp/package-lock.json", "mcp/mcpb/manifest.json", "mcp/src/versao.ts", "mcp/test/manifest.test.ts", "webhook-fila/package.json", "webhook-fila/package-lock.json", "webhook-fila/src/versao.ts", "INSTALL.md", "README.md", "skill"];
@@ -50,18 +50,30 @@ function zipDeUmArquivo(nome: string, conteudo: string): Buffer {
 let base: string;
 let n = 0;
 
-/** Árvore mínima válida: cópia dos arquivos que a conferência lê, mais um .mcpb de mentira, o .sha256 e o .skill gerados. */
+/**
+ * Árvore mínima válida: cópia dos arquivos que a conferência lê, mais um .mcpb de mentira (manifest.json e um
+ * server/index.mjs, o mesmo do build de mentira), o .sha256, o .skill, o zip do plugin e o marketplace.json gerados.
+ */
 function montar(): string {
-  const raiz = join(base, `arvore-${n++}`);
+  const id = n++;
+  const raiz = join(base, `arvore-${id}`);
   for (const caminho of LIDOS) {
     mkdirSync(dirname(join(raiz, caminho)), { recursive: true });
     cpSync(join(REPO, caminho), join(raiz, caminho), { recursive: true });
   }
   const versao = JSON.parse(readFileSync(join(raiz, "mcp/package.json"), "utf8")).version;
-  const pacote = zipDeUmArquivo("manifest.json", JSON.stringify({ version: versao }));
-  writeFileSync(join(raiz, "mcp/instagram-mcp.mcpb"), pacote);
+  const servidor = "// servidor compilado de mentira\n";
+  mkdirSync(join(raiz, "mcp/mcpb/server"), { recursive: true });
+  writeFileSync(join(raiz, "mcp/mcpb/server/index.mjs"), servidor);
+  const fonte = join(base, `mcpb-${id}`);
+  mkdirSync(join(fonte, "server"), { recursive: true });
+  writeFileSync(join(fonte, "manifest.json"), JSON.stringify({ version: versao }));
+  writeFileSync(join(fonte, "server/index.mjs"), servidor);
+  execFileSync("zip", ["-q", "-X", "-D", join(raiz, "mcp/instagram-mcp.mcpb"), "manifest.json", "server/index.mjs"], { cwd: fonte });
   gerarSha256(raiz);
   gerarSkill(raiz);
+  const plugin = gerarPluginZip(raiz);
+  gravarMarketplace(raiz, plugin.versao, plugin.sha256);
   return raiz;
 }
 
@@ -370,8 +382,19 @@ describe("conferência de lançamento", () => {
   describe("regra 6: pacote da release", () => {
     const sha = "mcp/instagram-mcp.mcpb.sha256";
     const zipSkill = (raiz: string) => join(raiz, "mcp/instagram-app-meta.skill");
-    it("a lista de arquivos da release tem os três nomes fixos", () => {
-      assert.deepEqual(ARQUIVOS_DA_RELEASE, ["mcp/instagram-mcp.mcpb", "mcp/instagram-mcp.mcpb.sha256", "mcp/instagram-app-meta.skill"]);
+    it("a lista de arquivos da release tem os quatro nomes fixos", () => {
+      assert.deepEqual(ARQUIVOS_DA_RELEASE, ["mcp/instagram-mcp.mcpb", "mcp/instagram-mcp.mcpb.sha256", "mcp/instagram-app-meta.skill", "mcp/instagram-plugin.zip"]);
+    });
+    it("acusa zip do plugin com skill velha, servidor diferente do .mcpb e marketplace com outro sha256", () => {
+      const raiz = montar();
+      trocar(raiz, "skill/references/etapa-04-caso-de-uso.md", "# Etapa 4:", "# Etapa 4 (editada):");
+      acusa(conferir(raiz), /instagram-plugin\.zip: skills\/instagram-app-meta\/references\/etapa-04-caso-de-uso\.md tem conteúdo diferente/);
+      const outra = montar();
+      writeFileSync(join(outra, "mcp/mcpb/server/index.mjs"), "// outro build\n");
+      gerarPluginZip(outra);
+      const problemas = conferir(outra);
+      acusa(problemas, /instagram-plugin\.zip: server\/index\.mjs diferente do que está no instagram-mcp\.mcpb/);
+      acusa(problemas, /marketplace\.json: sha256 [0-9a-f]{64}, esperava [0-9a-f]{64}/);
     });
     it("o .sha256 gerado tem uma linha <sha256>  instagram-mcp.mcpb", () => {
       const raiz = montar();
@@ -442,5 +465,43 @@ describe("conferência de lançamento", () => {
       writeFileSync(zipSkill(raiz), "isto não é um zip");
       acusa(conferir(raiz), /instagram-app-meta\.skill: não consegui abrir o zip/);
     });
+  });
+});
+
+describe("lancar publicar: o marketplace.json entra no commit e o main sobe por último", () => {
+  it("o preparar deixa o marketplace.json modificado, e o commit leva ele e o CHANGELOG", () => {
+    assert.deepEqual(ARQUIVOS_DO_PREPARAR, [...ARQUIVOS_DA_VERSAO, ".claude-plugin/marketplace.json"]);
+    assert.deepEqual(ARQUIVOS_DO_COMMIT, [...ARQUIVOS_DO_PREPARAR, "CHANGELOG.md"]);
+  });
+  it("envia a tag, cria a release com os quatro arquivos e só então envia o main", () => {
+    const passos = passosDoEnvio("v9.9.9", "notas", "v9.9.9: notas", "/repo");
+    assert.deepEqual(
+      passos.map((p) => [p.comando, p.args[0], p.args[1]]),
+      [
+        ["git", "add", ARQUIVOS_DO_COMMIT[0]],
+        ["git", "commit", "-m"],
+        ["git", "tag", "-a"],
+        ["git", "push", "origin"],
+        ["gh", "release", "create"],
+        ["git", "push", "origin"],
+      ],
+    );
+    assert.deepEqual(passos[3]!.args, ["push", "origin", "v9.9.9"], "primeiro só a tag");
+    assert.deepEqual(passos[5]!.args, ["push", "origin", "main"], "o main por último");
+    const release = passos[4]!.args;
+    for (const a of ARQUIVOS_DA_RELEASE) assert.ok(release.includes(join("/repo", a)), a);
+    assert.ok(release.includes("--verify-tag"));
+    assert.match(passos[4]!.desfazerDepois, /falta só git push origin main/);
+    assert.match(passos[3]!.desfazerDepois, /o main ainda não foi enviado/);
+  });
+  it("o marketplace.json do main tem de apontar para o zip desta versão, com o sha256 do zip baixado", () => {
+    const sha = "b".repeat(64);
+    const bom = { plugins: [{ name: "instagram", version: "9.9.9", source: { source: "archive", url: "https://github.com/thaleslaray/instagram-claude/releases/download/v9.9.9/instagram-plugin.zip", sha256: sha } }] };
+    assert.deepEqual(problemasDoMarketplaceDoMain(bom, "9.9.9", sha), []);
+    const velho = { plugins: [{ name: "instagram", version: "9.9.8", source: { source: "archive", url: "https://github.com/thaleslaray/instagram-claude/releases/download/v9.9.8/instagram-plugin.zip", sha256: "c".repeat(64) } }] };
+    const problemas = problemasDoMarketplaceDoMain(velho, "9.9.9", sha).join("\n");
+    assert.match(problemas, /version "9\.9\.8", esperava 9\.9\.9/);
+    assert.match(problemas, /url .*v9\.9\.8.*esperava .*v9\.9\.9/);
+    assert.match(problemas, /sha256 .*esperava b{64}/);
   });
 });

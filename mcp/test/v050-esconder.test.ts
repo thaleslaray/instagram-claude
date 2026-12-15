@@ -179,7 +179,7 @@ describe("chamar direto uma ação escondida: Bloqueado, e nada acontece", () =>
           assert.match(t, new RegExp(`^Bloqueado: ${nome} precisa do formulário do app`), nome);
           assert.match(t, /Nada foi enviado, e nenhum cartão nem janela foi aberto\./, nome);
           assert.match(t, /só pela aba Code, com o plugin `instagram` do Claude Code/, nome);
-          assert.ok(t.includes("/plugin marketplace add thaleslaray/instagram-claude-plugin") && t.includes("/plugin install instagram@instagram-claude"), nome);
+          assert.ok(t.includes("/plugin marketplace add thaleslaray/instagram-claude") && t.includes("/plugin install instagram@instagram-claude"), nome);
           assert.ok(!t.includes("add-json"), nome);
           assert.equal(r.structuredContent, undefined, `${nome}: sem pedido, id nem código`);
           assert.equal(r._meta, undefined, `${nome}: sem cartão`);

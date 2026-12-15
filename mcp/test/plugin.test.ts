@@ -1,7 +1,9 @@
-// O plugin do Claude Code: o script monta a árvore do repositório público (marketplace `instagram-claude`) e o servidor com
+// O plugin do Claude Code: o repositório é o próprio marketplace (`instagram-claude`), o plugin vai num zip anexado à release
+// (fonte "archive", com a versão na entrada do marketplace.json da raiz), e o servidor com
 // IG_INSTALACAO=plugin se comporta como a cópia da aba Code (cofre, formulário, sem sincronia dos campos da extensão).
 
 import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
 import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -15,15 +17,16 @@ import { mensagemSemUploadcare } from "../src/hospedagem.ts";
 import { instrucoes } from "../src/servidor.ts";
 import { sincronizarComACodeTab } from "../src/sincronia.ts";
 import { sincronizarWebhookComACodeTab } from "../src/webhook-fila.ts";
-import { mcpJson, montarPlugin, pluginJson } from "../scripts/plugin.mjs";
-import { arquivosDaSkill } from "../scripts/lancamento/conferencia.mjs";
+import { marketplaceJson, mcpJson, montarPlugin, pluginJson, urlDoPluginZip } from "../scripts/plugin.mjs";
+import { arquivosDaSkill, CAMINHO_MARKETPLACE, CAMINHO_PLUGIN_ZIP, conferirMarketplace, conferirPluginZip } from "../scripts/lancamento/conferencia.mjs";
+import { gerarArquivosDaRelease, gerarPluginZip, gravarMarketplace, tagExiste } from "../scripts/lancamento/pacote.mjs";
 import { conectarCliente, montar } from "./ajuda.ts";
 import { erroMeta } from "./graph-falsa.ts";
 
 const RAIZ = fileURLToPath(new URL("../..", import.meta.url));
 const lerJson = (caminho: string) => JSON.parse(readFileSync(caminho, "utf8"));
 
-describe("npm run plugin: a árvore do repositório público", () => {
+describe("o plugin: a raiz montada, o zip da release e o marketplace.json da raiz", () => {
   let area: string;
   let raiz: string;
   beforeEach(() => {
@@ -37,55 +40,60 @@ describe("npm run plugin: a árvore do repositório público", () => {
   });
   afterEach(() => rmSync(area, { recursive: true, force: true }));
 
-  it("gera os arquivos esperados, e só eles (sem código-fonte)", () => {
+  it("monta a raiz do plugin com os arquivos esperados, e só eles (sem código-fonte nem marketplace)", () => {
     const saida = join(area, "saida");
     const { versao, arquivos } = montarPlugin({ raiz, saida });
     assert.equal(versao, "7.8.9");
-    const skill = arquivosDaSkill(join(raiz, "skill")).map((a) => `plugins/instagram/skills/instagram-app-meta/${a}`);
-    assert.deepEqual(
-      arquivos,
-      [".claude-plugin/marketplace.json", "LICENSE", "README.md", "plugins/instagram/.claude-plugin/plugin.json", "plugins/instagram/.mcp.json", "plugins/instagram/server/index.mjs", ...skill].sort(),
-    );
-    assert.ok(arquivos.every((a) => !/\.ts$|node_modules|package\.json|\.mcpb|\.skill$/.test(a)), "nada de código-fonte nem pacote");
+    const skill = arquivosDaSkill(join(raiz, "skill")).map((a) => `skills/instagram-app-meta/${a}`);
+    assert.deepEqual(arquivos, [".claude-plugin/plugin.json", ".mcp.json", "LICENSE", "README.md", "server/index.mjs", ...skill].sort());
+    assert.ok(arquivos.every((a) => !/\.ts$|node_modules|package\.json|\.mcpb|\.skill$|marketplace/.test(a)), "nada de código-fonte, pacote nem marketplace");
   });
 
-  it("marketplace.json, plugin.json e .mcp.json são JSON válido, com a versão do conector", () => {
+  it("plugin.json sem version (ela mora na entrada do marketplace) e .mcp.json em modo plugin, sem token", () => {
     const saida = join(area, "saida");
     montarPlugin({ raiz, saida });
-    const mk = lerJson(join(saida, ".claude-plugin/marketplace.json"));
-    assert.equal(mk.name, "instagram-claude");
-    assert.equal(mk.owner.name, "Thales Laray");
-    assert.deepEqual(mk.plugins.map((p: { name: string; source: string }) => [p.name, p.source]), [["instagram", "./plugins/instagram"]]);
-    assert.ok(!("version" in mk.plugins[0]), "a versão fica só no plugin.json (a doc avisa do conflito)");
-    const pj = lerJson(join(saida, "plugins/instagram/.claude-plugin/plugin.json"));
+    const pj = lerJson(join(saida, ".claude-plugin/plugin.json"));
     assert.equal(pj.name, "instagram");
-    assert.equal(pj.version, "7.8.9");
+    assert.ok(!("version" in pj), "a doc manda não declarar a versão nos dois lugares");
     assert.equal(pj.author.name, "Thales Laray");
     assert.equal(pj.license, "MIT");
+    assert.equal(pj.repository, "https://github.com/thaleslaray/instagram-claude");
     assert.deepEqual(Object.keys(pj.userConfig), ["uploadcare_public_key", "webhook_url"]);
     for (const campo of Object.values(pj.userConfig) as Array<{ required: boolean; sensitive?: boolean }>) {
       assert.equal(campo.required, false);
       assert.notEqual(campo.sensitive, true, "o token não vai no userConfig, e estes dois não são segredo");
     }
-    const mcp = lerJson(join(saida, "plugins/instagram/.mcp.json"));
+    const mcp = lerJson(join(saida, ".mcp.json"));
     assert.deepEqual(mcp.mcpServers.instagram, {
       command: "node",
       args: ["${CLAUDE_PLUGIN_ROOT}/server/index.mjs"],
       env: { IG_INSTALACAO: "plugin", IG_UPLOADCARE_PUBLIC_KEY: "${user_config.uploadcare_public_key}", IG_WEBHOOK_URL: "${user_config.webhook_url}" },
     });
-    assert.doesNotMatch(readFileSync(join(saida, "plugins/instagram/.mcp.json"), "utf8"), /IG_TOKEN|EAA/);
+    assert.doesNotMatch(readFileSync(join(saida, ".mcp.json"), "utf8"), /IG_TOKEN|EAA/);
+  });
+
+  it("o marketplace.json aponta para o zip da release da versão, com sha256 fixado e version na entrada", () => {
+    const sha = "a".repeat(64);
+    const mk = marketplaceJson("7.8.9", sha);
+    assert.equal(mk.name, "instagram-claude");
+    assert.equal(mk.owner.name, "Thales Laray");
+    assert.equal(mk.plugins.length, 1);
+    assert.deepEqual(mk.plugins[0].source, { source: "archive", url: "https://github.com/thaleslaray/instagram-claude/releases/download/v7.8.9/instagram-plugin.zip", sha256: sha });
+    assert.equal(mk.plugins[0].name, "instagram");
+    assert.equal(mk.plugins[0].version, "7.8.9");
+    assert.equal(urlDoPluginZip("7.8.9"), mk.plugins[0].source.url);
   });
 
   it("copia o servidor e a skill idênticos, e o LICENSE do repositório", () => {
     const saida = join(area, "saida");
     montarPlugin({ raiz, saida });
-    assert.equal(readFileSync(join(saida, "plugins/instagram/server/index.mjs"), "utf8"), "// servidor compilado de mentira\n");
+    assert.equal(readFileSync(join(saida, "server/index.mjs"), "utf8"), "// servidor compilado de mentira\n");
     for (const a of arquivosDaSkill(join(raiz, "skill"))) {
-      assert.equal(readFileSync(join(saida, "plugins/instagram/skills/instagram-app-meta", a), "utf8"), readFileSync(join(raiz, "skill", a), "utf8"), a);
+      assert.equal(readFileSync(join(saida, "skills/instagram-app-meta", a), "utf8"), readFileSync(join(raiz, "skill", a), "utf8"), a);
     }
     assert.equal(readFileSync(join(saida, "LICENSE"), "utf8"), readFileSync(join(raiz, "LICENSE"), "utf8"));
     const leia = readFileSync(join(saida, "README.md"), "utf8");
-    for (const parte of ["/plugin marketplace add thaleslaray/instagram-claude-plugin", "/plugin install instagram@instagram-claude", "atualização automática", "claude mcp remove instagram -s user", "extensão"]) {
+    for (const parte of ["/plugin marketplace add thaleslaray/instagram-claude\n", "/plugin install instagram@instagram-claude", "atualização automática", "claude mcp remove instagram -s user", "extensão"]) {
       assert.ok(leia.includes(parte), parte);
     }
   });
@@ -95,7 +103,7 @@ describe("npm run plugin: a árvore do repositório público", () => {
     const saida = join(area, "saida");
     const { arquivos } = montarPlugin({ raiz, saida });
     assert.ok(!arquivos.includes("LICENSE"));
-    assert.ok(!("license" in lerJson(join(saida, "plugins/instagram/.claude-plugin/plugin.json"))));
+    assert.ok(!("license" in lerJson(join(saida, ".claude-plugin/plugin.json"))));
   });
 
   it("rodar de novo refaz a saída; sem o build, ou numa pasta que não é saída anterior, recusa", () => {
@@ -113,11 +121,62 @@ describe("npm run plugin: a árvore do repositório público", () => {
     assert.throws(() => montarPlugin({ raiz, saida }), /npm run build/);
   });
 
-  it("a versão do plugin acompanha o package.json do conector (o repositório de verdade)", () => {
-    const pacote = lerJson(join(RAIZ, "mcp", "package.json"));
-    assert.equal(pluginJson(pacote.version, true).version, pacote.version);
-    // Toda variável de ambiente do .mcp.json que aponta para o userConfig aponta para um campo declarado.
-    const declarados = Object.keys(pluginJson("1.0.0", false).userConfig);
+  it("o zip é reproduzível, tem a raiz do plugin no topo, passa na conferência e o marketplace bate com ele", () => {
+    const um = gerarPluginZip(raiz);
+    const zip = join(raiz, CAMINHO_PLUGIN_ZIP);
+    const entradas = execFileSync("unzip", ["-Z1", zip], { encoding: "utf8" }).split("\n").filter(Boolean);
+    assert.ok(entradas.includes(".claude-plugin/plugin.json") && entradas.includes(".mcp.json") && entradas.includes("server/index.mjs"));
+    assert.ok(entradas.every((e) => !e.startsWith("plugin/")), "a raiz do plugin é o topo do zip");
+    assert.deepEqual(conferirPluginZip(zip, raiz), []);
+    const dois = gerarPluginZip(raiz);
+    assert.equal(dois.sha256, um.sha256, "mesmo build, mesmo SHA-256 (datas e ordem fixas)");
+    gravarMarketplace(raiz, um.versao, um.sha256);
+    assert.deepEqual(conferirMarketplace(raiz, { exigirPacote: true }), []);
+    writeFileSync(join(raiz, "mcp", "mcpb", "server", "index.mjs"), "// outro build\n");
+    gerarPluginZip(raiz);
+    assert.match(conferirMarketplace(raiz, { exigirPacote: true }).join("\n"), /sha256 .* esperava/);
+    assert.deepEqual(conferirMarketplace(raiz), [], "no dia a dia só a forma é conferida (a entrada aponta para a última release)");
+  });
+
+  it("a conferência acusa plugin.json com version, marketplace torto e versão diferente da do conector", () => {
+    const { sha256 } = gerarPluginZip(raiz);
+    gravarMarketplace(raiz, "7.8.8", sha256);
+    assert.match(conferirMarketplace(raiz, { exigirPacote: true }).join("\n"), /version 7\.8\.8, esperava 7\.8\.9/);
+    const caminho = join(raiz, CAMINHO_MARKETPLACE);
+    const mk = lerJson(caminho);
+    mk.plugins[0].source = { source: "github", repo: "x/y" };
+    writeFileSync(caminho, JSON.stringify(mk));
+    const p = conferirMarketplace(raiz).join("\n");
+    assert.match(p, /esperava "archive"/);
+    assert.match(p, /sha256 ausente/);
+    rmSync(caminho);
+    assert.deepEqual(conferirMarketplace(raiz), [], "antes da primeira versão com plugin, sem marketplace.json não é problema no dia a dia");
+    assert.match(conferirMarketplace(raiz, { exigirPacote: true }).join("\n"), /não existe/);
+    // Um zip com plugin.json declarando version é recusado.
+    const torto = join(area, "torto");
+    mkdirSync(join(torto, ".claude-plugin"), { recursive: true });
+    writeFileSync(join(torto, ".claude-plugin", "plugin.json"), JSON.stringify({ name: "instagram", version: "7.8.9" }));
+    const zipTorto = join(area, "torto.zip");
+    execFileSync("zip", ["-q", "-r", zipTorto, "."], { cwd: torto });
+    const problemas = conferirPluginZip(zipTorto, raiz).join("\n");
+    assert.match(problemas, /declara version/);
+    assert.match(problemas, /falta \.mcp\.json/);
+  });
+
+  it("o marketplace.json só é reescrito numa versão ainda sem tag", () => {
+    writeFileSync(join(raiz, "mcp", "instagram-mcp.mcpb"), "pacote");
+    const r = gerarArquivosDaRelease(raiz, { marketplace: false });
+    assert.equal(r.marketplaceEscrito, false);
+    assert.ok(!existsSync(join(raiz, CAMINHO_MARKETPLACE)));
+    assert.ok(existsSync(join(raiz, CAMINHO_PLUGIN_ZIP)));
+    assert.equal(gerarArquivosDaRelease(raiz, { marketplace: true }).marketplaceEscrito, true);
+    assert.equal(lerJson(join(raiz, CAMINHO_MARKETPLACE)).plugins[0].version, "7.8.9");
+    // Sem git (sem tag nenhuma), vale como versão nova.
+    assert.equal(tagExiste(raiz, "7.8.9"), false);
+  });
+
+  it("toda variável do .mcp.json que aponta para o userConfig aponta para um campo declarado", () => {
+    const declarados = Object.keys(pluginJson(false).userConfig);
     const env = mcpJson().mcpServers.instagram.env as Record<string, string>;
     for (const valor of Object.values(env)) {
       const m = /^\$\{user_config\.(\w+)\}$/.exec(valor);

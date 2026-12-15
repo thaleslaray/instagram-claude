@@ -48,7 +48,7 @@ Só a **aba Code** abre o formulário em que o aluno confirma. A extensão que o
 2. **Se havia uma cópia manual antiga** (ligada com `claude mcp add-json`), tire-a antes, senão o Claude enxerga duas cópias com formulário. Veja com `claude mcp list`: um servidor chamado só `instagram` (sem `plugin:` na frente) é a cópia manual. Peça o sim do aluno e rode `claude mcp remove instagram -s user`. Depois, na aba Code, o aluno digita, **um comando de cada vez**:
 
 ```
-/plugin marketplace add thaleslaray/instagram-claude-plugin
+/plugin marketplace add thaleslaray/instagram-claude
 /plugin install instagram@instagram-claude
 ```
 
