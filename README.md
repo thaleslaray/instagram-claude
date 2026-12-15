@@ -127,15 +127,20 @@ São cinco tarefas completas, que o servidor oferece como atalhos (os "prompts" 
 
 Toda ação marcada com "Sim" pede o seu sim antes de ir para o Instagram, e esse sim é um **formulário do app**, num passo só. Só a **aba Code** do Claude Desktop (e o Claude Code no terminal) abre esse formulário. A **conversa comum** não abre: lá o Claude lê tudo (DMs, comentários, posts, números) e faz o que dá para desfazer (esconder comentário, reagir, ligar ou desligar comentários), mas **não publica, não responde e não apaga**. As dez ações de confirmação e o lote nem aparecem para o Claude na conversa comum; se ele tentar chamar uma, recebe "Bloqueado" e a orientação, e nada é enviado.
 
-Por que assim: na aba Code o Claude enxerga duas cópias da extensão, a que o Claude Desktop abre e a que o Claude Code abre. Só a segunda recebe o formulário. Com as ações visíveis nas duas, ele podia escolher a cópia sem formulário, e você via um cartão em vez do formulário.
+Por que assim: na aba Code o Claude enxerga duas cópias do conector, a extensão que o Claude Desktop abre e a que o Claude Code abre. Só a segunda recebe o formulário. Com as ações visíveis nas duas, ele podia escolher a cópia sem formulário, e você via um cartão em vez do formulário.
 
-**Precisa de uma ligação a mais, uma vez.** A cópia do Claude Code não é a extensão do Desktop: é o mesmo programa, ligado na configuração geral do Claude Code com o nome `instagram`. Se ela ainda não existe, rode no Terminal (troque `<pasta da extensão>` pela pasta da extensão; no Mac, ela costuma ser `~/Library/Application Support/Claude/Claude Extensions/local.mcpb.thales-laray.instagram-mcp`, e no comando vale o caminho completo, sem o `~`; no Windows, é a pasta `Claude Extensions\local.mcpb.thales-laray.instagram-mcp` dentro de `%APPDATA%\Claude`, e o comando leva o caminho completo do `server/index.mjs`):
+**Precisa de uma ligação a mais, uma vez: o plugin do Claude Code.** A cópia da aba Code é o plugin `instagram`, do marketplace público `instagram-claude` (o repositório `thaleslaray/instagram-claude-plugin`, que só leva o plugin pronto, sem código-fonte). Na aba Code (ou no Claude Code do terminal), digite, um de cada vez:
 
-```bash
-claude mcp add-json --scope user instagram '{"type":"stdio","command":"node","args":["<pasta da extensão>/server/index.mjs"]}'
+```
+/plugin marketplace add thaleslaray/instagram-claude-plugin
+/plugin install instagram@instagram-claude
 ```
 
-O comando não leva token nem IG ID. A cópia da aba Code não lê o campo da extensão, mas **a extensão guarda para ela**: quando o Claude Desktop abre, a extensão grava o token do campo "Token do Instagram" no cofre do computador (no **Mac**, o Keychain, serviço `instagram-mcp`; no **Windows**, o arquivo `%APPDATA%\instagram-mcp\token.dpapi`, cifrado com a proteção de dados do Windows) e, se você o preencheu, o IG ID num arquivo de configuração na pasta de dados (`~/Library/Application Support/instagram-mcp/` no Mac, `%APPDATA%\instagram-mcp\` no Windows). Então basta **colar o token no campo da extensão e reiniciar o Claude Desktop**; depois, abra uma sessão nova na aba Code. Se o IG_ACCOUNT_ID estiver no comando, ele vale no lugar do guardado. `ig_estado_do_token` na conversa do Desktop mostra `keychain_sincronizado` (e, se falhou, um aviso de que a aba Code pode não achar o token). O `npm run guardar-token` continua existindo como alternativa **só no Mac**, para quem instala sem a extensão (no Windows não há alternativa por terminal: use o campo da extensão). Se o Claude tentar uma ação de escrita na conversa comum, a resposta "Bloqueado" já traz esse comando.
+Depois abra uma **sessão nova** na aba Code. Em `/plugin`, aba **Marketplaces**, escolha `instagram-claude` e **ligue a atualização automática**: sem ela, o plugin só atualiza quando você manda (`/plugin marketplace update instagram-claude`).
+
+**Já ligou a cópia à mão antes** (com `claude mcp add-json`)? Tire essa cópia antes de instalar o plugin, senão o Claude enxerga duas: `claude mcp remove instagram -s user`.
+
+O plugin não leva token nem IG ID. Ele não lê o campo da extensão, mas **a extensão guarda para ele**: quando o Claude Desktop abre, a extensão grava o token do campo "Token do Instagram" no cofre do computador (no **Mac**, o Keychain, serviço `instagram-mcp`; no **Windows**, o arquivo `%APPDATA%\instagram-mcp\token.dpapi`, cifrado com a proteção de dados do Windows) e, se você o preencheu, o IG ID num arquivo de configuração na pasta de dados (`~/Library/Application Support/instagram-mcp/` no Mac, `%APPDATA%\instagram-mcp\` no Windows). Então basta **colar o token no campo da extensão e reiniciar o Claude Desktop**; depois, abra uma sessão nova na aba Code. Quem não usa a extensão pode pedir ao Claude "quero adicionar uma conta do Instagram": ele abre a página de contas, onde você cola o token. O token **não** vai nas opções do plugin (elas só têm a chave pública do Uploadcare e o endereço do webhook, opcionais). `ig_estado_do_token` na conversa do Desktop mostra `keychain_sincronizado` (e, se falhou, um aviso de que a aba Code pode não achar o token). Se o Claude tentar uma ação de escrita na conversa comum, a resposta "Bloqueado" já traz os dois comandos do plugin.
 
 O formulário (aba Code):
 - mostra em texto o que vai sair: para quem vai, o texto, os avisos, quanto da cota de posts ainda sobra e, nos arquivos, o nome, o tipo, o tamanho e onde estão (ele não mostra a foto nem o vídeo);
@@ -232,8 +237,8 @@ A versão instalada aparece em **Configurações > Extensões > Instagram**.
 | Sintoma | O que fazer |
 |---|---|
 | O Claude não enxerga a extensão | Cmd+Q no Claude Desktop, abra de novo e use uma conversa nova. |
-| O Claude disse "Bloqueado" ao publicar ou responder | Você estava na conversa comum, que só lê. Peça de novo na aba Code. Se a cópia `instagram` do Claude Code não existe, veja [Confirmar pela aba Code](#confirmar-pela-aba-code). |
-| Na aba Code o Claude não acha as ações de publicar e responder | A cópia `instagram` do Claude Code não está ligada, ou o token ainda não foi guardado para ela (cole o token no campo da extensão e reinicie o Claude Desktop). Veja [Confirmar pela aba Code](#confirmar-pela-aba-code) e abra uma sessão nova. |
+| O Claude disse "Bloqueado" ao publicar ou responder | Você estava na conversa comum, que só lê. Peça de novo na aba Code. Se o plugin `instagram` do Claude Code não está instalado, veja [Confirmar pela aba Code](#confirmar-pela-aba-code). |
+| Na aba Code o Claude não acha as ações de publicar e responder | O plugin `instagram` do Claude Code não está instalado, ou o token ainda não foi guardado para ela (cole o token no campo da extensão e reinicie o Claude Desktop). Veja [Confirmar pela aba Code](#confirmar-pela-aba-code) e abra uma sessão nova. |
 | Fechei o formulário sem querer | Nada foi enviado. Peça a ação de novo. |
 | A DM de alguém não aparece | DM de quem você não segue cai em **Solicitações**. Aceite no app do Instagram. |
 | Erro `(#10)` ou `(#200)` da Meta | A tabela no fim da [etapa 9](skill/references/etapa-09-instalar-e-testar.md) explica cada um. |
