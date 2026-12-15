@@ -8,12 +8,11 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
-import { homedir } from "node:os";
 import { fileURLToPath } from "node:url";
 import { afterEach, beforeEach, describe, it } from "node:test";
 import { InMemoryTransport } from "@modelcontextprotocol/server";
 import { serveStdio } from "@modelcontextprotocol/server/stdio";
-import { comandoParaLigarNoClaudeCode, FERRAMENTAS_COM_FORMULARIO, FERRAMENTAS_DA_AUTORIZACAO_SO_COM_FORMULARIO, FERRAMENTAS_DE_AGENDAMENTO_SO_COM_FORMULARIO, FERRAMENTAS_DE_CONFIGURACAO_SO_COM_FORMULARIO, FERRAMENTAS_DE_REGRAS_SO_COM_FORMULARIO, FERRAMENTAS_ESCONDIDAS_SEM_FORMULARIO, FERRAMENTAS_SO_COM_FORMULARIO, mensagemSemFormulario } from "../src/escrita.ts";
+import { COMANDOS_DO_PLUGIN, comoLigarNoClaudeCode, FERRAMENTAS_COM_FORMULARIO, FERRAMENTAS_DA_AUTORIZACAO_SO_COM_FORMULARIO, FERRAMENTAS_DE_AGENDAMENTO_SO_COM_FORMULARIO, FERRAMENTAS_DE_CONFIGURACAO_SO_COM_FORMULARIO, FERRAMENTAS_DE_REGRAS_SO_COM_FORMULARIO, FERRAMENTAS_ESCONDIDAS_SEM_FORMULARIO, FERRAMENTAS_SO_COM_FORMULARIO, mensagemSemFormulario } from "../src/escrita.ts";
 import { fabricaDeServidor } from "../src/servidor.ts";
 import { esquecerSegredos } from "../src/segredos.ts";
 import { montar, type Montagem } from "./ajuda.ts";
@@ -179,8 +178,9 @@ describe("chamar direto uma ação escondida: Bloqueado, e nada acontece", () =>
           const t = textoDe(r);
           assert.match(t, new RegExp(`^Bloqueado: ${nome} precisa do formulário do app`), nome);
           assert.match(t, /Nada foi enviado, e nenhum cartão nem janela foi aberto\./, nome);
-          assert.match(t, /só pela aba Code, com a cópia `instagram` do Claude Code/, nome);
-          assert.match(t, /claude mcp add-json --scope user instagram '/, nome);
+          assert.match(t, /só pela aba Code, com o plugin `instagram` do Claude Code/, nome);
+          assert.ok(t.includes("/plugin marketplace add thaleslaray/instagram-claude-plugin") && t.includes("/plugin install instagram@instagram-claude"), nome);
+          assert.ok(!t.includes("add-json"), nome);
           assert.equal(r.structuredContent, undefined, `${nome}: sem pedido, id nem código`);
           assert.equal(r._meta, undefined, `${nome}: sem cartão`);
           assert.equal(r.resultType, undefined, `${nome}: sem formulário`);
@@ -197,32 +197,33 @@ describe("chamar direto uma ação escondida: Bloqueado, e nada acontece", () =>
     }
   }
 
-  it("o comando de ligar leva o caminho desta cópia (ou a pasta padrão da extensão)", async () => {
+  it("a frase de ligar ensina a instalar o plugin (os dois comandos, a atualização automática e a saída da cópia manual), sem comando de MCP à mão", async () => {
     const { cliente } = await conectarComFormulario(m.ctx, { comFormulario: false, comTela: true, moderno: false, manual: false });
     fechamentos.push(async () => void 0);
     const r = await chamar(cliente, "ig_publicar_post", ARGUMENTOS.ig_publicar_post);
     const t = textoDe(r);
-    assert.ok(!t.includes(JSON.stringify(IG)), "o comando não leva o IG ID: a extensão o guarda");
-    // Sob o corredor de testes, o arquivo em execução não é o index.mjs da extensão: vale a pasta padrão do Mac.
-    assert.ok(t.includes(`${homedir()}/Library/Application Support/Claude/Claude Extensions/local.mcpb.thales-laray.instagram-mcp/server/index.mjs`));
+    assert.ok(!t.includes(JSON.stringify(IG)), "a frase não leva o IG ID: a extensão o guarda");
+    for (const comando of COMANDOS_DO_PLUGIN) assert.ok(t.includes(`\`${comando}\``), comando);
+    assert.match(t, /atualização automática/);
+    assert.match(t, /claude mcp remove instagram -s user/);
+    assert.ok(!/add-json|server\/index\.mjs|IG_TOKEN/.test(t));
     assert.equal(t, mensagemSemFormulario("ig_publicar_post", IG, process.argv[1]));
     await cliente.close();
   });
 
-  it("comandoParaLigarNoClaudeCode: JSON válido numa aspa simples, na configuração geral, sem IG_INSTALACAO, token nem IG_ACCOUNT_ID (a extensão guarda o ID)", () => {
-    const comando = comandoParaLigarNoClaudeCode(undefined, "/Users/fulano");
-    const m1 = /^claude mcp add-json --scope user instagram '(.*)'$/.exec(comando);
-    assert.ok(m1, comando);
-    assert.deepEqual(JSON.parse(m1![1]!), {
-      type: "stdio",
-      command: "node",
-      args: ["/Users/fulano/Library/Application Support/Claude/Claude Extensions/local.mcpb.thales-laray.instagram-mcp/server/index.mjs"],
-    });
-    assert.ok(!/IG_INSTALACAO|IG_TOKEN|IG_ACCOUNT_ID|"env"/.test(comando), "a cópia do Claude Code lê o token do Keychain");
-    // O arquivo desta cópia, quando o processo é o index.mjs, ganha da pasta padrão; aspa simples no caminho é protegida.
-    const daCopia = comandoParaLigarNoClaudeCode("/Users/o'neil/ext/server/index.mjs");
-    assert.ok(daCopia.includes("/Users/o'\\''neil/ext/server/index.mjs"), daCopia);
-    assert.ok(!comandoParaLigarNoClaudeCode(undefined, "/u").includes("<IG ID>"));
+  it("comoLigarNoClaudeCode: no próprio plugin (IG_INSTALACAO=plugin) não manda instalar nada, só pedir na aba Code", () => {
+    const antes = process.env.IG_INSTALACAO;
+    try {
+      process.env.IG_INSTALACAO = "plugin";
+      const f = comoLigarNoClaudeCode();
+      assert.match(f, /plugin `instagram` já está instalado/);
+      assert.ok(!f.includes("/plugin marketplace add") && !f.includes("add-json"), f);
+      process.env.IG_INSTALACAO = "extensao";
+      assert.ok(comoLigarNoClaudeCode().includes("/plugin install instagram@instagram-claude"));
+    } finally {
+      if (antes === undefined) delete process.env.IG_INSTALACAO;
+      else process.env.IG_INSTALACAO = antes;
+    }
   });
 
   it("com formulário a chamada segue como antes: formulário, resposta, um envio (a trava não pega quem tem formulário)", async () => {
@@ -264,8 +265,8 @@ describe("ig_estado_do_token: o que este app declara", () => {
     it(`era ${era}, sem formulário e com tela: formulario falso, cartao verdadeiro e a frase para o Claude (com o comando)`, async () => {
       const e = await estado({ ...opcoes, comFormulario: false, comTela: true });
       assert.deepEqual(e.este_app, { formulario: false, cartao: true });
-      assert.match(e.para_o_claude ?? "", /cópia `instagram` do Claude Code, na aba Code/);
-      assert.match(e.para_o_claude ?? "", /claude mcp add-json --scope user instagram '/);
+      assert.match(e.para_o_claude ?? "", /plugin `instagram` do Claude Code, na aba Code/);
+      assert.match(e.para_o_claude ?? "", /\/plugin install instagram@instagram-claude/);
       assert.match(e.para_o_claude ?? "", /não abre formulário/);
     });
 

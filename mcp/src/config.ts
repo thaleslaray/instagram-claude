@@ -106,6 +106,15 @@ export function ehExtensao(env: Record<string, string | undefined> = process.env
 }
 
 /**
+ * Plugin: a instalação é o plugin do Claude Code (marketplace `instagram-claude`)? O `.mcp.json` do plugin define `IG_INSTALACAO=plugin`.
+ * O plugin se comporta como a cópia da aba Code de antes (`ehExtensao()` é falso): lê o cofre, abre formulário, não sincroniza os
+ * campos da extensão. Muda só as frases: o token e a chave do Uploadcare não se cadastram pelo terminal.
+ */
+export function ehPlugin(env: Record<string, string | undefined> = process.env): boolean {
+  return lerCampo(env, "IG_INSTALACAO").toLowerCase() === "plugin";
+}
+
+/**
  * Quais eras do protocolo MCP o servidor fala por stdio.
  * 0.5.0: o padrão passa a ser servir as duas, a de 2026 e a de 2025 (o formulário do app, que pede o "sim" num passo só,
  * foi provado na aba Code na de 2026). Até a 0.4.26 o padrão era só a de 2025: na de 2026 o cartão de confirmação

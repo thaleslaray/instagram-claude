@@ -4,7 +4,7 @@
 // - o horário que o dono diz (`quando`), no fuso do computador;
 // - o cliente das rotas `/agendamentos` do Worker (as mesmas do `chamarAdmin`: Bearer + assinatura) e as frases da lista.
 
-import { ehExtensao } from "./config.ts";
+import { ehExtensao, ehPlugin } from "./config.ts";
 import type { Contexto } from "./contexto.ts";
 import { formatarLongaComFuso, lerDataLocal } from "./fuso.ts";
 import type { ItemDePublicacao, CorpoDePublicacao } from "./publicacao.ts";
@@ -25,7 +25,7 @@ export const FRASE_SEM_SENHA_DO_WORKER = `${FRASE_SEM_SENHA_DE_ADMIN} Nada foi a
 export const FRASE_WORKER_SEM_AGENDAMENTO = `O Worker ligado é de antes do agendamento. Publique de novo o Worker da pasta webhook-fila/. ${PASSO_DA_SKILL} Nada foi agendado.`;
 
 /** Para agendar com arquivo do computador (foto ou vídeo), o Uploadcare guarda o arquivo até a hora de publicar. */
-export const FRASE_SEM_UPLOADCARE_PARA_AGENDAR = `Para agendar um arquivo do computador, é preciso a chave pública do Uploadcare nas configurações da extensão (${ehExtensao() ? "etapa 10 da instalação" : "IG_UPLOADCARE_PUBLIC_KEY"}): é lá que o arquivo fica guardado até a hora de publicar. Com endereço https, não precisa. Nada foi agendado.`;
+export const FRASE_SEM_UPLOADCARE_PARA_AGENDAR = `Para agendar um arquivo do computador, é preciso a chave pública do Uploadcare ${ehPlugin() ? "nas opções do plugin instagram" : "nas configurações da extensão"} (${ehExtensao() ? "etapa 10 da instalação" : ehPlugin() ? "uploadcare_public_key" : "IG_UPLOADCARE_PUBLIC_KEY"}): é lá que o arquivo fica guardado até a hora de publicar. Com endereço https, não precisa. Nada foi agendado.`;
 
 /** Passa o `fetch` e o relógio falsos dos testes (e o sinal) para o cliente do Worker. Em produção `ctx.agora` não existe: vale o relógio de verdade. */
 export const opcoesDoWorker = (ctx: Contexto, signal?: AbortSignal): OpcoesDeAdmin => ({ ...(ctx.webhook?.fetch ? { fetch: ctx.webhook.fetch } : {}), ...(ctx.agora ? { agora: ctx.agora } : {}), ...(signal ? { signal } : {}) });

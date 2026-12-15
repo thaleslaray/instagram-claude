@@ -14,8 +14,7 @@
 // - Cliente sem MCP Apps: janela nativa do macOS (reserva). O clique na janela já é a confirmação.
 // - Sem nenhum dos dois: "Bloqueado". Nada é enviado.
 
-import { homedir } from "node:os";
-import { basename } from "node:path";
+import { ehPlugin } from "./config.ts";
 import { inputRequired, inputResponse, type CallToolResult, type ElicitRequestFormParams, type InputRequiredResult } from "@modelcontextprotocol/server";
 import { idDoEstadoDoFormulario, VALIDADE_MS, type EdicaoDeTexto, type Enviar, type Pedidos, type Previa, type RespostaDoFormulario, type RetornoDoFormulario } from "./confirmacao.ts";
 import { destinatario, terceirosParaMostrar } from "../ui/edicao.js";
@@ -272,33 +271,33 @@ export const soComFormulario = (nome: string): boolean => FERRAMENTAS_SO_COM_FOR
 
 const ROTULO_SO_COM_FORMULARIO: Readonly<Record<string, string>> = { ig_responder_lote: "responder em lote", ig_autorizar_respostas: "autorizar respostas em massa", ig_responder_dms_autorizado: "responder em massa com autorização", ig_responder_comentarios_autorizado: "responder comentários em massa com autorização", ig_responder_privado_autorizado: "responder no privado em massa com autorização", ig_definir_ice_breakers: "definir as perguntas de abertura (ice breakers)", ig_apagar_ice_breakers: "apagar as perguntas de abertura (ice breakers)", ig_definir_menu: "definir o menu fixo", ig_apagar_menu: "apagar o menu fixo", ig_criar_boas_vindas: "criar uma mensagem de boas-vindas", ig_editar_boas_vindas: "editar uma mensagem de boas-vindas", ig_apagar_boas_vindas: "apagar uma mensagem de boas-vindas", ig_criar_regra: "criar uma regra de resposta automática", ig_editar_regra: "editar uma regra de resposta automática", ig_apagar_regra: "apagar uma regra de resposta automática", ig_enviar_token_ao_webhook: "enviar o token do Instagram ao webhook", ig_pausar_regras: "religar as respostas automáticas", ig_agendar: "agendar um post", ig_reagendar: "mudar o horário ou a legenda de um post agendado", ig_cancelar_agendado: "cancelar um post agendado" };
 
-/** Pasta padrão da extensão no Mac, a partir da pasta do usuário. */
-export const PASTA_DA_EXTENSAO_NO_MAC = "Library/Application Support/Claude/Claude Extensions/local.mcpb.thales-laray.instagram-mcp";
-
-/** Entre aspas simples para o shell (aspa simples dentro vira `'\''`). */
-const paraOShell = (texto: string): string => `'${texto.replaceAll("'", "'\\''")}'`;
+/** Plugin: os dois comandos que instalam o plugin do Claude Code (o marketplace público e o plugin dele). */
+export const COMANDOS_DO_PLUGIN = ["/plugin marketplace add thaleslaray/instagram-claude-plugin", "/plugin install instagram@instagram-claude"] as const;
 
 /**
- * O comando que liga o servidor no Claude Code, na configuração geral (`--scope user`), com o nome `instagram`. Roda o MESMO
- * `server/index.mjs` da extensão, mas sem `IG_INSTALACAO=extensao`: o token vem do cofre do computador (Keychain no Mac, serviço
- * `instagram-mcp`, conta `token-suat`; arquivo DPAPI no Windows), onde a cópia da extensão o grava na partida (0.8.1), e o
- * IG ID vem do configuracao.json que ela também guarda: o comando não leva IG_ACCOUNT_ID. Com `entrada` (o arquivo que está
- * rodando) o caminho é o desta cópia; sem ele, a pasta padrão da extensão no Mac (no Windows, passe o caminho de `server/index.mjs`).
+ * Para o Claude: como ligar a cópia da aba Code. Agora é o plugin `instagram` (no lugar do `claude mcp add-json` à mão).
+ * O token e o IG ID continuam vindo do cofre, onde a extensão do Desktop os grava na partida. No próprio plugin a frase não manda
+ * instalar nada: ele já está rodando, só que este app não abre formulário.
  */
-export function comandoParaLigarNoClaudeCode(entrada?: string, casa = homedir()): string {
-  const arquivo = entrada !== undefined && basename(entrada) === "index.mjs" ? entrada : `${casa}/${PASTA_DA_EXTENSAO_NO_MAC}/server/index.mjs`;
-  const config = JSON.stringify({ type: "stdio", command: "node", args: [arquivo] });
-  return `claude mcp add-json --scope user instagram ${paraOShell(config)}`;
+export function comoLigarNoClaudeCode(): string {
+  if (ehPlugin()) {
+    return "O plugin `instagram` já está instalado, mas este app não abre formulário: peça na aba Code do Claude Desktop (ou no Claude Code do terminal), numa sessão nova.";
+  }
+  return (
+    `Se o plugin \`instagram\` não estiver instalado lá, mostre a ele estes dois comandos para digitar na aba Code, um de cada vez: \`${COMANDOS_DO_PLUGIN[0]}\` e \`${COMANDOS_DO_PLUGIN[1]}\` ` +
+    "(o token e o IG ID já são guardados pela extensão quando o Claude Desktop abre: basta ter colado o token no campo da extensão e reiniciado o Claude Desktop; depois do segundo comando, abrir uma sessão nova na aba Code, e em /plugin, Marketplaces, ligar a atualização automática do instagram-claude). " +
+    "Se havia uma cópia manual antiga, ela deve sair antes: `claude mcp remove instagram -s user`."
+  );
 }
 
 /** "Bloqueado" de uma ação que precisa do formulário, num app que não o abre. Não abre cartão nem janela e não cria pedido. */
-export function mensagemSemFormulario(ferramenta: string, _contaId?: string, entrada: string | undefined = process.argv[1]): string {
+export function mensagemSemFormulario(ferramenta: string, _contaId?: string, _entrada?: string): string {
   const rotulo = ROTULO_SO_COM_FORMULARIO[ferramenta];
   return (
     `Bloqueado: ${ferramenta} precisa do formulário do app para o dono da conta confirmar, e este app (a conversa comum do Claude Desktop) não abre formulário. Nada foi enviado, e nenhum cartão nem janela foi aberto. ` +
-    `Aqui a conversa só lê: ${rotulo ? `${rotulo}, ` : ""}publicar, responder e apagar só pela aba Code, com a cópia \`instagram\` do Claude Code. ` +
-    "Diga ao dono da conta para pedir de novo na aba Code. Se a cópia \`instagram\` não existir lá, mostre a ele este comando para rodar no Terminal, uma vez (o token e o IG ID já são guardados pela extensão quando o Claude Desktop abre: basta ter colado o token no campo da extensão e reiniciado o Claude Desktop; depois, abrir uma sessão nova na aba Code): " +
-    comandoParaLigarNoClaudeCode(entrada)
+    `Aqui a conversa só lê: ${rotulo ? `${rotulo}, ` : ""}publicar, responder e apagar só pela aba Code, com o plugin \`instagram\` do Claude Code. ` +
+    "Diga ao dono da conta para pedir de novo na aba Code. " +
+    comoLigarNoClaudeCode()
   );
 }
 

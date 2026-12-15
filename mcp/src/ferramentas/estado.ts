@@ -6,7 +6,7 @@ import type { Contexto } from "../contexto.ts";
 import { verificarEstado } from "../estado.ts";
 import type { Politica } from "../perfis.ts";
 import { clienteTemFormulario, clienteTemTela, registrarLeitura, respostaJson } from "../respostas.ts";
-import { comandoParaLigarNoClaudeCode } from "../escrita.ts";
+import { comoLigarNoClaudeCode } from "../escrita.ts";
 
 const EstadoSchema = z.object({
   saudavel: z.boolean(),
@@ -49,9 +49,8 @@ const EstadoSchema = z.object({
 function fraseSemFormulario(): string {
   return (
     "Este app não abre formulário, então publicar, responder (inclusive em lote) e apagar não aparecem aqui: a conversa só lê. " +
-    "Essas ações estão na cópia `instagram` do Claude Code, na aba Code, onde o dono da conta confirma num formulário. " +
-    "Se essa cópia não existir, mostre a ele este comando para rodar no Terminal, uma vez (o token e o IG ID já são guardados pela extensão quando o Claude Desktop abre, então basta ter colado o token no campo da extensão e reiniciado o Claude Desktop; depois, abrir uma sessão nova na aba Code): " +
-    comandoParaLigarNoClaudeCode(process.argv[1])
+    "Essas ações estão no plugin `instagram` do Claude Code, na aba Code, onde o dono da conta confirma num formulário. " +
+    comoLigarNoClaudeCode()
   );
 }
 
@@ -65,7 +64,7 @@ export function registrarEstado(server: McpServer, ctx: Contexto, politica: Poli
         "Confere se o token está cadastrado no cofre do computador (Keychain no Mac, arquivo cifrado no Windows) e mostra um bloco por token (o nome do usuário do sistema da Meta, as contas do Instagram que ele alcança e as permissões concedidas; o token que falhou diz por quê), a versão da Graph e o perfil de ferramentas ativo. " +
         "Na cópia da extensão traz também `keychain_sincronizado` (o token do campo foi guardado onde a aba Code o procura) e, se falhou, `aviso_keychain`. " +
         "Nunca mostra o token. Use quando uma ferramenta falhar por permissão ou token, ou para saber o que este servidor pode fazer. " +
-        "Traz também `este_app` ({formulario, cartao}: o que o app que está conversando declarou) e, num app sem formulário, uma frase dizendo que as ações de escrita estão na cópia `instagram` do Claude Code (aba Code) e o comando para ligá-la. " +
+        "Traz também `este_app` ({formulario, cartao}: o que o app que está conversando declarou) e, num app sem formulário, uma frase dizendo que as ações de escrita estão na cópia `instagram` do Claude Code (aba Code) e como ligá-la (instalar o plugin). " +
         'Exemplos: "o token está valendo?", "que permissões eu tenho?".',
       inputSchema: z.strictObject({}),
       outputSchema: EstadoSchema,

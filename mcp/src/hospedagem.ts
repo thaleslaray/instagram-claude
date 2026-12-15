@@ -12,7 +12,7 @@
 
 import { createHash } from "node:crypto";
 import { readFile } from "node:fs/promises";
-import { ehExtensao, ErroConfig, lerCampo } from "./config.ts";
+import { ehExtensao, ehPlugin, ErroConfig, lerCampo } from "./config.ts";
 import { limpar } from "./segredos.ts";
 import { ehJpeg, ehPng, LIMITES, tipoDeVideo } from "./validacao-midia.ts";
 
@@ -25,9 +25,11 @@ const FRASE_DA_CAPA = " Para a capa do Reels, `capa_ms` (um instante do vídeo) 
 export const MENSAGEM_SEM_UPLOADCARE = `Para publicar foto do computador, defina IG_UPLOADCARE_PUBLIC_KEY (a chave pública do Uploadcare) na configuração do MCP. ${FRASE_BASE}`;
 export const MENSAGEM_SEM_UPLOADCARE_NA_EXTENSAO = `Para publicar foto do computador, abra as configurações da extensão Instagram no Claude Desktop e cole a chave pública do Uploadcare (etapa 10). ${FRASE_BASE}`;
 
-/** A frase de "sem a chave do Uploadcare" que serve à instalação (extensão ou terminal). `capaDeReels` lembra do `capa_ms`. */
+export const MENSAGEM_SEM_UPLOADCARE_NO_PLUGIN = `Para publicar foto do computador, preencha a chave pública do Uploadcare nas opções do plugin instagram (/plugin, aba Installed, instagram, Configure options) e abra uma sessão nova na aba Code. ${FRASE_BASE}`;
+
+/** A frase de "sem a chave do Uploadcare" que serve à instalação (extensão, plugin ou terminal). `capaDeReels` lembra do `capa_ms`. */
 export const mensagemSemUploadcare = (capaDeReels = false): string =>
-  (ehExtensao() ? MENSAGEM_SEM_UPLOADCARE_NA_EXTENSAO : MENSAGEM_SEM_UPLOADCARE) + (capaDeReels ? FRASE_DA_CAPA : "");
+  (ehExtensao() ? MENSAGEM_SEM_UPLOADCARE_NA_EXTENSAO : ehPlugin() ? MENSAGEM_SEM_UPLOADCARE_NO_PLUGIN : MENSAGEM_SEM_UPLOADCARE) + (capaDeReels ? FRASE_DA_CAPA : "");
 
 export class ErroUploadcareNaoConfigurado extends Error {
   override name = "ErroUploadcareNaoConfigurado";

@@ -43,7 +43,7 @@ describe("ig_estado_do_token", () => {
     // 0.5.0: `este_app` e a frase `para_o_claude` dependem do app que conversa (este cliente não declara nada: ver v050-esconder.test.ts).
     const { este_app, para_o_claude, ...doToken } = r.structuredContent as Record<string, unknown>;
     assert.deepEqual(este_app, { formulario: false, cartao: false });
-    assert.match(String(para_o_claude), /cópia `instagram` do Claude Code/);
+    assert.match(String(para_o_claude), /plugin `instagram` do Claude Code/);
     assert.deepEqual(doToken, {
       saudavel: true,
       keychain: { token_cadastrado: true },

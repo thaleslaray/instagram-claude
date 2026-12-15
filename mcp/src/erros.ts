@@ -3,7 +3,7 @@
 // é decidida por `code` e `error_subcode`, nunca pelo texto. O texto original
 // vai junto, depois de passar pela limpeza de segredos.
 
-import { ehExtensao } from "./config.ts";
+import { ehExtensao, ehPlugin } from "./config.ts";
 import { limpar } from "./segredos.ts";
 
 /** Formato do campo `error` que a Graph devolve. */
@@ -55,6 +55,9 @@ export class ErroGraph extends Error {
 
 const FRASE_TOKEN_NA_EXTENSAO =
   "Token inválido ou revogado (190): gere outro no painel da Meta (usuário do sistema do login unificado) e cole-o no campo do token, nas configurações da extensão Instagram no Claude Desktop.";
+
+const FRASE_TOKEN_NO_PLUGIN =
+  "Token inválido ou revogado (190): gere outro no painel da Meta (usuário do sistema do login unificado) e cole-o na página de contas (peça ao Claude para abri-la) ou no campo da extensão Instagram no Claude Desktop, depois reinicie o Claude Desktop.";
 
 const LIMITE_DE_CHAMADAS = new Set([4, 17, 32, 613]);
 
@@ -110,7 +113,7 @@ function fraseParaCodigo10(mensagem: string): string {
 export function frasePara(code: number | null, subcode: number | null, mensagem: string, status: number): string {
   // Conta com o Meta Business Agent: o envio sem etiqueta numa conversa que é dele falha com 100/2534037 (doc de roteamento de conversas).
   if (code === 100 && subcode === SUBCODE_ASSISTENTE_DA_META) return FRASES.assistenteDaMeta;
-  if (code === 190) return ehExtensao() ? FRASE_TOKEN_NA_EXTENSAO : FRASES.token;
+  if (code === 190) return ehExtensao() ? FRASE_TOKEN_NA_EXTENSAO : ehPlugin() ? FRASE_TOKEN_NO_PLUGIN : FRASES.token;
   if (code === 9 || subcode === 2207042) return FRASES.limitePublicacao;
   if (code !== null && LIMITE_DE_CHAMADAS.has(code)) return FRASES.limiteChamadas;
   if (code === 10 && subcode !== null && SUBCODES_DE_JANELA.has(subcode)) return FRASES.foraDaJanela;

@@ -6,7 +6,7 @@
 //    `%APPDATA%\instagram-mcp\token.dpapi`, cifrado com a DPAPI do Windows (cofre-windows.ts).
 // Nada de .env nem parâmetro de ferramenta. `IG_TESTE_TOKEN` só vale com a Graph falsa em 127.0.0.1.
 
-import { ehBaseLocal, ehExtensao, ErroConfig, lerCampo, type Config } from "./config.ts";
+import { ehBaseLocal, ehExtensao, ehPlugin, ErroConfig, lerCampo, type Config } from "./config.ts";
 import { log as logar } from "./log.ts";
 import { registrar } from "./segredos.ts";
 import { CofreWindows } from "./cofre-windows.ts";
@@ -26,8 +26,11 @@ export const MENSAGEM_SEM_TOKEN =
   "Token não cadastrado: cole o token no campo da extensão Instagram no Claude Desktop e reinicie o Claude Desktop. Sem a extensão (só no Mac): rode `npm run guardar-token` no terminal.";
 export const MENSAGEM_SEM_TOKEN_NA_EXTENSAO = "Token não cadastrado: abra as configurações da extensão Instagram no Claude Desktop e cole o token no campo dele.";
 
-/** A frase de "sem token" que serve à instalação (extensão ou terminal). */
-export const mensagemSemToken = (): string => (ehExtensao() ? MENSAGEM_SEM_TOKEN_NA_EXTENSAO : MENSAGEM_SEM_TOKEN);
+export const MENSAGEM_SEM_TOKEN_NO_PLUGIN =
+  "Token não cadastrado: peça ao Claude para abrir a página de contas (diga \"quero adicionar uma conta do Instagram\") e cole o token lá, ou cole o token no campo da extensão Instagram no Claude Desktop e reinicie o Claude Desktop. O token não vai nas opções do plugin: fica no cofre do computador.";
+
+/** A frase de "sem token" que serve à instalação (extensão, plugin ou terminal). */
+export const mensagemSemToken = (): string => (ehExtensao() ? MENSAGEM_SEM_TOKEN_NA_EXTENSAO : ehPlugin() ? MENSAGEM_SEM_TOKEN_NO_PLUGIN : MENSAGEM_SEM_TOKEN);
 
 /**
  * 0.10.0: o item do cofre (Keychain, DPAPI) e o campo da extensão guardam a LISTA de tokens, um por portfólio da Meta. Quem lê separa por

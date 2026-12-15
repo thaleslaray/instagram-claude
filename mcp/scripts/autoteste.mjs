@@ -101,8 +101,8 @@ try {
     const estadoSemFormulario = await cliente.callTool({ name: "ig_estado_do_token", arguments: {} });
     assert.ok(!estadoSemFormulario.isError, JSON.stringify(estadoSemFormulario.content));
     assert.deepEqual(estadoSemFormulario.structuredContent.este_app, { formulario: false, cartao: false });
-    assert.match(estadoSemFormulario.structuredContent.para_o_claude, /aba Code[\s\S]*claude mcp add-json --scope user instagram '/);
-    passo("ig_estado_do_token sem formulário: este_app {formulario: false, cartao: false} e a frase com o comando");
+    assert.match(estadoSemFormulario.structuredContent.para_o_claude, /aba Code[\s\S]*\/plugin install instagram@instagram-claude/);
+    passo("ig_estado_do_token sem formulário: este_app {formulario: false, cartao: false} e a frase com os comandos do plugin");
     for (const ferramenta of tools) {
       assert.ok(ferramenta.name.startsWith("ig_"), `${ferramenta.name} sem prefixo ig_`);
       assert.ok(ferramenta.title || ferramenta.annotations?.title, `${ferramenta.name} sem título`);
