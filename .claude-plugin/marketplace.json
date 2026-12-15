@@ -12,10 +12,10 @@
       "name": "instagram",
       "source": {
         "source": "archive",
-        "url": "https://github.com/thaleslaray/instagram-claude/releases/download/v0.12.0/instagram-plugin.zip",
-        "sha256": "d6f30d9caf4a622b4b80b09bd15c0591b26583c7537a49861221be2c760a855a"
+        "url": "https://github.com/thaleslaray/instagram-claude/releases/download/v0.12.1/instagram-plugin.zip",
+        "sha256": "9f04658fc5a7f6733143a74c0a4d770d2c819b8cf88d2ec4db6c66aa266feaa9"
       },
-      "version": "0.12.0",
+      "version": "0.12.1",
       "description": "O Claude lê e opera o seu Instagram profissional pela API oficial da Meta: DMs, comentários, posts e números. Nada é publicado, respondido ou apagado sem o seu sim.",
       "category": "social"
     }

@@ -2,6 +2,10 @@
 
 O que mudou em cada versão do conector do Instagram, da mais nova para a mais antiga. Os arquivos de cada versão estão nas [releases do GitHub](https://github.com/thaleslaray/instagram-claude/releases).
 
+## v0.12.1 (2026-12-15)
+
+O plugin do Claude Code vira o caminho principal de instalação: README, guia de instalação e skill ensinam o plugin, e a extensão fica opcional, para a conversa comum. O guia de instalação deixa o Claude fazer tudo sozinho (plugin, atualização automática e limpeza das cópias antigas). A etapa 9 da skill guarda o token pela página de contas. O plugin ganha as opções protegidas do token e da senha de administração do Worker.
+
 ## v0.12.0 (2026-12-15)
 
 Plugin do Claude Code com atualização automática: na aba Code, /plugin marketplace add thaleslaray/instagram-claude e /plugin install instagram@instagram-claude (traz o conector e a skill). Assistente de IA da Meta: o Worker não responde por cima dele e o erro vira frase clara. Quem chega por anúncio Click-to-Direct pode ser respondido pelo Worker por 7 dias. Insights novos (visualizações, espectadores, seguidores ativos e perfil em porcentagem). Legenda no story e media_url opcional. A extensão guarda o endereço do Worker mesmo com o token só no cofre.
