@@ -48,20 +48,20 @@ claude --version 2>/dev/null || echo "claude não encontrado"
    ```
 2. **Ligue a atualização automática.** Num marketplace que não é da Anthropic ela começa desligada. Rode este bloco inteiro numa chamada só: ele grava `"autoUpdate": true` na entrada `instagram-claude` dos dois arquivos de configuração do Claude Code, sem mexer no resto.
    ```bash
-   python3 - <<'EOF'
-   import json, os
-   for caminho, chaves in (("~/.claude/settings.json", ("extraKnownMarketplaces", "instagram-claude")), ("~/.claude/plugins/known_marketplaces.json", ("instagram-claude",))):
-       p = os.path.expanduser(caminho)
-       if not os.path.exists(p):
-           print("não existe:", caminho); continue
-       dados = json.load(open(p)); alvo = dados
-       for k in chaves:
-           alvo = alvo.get(k) if isinstance(alvo, dict) else None
-       if not isinstance(alvo, dict):
-           print("sem a entrada instagram-claude:", caminho); continue
-       alvo["autoUpdate"] = True
-       tmp = p + ".tmp"; open(tmp, "w").write(json.dumps(dados, indent=2, ensure_ascii=False) + "\n"); os.replace(tmp, p)
-       print("ok:", caminho)
+   node - <<'EOF'
+   const fs = require("fs"), os = require("os"), path = require("path");
+   for (const [caminho, chaves] of [["settings.json", ["extraKnownMarketplaces", "instagram-claude"]], ["plugins/known_marketplaces.json", ["instagram-claude"]]]) {
+     const p = path.join(os.homedir(), ".claude", caminho);
+     if (!fs.existsSync(p)) { console.log("não existe:", p); continue; }
+     const dados = JSON.parse(fs.readFileSync(p, "utf8"));
+     let alvo = dados;
+     for (const k of chaves) alvo = alvo && typeof alvo === "object" ? alvo[k] : undefined;
+     if (!alvo || typeof alvo !== "object") { console.log("sem a entrada instagram-claude:", p); continue; }
+     alvo.autoUpdate = true;
+     fs.writeFileSync(p + ".tmp", JSON.stringify(dados, null, 2) + "\n");
+     fs.renameSync(p + ".tmp", p);
+     console.log("ok:", p);
+   }
    EOF
    ```
    Se um dos arquivos não tiver a entrada, peça à pessoa para ligar à mão: `/plugin`, aba **Marketplaces**, `instagram-claude`, atualização automática.
