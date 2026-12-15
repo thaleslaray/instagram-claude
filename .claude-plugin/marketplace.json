@@ -1,0 +1,23 @@
+{
+  "name": "instagram-claude",
+  "owner": {
+    "name": "Thales Laray",
+    "url": "https://thaleslaray.com.br"
+  },
+  "metadata": {
+    "description": "Plugin do Instagram para o Claude Code (aba Code do Claude Desktop e terminal)."
+  },
+  "plugins": [
+    {
+      "name": "instagram",
+      "source": {
+        "source": "archive",
+        "url": "https://github.com/thaleslaray/instagram-claude/releases/download/v0.12.0/instagram-plugin.zip",
+        "sha256": "d6f30d9caf4a622b4b80b09bd15c0591b26583c7537a49861221be2c760a855a"
+      },
+      "version": "0.12.0",
+      "description": "O Claude lê e opera o seu Instagram profissional pela API oficial da Meta: DMs, comentários, posts e números. Nada é publicado, respondido ou apagado sem o seu sim.",
+      "category": "social"
+    }
+  ]
+}
