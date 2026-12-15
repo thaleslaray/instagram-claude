@@ -44,4 +44,4 @@ Se faltar permissão: o aluno volta à etapa 5, confere que são 8 marcadas e sa
 
 ## Como saber que deu certo
 
-As seis permissões do Instagram aparecem como `granted`, o `username` bate com a conta e a conversa responde sem erro. Aí o aluno **não fecha a aba nem copia mais nada**: o token vai ser colado na extensão na etapa 9.
+As seis permissões do Instagram aparecem como `granted`, o `username` bate com a conta e a conversa responde sem erro. Aí o aluno **não fecha a aba nem copia mais nada**: o token vai ser colado na página de contas na etapa 9.

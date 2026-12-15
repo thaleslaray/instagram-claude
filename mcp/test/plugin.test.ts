@@ -58,16 +58,25 @@ describe("o plugin: a raiz montada, o zip da release e o marketplace.json da rai
     assert.equal(pj.author.name, "Thales Laray");
     assert.equal(pj.license, "MIT");
     assert.equal(pj.repository, "https://github.com/thaleslaray/instagram-claude");
-    assert.deepEqual(Object.keys(pj.userConfig), ["uploadcare_public_key", "webhook_url"]);
-    for (const campo of Object.values(pj.userConfig) as Array<{ required: boolean; sensitive?: boolean }>) {
-      assert.equal(campo.required, false);
-      assert.notEqual(campo.sensitive, true, "o token não vai no userConfig, e estes dois não são segredo");
-    }
+    assert.deepEqual(Object.keys(pj.userConfig), ["uploadcare_public_key", "webhook_url", "webhook_token", "webhook_admin_secret"]);
+    for (const campo of Object.values(pj.userConfig) as Array<{ required: boolean; sensitive?: boolean }>) assert.equal(campo.required, false);
+    // 0.12.1: os dois segredos do Worker vão protegidos (cofre do Claude Code); a chave do Uploadcare e o endereço não são segredo.
+    assert.equal(pj.userConfig.webhook_token.sensitive, true);
+    assert.equal(pj.userConfig.webhook_admin_secret.sensitive, true);
+    assert.notEqual(pj.userConfig.uploadcare_public_key.sensitive, true);
+    assert.notEqual(pj.userConfig.webhook_url.sensitive, true);
+    assert.ok(!Object.keys(pj.userConfig).some((k) => /^(token|ig_token)$/.test(k)), "o token do Instagram não vai no userConfig");
     const mcp = lerJson(join(saida, ".mcp.json"));
     assert.deepEqual(mcp.mcpServers.instagram, {
       command: "node",
       args: ["${CLAUDE_PLUGIN_ROOT}/server/index.mjs"],
-      env: { IG_INSTALACAO: "plugin", IG_UPLOADCARE_PUBLIC_KEY: "${user_config.uploadcare_public_key}", IG_WEBHOOK_URL: "${user_config.webhook_url}" },
+      env: {
+        IG_INSTALACAO: "plugin",
+        IG_UPLOADCARE_PUBLIC_KEY: "${user_config.uploadcare_public_key}",
+        IG_WEBHOOK_URL: "${user_config.webhook_url}",
+        IG_WEBHOOK_TOKEN: "${user_config.webhook_token}",
+        IG_WEBHOOK_ADMIN_SECRET: "${user_config.webhook_admin_secret}",
+      },
     });
     assert.doesNotMatch(readFileSync(join(saida, ".mcp.json"), "utf8"), /IG_TOKEN|EAA/);
   });
@@ -93,7 +102,7 @@ describe("o plugin: a raiz montada, o zip da release e o marketplace.json da rai
     }
     assert.equal(readFileSync(join(saida, "LICENSE"), "utf8"), readFileSync(join(raiz, "LICENSE"), "utf8"));
     const leia = readFileSync(join(saida, "README.md"), "utf8");
-    for (const parte of ["/plugin marketplace add thaleslaray/instagram-claude\n", "/plugin install instagram@instagram-claude", "atualização automática", "claude mcp remove instagram -s user", "extensão"]) {
+    for (const parte of ["/plugin marketplace add thaleslaray/instagram-claude\n", "/plugin install instagram@instagram-claude", "atualização automática", "claude mcp remove instagram -s user", "página de contas", "Node 22"]) {
       assert.ok(leia.includes(parte), parte);
     }
   });

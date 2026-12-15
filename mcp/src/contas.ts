@@ -12,7 +12,7 @@
 import { existsSync, mkdirSync, renameSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { CofreEmMemoria, mensagemSemToken, type Cofre } from "./cofre.ts";
-import { pastaDaConta, type Config } from "./config.ts";
+import { ehPlugin, pastaDaConta, type Config } from "./config.ts";
 import type { Contexto } from "./contexto.ts";
 import { ErroGraph } from "./erros.ts";
 import { ClienteGraph } from "./graph.ts";
@@ -456,7 +456,7 @@ export async function escolherConta(registro: RegistroDeContas, valor?: string |
     const problemas = registro.problemasDeConta();
     if (problemas.length > 0) throw new Error(`Nenhuma conta do Instagram está disponível agora. ${problemas.join(" ")}${textoDasFalhas()} Nada foi feito.`);
     const antes = registro.conhecidasDeAntes.length > 0 ? ` Contas de antes: ${listaDeContas(registro.conhecidasDeAntes.map((c) => ({ id: c.id, conta: { arroba: c.arroba } })))}.` : "";
-    throw new Error(`Nenhuma conta do Instagram está disponível agora.${textoDasFalhas()}${antes} Confira o token no campo da extensão e reinicie o Claude Desktop.`);
+    throw new Error(`Nenhuma conta do Instagram está disponível agora.${textoDasFalhas()}${antes} ${ehPlugin() ? "Confira o token na página de contas (diga \"quero adicionar uma conta do Instagram\")." : "Confira o token no campo da extensão e reinicie o Claude Desktop."}`);
   }
   const pedido = (valor ?? "").trim();
   if (pedido === "") {

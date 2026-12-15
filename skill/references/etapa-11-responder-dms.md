@@ -4,7 +4,7 @@
 
 Por que precisa: a Meta só deixa o app responder uma DM se a conta estava com a **"Assinatura do webhook"** ligada quando a mensagem chegou. Webhook é um endereço na internet que a Meta avisa toda vez que chega mensagem. Para ligar a assinatura, a Meta exige esse endereço. Sem ele, a resposta falha com o erro `(#10)` "fora do período permitido", mesmo dentro de 24 horas. E o app precisa estar publicado (11c): em desenvolvimento, a Meta só manda esse aviso para quem tem papel no app.
 
-O endereço sai de um botão, de graça, na conta da Cloudflare do aluno. Ele só responde "ok" para a Meta: não guarda nem lê nenhuma mensagem. Ele também serve o que a Meta pede para publicar o app (11c): as páginas de política de privacidade e de exclusão de dados, e um ícone pronto. O Claude continua lendo e respondendo pela extensão, como na etapa 9.
+O endereço sai de um botão, de graça, na conta da Cloudflare do aluno. Ele só responde "ok" para a Meta: não guarda nem lê nenhuma mensagem. Ele também serve o que a Meta pede para publicar o app (11c): as páginas de política de privacidade e de exclusão de dados, e um ícone pronto. O Claude continua lendo e respondendo pelo plugin, como na etapa 9.
 
 ## 11a. Criar o endereço (botão da Cloudflare)
 
@@ -84,9 +84,9 @@ São cinco passos curtos. O aluno digita ou cola as senhas **só no Terminal del
    npx wrangler secret put APP_SECRET
    npx wrangler secret put VERIFY_TOKEN
    ```
-   As duas primeiras aparecem no Terminal: ele **copia o `RELAY_TOKEN` e o `ADMIN_SECRET` para um bloco de notas** (vão para a extensão no passo 4). `APP_SECRET` é a "Chave secreta do app" (painel do app > **Configurações do app > Básico** > **Mostrar**): ele cola no Terminal. `VERIFY_TOKEN` é `instagram-claude`. No Windows, gere cada valor com `node -e "console.log(require('crypto').randomBytes(24).toString('hex'))"` e cole no comando `secret put`.
+   As duas primeiras aparecem no Terminal: ele **copia o `RELAY_TOKEN` e o `ADMIN_SECRET` para um bloco de notas** (vão para as opções do plugin no passo 4). `APP_SECRET` é a "Chave secreta do app" (painel do app > **Configurações do app > Básico** > **Mostrar**): ele cola no Terminal. `VERIFY_TOKEN` é `instagram-claude`. No Windows, gere cada valor com `node -e "console.log(require('crypto').randomBytes(24).toString('hex'))"` e cole no comando `secret put`.
 3. **Publicar.** `npx wrangler deploy`. O Terminal mostra o endereço, algo como `https://instagram-webhook-minimo.SEU-NOME.workers.dev` (não é segredo). Confira: `curl <endereço>/health` responde `ok`. O próprio comando já liga o relógio do Worker (a cada minuto) que publica os agendados.
-4. **A extensão.** Em **Configurações › Aplicativo de desktop › Gerenciar** (ao lado de Extensões; no menu antigo, Configurações > Extensões), na extensão Instagram, ele preenche **endereço do webhook** (o do passo 3), **token do webhook** (o `RELAY_TOKEN`) e **senha de administração do webhook** (o `ADMIN_SECRET`). Cmd+Q no Claude Desktop, abra de novo e use uma conversa nova.
+4. **As opções do plugin.** Na aba Code, ele digita `/plugin`, vai na aba **Installed**, escolhe `instagram` e abre **Configure**. Preenche **endereço do webhook** (o do passo 3), **token do webhook** (o `RELAY_TOKEN`) e **senha de administração do webhook** (o `ADMIN_SECRET`) e salva. Os dois últimos ficam protegidos no cofre do Claude Code. Depois, `/reload-plugins` ou uma sessão nova. **Usa também a extensão do Claude Desktop** (etapa 9f)? Preencha os mesmos três campos nela (na página de Extensões, extensão Instagram, configurar), salve e feche o Claude Desktop com Cmd+Q. Você nunca pede, lê nem repete esses dois segredos.
 5. **Avisar a Meta e mandar os tokens.** Você troca o endereço do aviso: repita o 11b, item 3, com o endereço novo (`fields: ["messages", "messaging_postbacks", "messaging_referral", "comments"]`), no lugar do endereço do 11a (o app só aceita um). Depois, na aba Code, o aluno pede **"manda os tokens para o Worker"**: abre um formulário, ele diz sim. Quando ele adiciona ou remove uma conta, o Claude manda a lista nova sozinho.
 
 **Para agendar arquivo do computador (foto ou vídeo)** é preciso a chave do Uploadcare da etapa 10: o arquivo fica guardado lá até a hora de publicar. Com endereço https, não precisa.
@@ -120,10 +120,10 @@ A resposta enviada pelo formulário (aba Code) chega no celular de uma pessoa qu
 |---|---|
 | `(#10)` "fora do período permitido" com DM que chegou **depois** de ligar a assinatura | Confira de novo a chave "Assinatura do webhook" (11b, item 5) e o modo Live (11c). Depois peça outra DM nova. |
 | `(#10)` com DM que chegou **antes** de ligar a assinatura | Não tem conserto: peça uma DM nova. |
-| O Claude diz que "o Worker precisa estar ligado" ao agendar | Falta o endereço, o token ou a senha de administração na extensão (11e, passo 4), ou faltou Cmd+Q depois de salvar. |
+| O Claude diz que "o Worker precisa estar ligado" ao agendar | Falta o endereço, o token ou a senha de administração nas opções do plugin (11e, passo 4), ou a sessão ainda é a de antes de salvar (`/reload-plugins`). |
 | "O Worker ainda não tem o token de @conta" | Peça "manda os tokens para o Worker" (11e, passo 5). |
 | Um agendado aparece como `falhou: Passou da hora` | O Worker ficou mais de 1 hora sem conseguir publicar. Diga o novo horário: "reagenda esse post para hoje às 20h". |
-| Um agendado falhou por token (`código 190`) | O token venceu: gere outro (etapa 8), atualize a extensão e peça de novo "manda os tokens para o Worker". |
+| Um agendado falhou por token (`código 190`) | O token venceu: gere outro (etapa 8), guarde-o pela página de contas (etapa 9b) e peça de novo "manda os tokens para o Worker". |
 | A Meta pede "foi você?", um código ou a troca de senha logo depois do primeiro agendamento ou da primeira resposta | Normal com automação nova. Confirme no app do Instagram que foi você e siga. Para não repetir: primeiro agendamento com imagem nova (nunca a de um post já publicado) e sem testes em rajada. |
 | O Claude avisa "O teu Worker é da versão X" ou "de antes da ..." | O Worker publicado está atrasado em relação ao conector. Siga o 11f (atualizar o Worker). Nada trava: só as novidades não chegam. |
 | A DM de outra pessoa nem aparece na lista | Veja Solicitações e Pedidos ocultos (etapa 9d) e confira o modo Live (11c). |

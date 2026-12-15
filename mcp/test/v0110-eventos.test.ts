@@ -135,8 +135,8 @@ describe("0.11.0: ig_eventos_recebidos", () => {
 
   it("configuração pela metade ou inválida: a frase diz o que falta, e o token nunca aparece", async () => {
     for (const [estado, procurado] of [
-      [{ estado: "incompleto", falta: "token" }, /Falta o token do Worker nas configurações da extensão\. A skill/],
-      [{ estado: "incompleto", falta: "endereco" }, /Falta o endereço do Worker nas configurações da extensão\. A skill/],
+      [{ estado: "incompleto", falta: "token" }, /Falta o token do Worker nas configurações da extensão \(ou nas opções do plugin instagram\)\. A skill/],
+      [{ estado: "incompleto", falta: "endereco" }, /Falta o endereço do Worker nas configurações da extensão \(ou nas opções do plugin instagram\)\. A skill/],
       [{ estado: "invalido", motivo: "O endereço do webhook precisa começar com https://." }, /começar com https/],
     ] as const) {
       ligar(workerFalso([]), estado);
@@ -575,6 +575,20 @@ describe("0.11.0: a extensão guarda o webhook para a aba Code", () => {
     assert.equal(c.chamadas.filter((x) => x.args[0] === "-i").length, 0, "não pode gravar no cofre");
     assert.equal(lerWebhookUrlSalva(caminhoConfiguracao), URL_DO_WORKER);
     assert.deepEqual(await resolverWebhook({ executar: c.executar, env: { IG_INSTALACAO: "plugin" }, plataforma: "darwin", caminhoConfiguracao }), { estado: "ok", url: URL_DO_WORKER, token: TOKEN });
+  });
+
+  it("0.12.1: no plugin, o token e a senha de administração das opções valem antes do cofre; em branco, vale o cofre", async () => {
+    const ADMIN_DAS_OPCOES = "admin-das-opcoes-0123456789abcdef";
+    const c = cofresFalsos({ "webhook-token": TOKEN });
+    const caminhoConfiguracao = join(pasta(), "c.json");
+    const base = { executar: c.executar, plataforma: "darwin", caminhoConfiguracao };
+    const doPlugin = { IG_INSTALACAO: "plugin", IG_WEBHOOK_URL: URL_DO_WORKER };
+    const outroToken = "token-das-opcoes-0123456789abcdef";
+    assert.deepEqual(await resolverWebhook({ ...base, env: { ...doPlugin, IG_WEBHOOK_TOKEN: outroToken, IG_WEBHOOK_ADMIN_SECRET: ADMIN_DAS_OPCOES } }), { estado: "ok", url: URL_DO_WORKER, token: outroToken, admin: ADMIN_DAS_OPCOES });
+    assert.deepEqual(
+      await resolverWebhook({ ...base, env: { ...doPlugin, IG_WEBHOOK_TOKEN: "${user_config.webhook_token}", IG_WEBHOOK_ADMIN_SECRET: "${user_config.webhook_admin_secret}" } }),
+      { estado: "ok", url: URL_DO_WORKER, token: TOKEN },
+    );
   });
 
   it("campos vazios na extensão tiram o endereço guardado (o webhook vale como desligado)", async () => {

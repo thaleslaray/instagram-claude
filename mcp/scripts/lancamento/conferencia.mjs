@@ -151,7 +151,8 @@ export function conferirTextosSemVersao(raiz) {
     // Os endereços podem estar por extenso ou numa variável BASE="...releases/latest/download".
     const bases = [...texto.matchAll(/\bBASE="([^"]+)"/g)].map((m) => m[1]);
     const baseLatest = bases.some((b) => b.replace(/\/+$/, "").endsWith(BASE_LATEST));
-    for (const nome of [NOME_PACOTE, NOME_SHA256, NOME_SKILL_ZIP]) {
+    // 0.12.1: a skill chega pelo plugin; o INSTALL só baixa da release a extensão opcional (o .mcpb e o .sha256).
+    for (const nome of [NOME_PACOTE, NOME_SHA256]) {
       const porExtenso = new RegExp(`${esc(BASE_LATEST)}/${esc(nome)}(?![\\w.])`).test(texto);
       const porBase = baseLatest && new RegExp(`\\$BASE/${esc(nome)}(?![\\w.])`).test(texto);
       if (!porExtenso && !porBase) problemas.push(`INSTALL.md: não achei o endereço ${BASE_LATEST}/${nome}`);

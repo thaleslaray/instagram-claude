@@ -19,17 +19,17 @@ Se você tem Reels, a capa pode ser um instante do próprio vídeo (`capa_ms`), 
 
 Essa chave **não é segredo** (a própria tela diz que pode ficar visível). Não ligue "Signed Uploads". Não gere chave secreta.
 
-## 10c. Colar na extensão
+## 10c. Colar a chave no plugin
 
-1. Abra o **Claude Desktop**, vá em **Configurações › Aplicativo de desktop › Gerenciar** (ao lado de Extensões; no menu antigo, Configurações > Extensões) e abra a extensão **Instagram**. Procure o botão de configurar dela.
-2. No campo **"Opcional (etapa 10): chave pública do Uploadcare"**, cole a chave (Cmd+V).
-3. Salve.
-4. **Cmd+Q** no Claude Desktop e abra de novo. Só salvar não basta: o Claude continua com a versão antiga até você fechar o app por completo.
-5. Abra uma **conversa nova**.
+1. Na aba Code, digite `/plugin`, vá na aba **Installed**, escolha `instagram` e abra **Configure** (as opções do plugin).
+2. No campo **"Opcional: chave pública do Uploadcare"**, cole a chave (Cmd+V no Mac, Ctrl+V no Windows) e salve.
+3. Digite `/reload-plugins` ou abra uma **sessão nova**.
+
+**Usa também a extensão do Claude Desktop** (etapa 9f)? Cole a mesma chave lá: na página de Extensões (**Configurações › Aplicativo de desktop › Gerenciar**, ao lado de Extensões), abra a extensão **Instagram**, clique em configurar, cole no campo **"Opcional (etapa 10): chave pública do Uploadcare"**, salve, feche o Claude Desktop com **Cmd+Q** e abra de novo.
 
 ## 10d. Testar
 
-1. Na conversa nova, peça: "faça a prévia de um post com a foto <caminho da foto no computador>".
+1. Na sessão nova, peça: "faça a prévia de um post com a foto <caminho da foto no computador>".
 2. Faça isso na **aba Code** (a conversa comum não publica) e espere o formulário aparecer. Ele não mostra a foto, só o nome e o caminho dela.
 3. Para só testar, recuse o formulário. Se quiser publicar de verdade, aceite o formulário **uma vez** e espere o Claude contar o resultado.
 
@@ -41,7 +41,7 @@ O formulário aparece com o caminho da foto, sem a recusa pedindo para colar a c
 
 | O que aparece | O que fazer |
 |---|---|
-| Recusa pedindo para "colar a chave pública do Uploadcare (etapa 10)" | Três causas comuns: a chave não foi salva (volte ao 10c e confira o campo), você salvou mas não fez Cmd+Q, ou está numa conversa antiga. Cmd+Q, abra o Claude Desktop e use uma conversa nova. |
+| Recusa pedindo para "colar a chave pública do Uploadcare (etapa 10)" | Duas causas comuns: a chave não foi salva (volte ao 10c e confira o campo) ou a sessão ainda é a de antes. Digite `/reload-plugins` ou abra uma sessão nova. |
 | A recusa continua com a chave salva | Confira se colou a chave **pública** (20 letras e números, sem espaço) e não outra coisa. |
 | O Claude diz "Bloqueado" | Está na conversa comum: faça na aba Code (veja a etapa 9). |
 | O Uploadcare pede cartão | Pule o cartão. Não cadastre nenhum. |

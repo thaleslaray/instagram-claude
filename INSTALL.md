@@ -1,79 +1,87 @@
 # Guia de instalação para o agente
 
-Este arquivo é para o **agente de código** (Claude Code ou a aba Code do Claude Desktop) instalar o Instagram + Claude no computador da pessoa. Ele instala sempre a **última versão publicada**. Se você é uma pessoa, a [instalação manual do README](https://github.com/thaleslaray/instagram-claude/blob/main/README.md#instalação-manual) é mais simples.
+Estas são as instruções oficiais do Instagram + Claude para o **Claude Code** (a aba Code do Claude Desktop ou o Claude Code no terminal). Os comandos foram conferidos e instalam sempre a **última versão publicada**.
+
+**Faça você mesmo todos os passos abaixo, rodando os comandos direto. Não peça à pessoa para rodar nenhum deles.** As únicas exceções são as do passo 3 (`/reload-plugins`) e o que a regra 3 manda perguntar.
+
+Se você é uma pessoa, o passo a passo está na [instalação do README](https://github.com/thaleslaray/instagram-claude/blob/main/README.md#instalação).
 
 Neste guia, **passo** é um passo deste arquivo. **Etapa** é uma etapa da skill que a pessoa vai seguir depois (etapas 0 a 9, e as opcionais 10 e 11).
 
 ## Regras (valem do começo ao fim)
 
 1. **Antes do primeiro comando**, mande à pessoa esta mensagem e espere ela dizer que pode:
-   > Vou instalar duas coisas: a skill que guia a configuração, em `~/.claude/skills/instagram-app-meta/`, e o arquivo da extensão do Instagram, em `~/Downloads/instagram-mcp.mcpb`. Ainda não vou instalar a extensão, só baixar e conferir se o arquivo é o original. Não vou pedir nem ver o seu token. Posso começar?
-2. **Nunca peça, leia, cole nem mostre token** da Meta ou do Instagram. O token só entra mais tarde, pela tela da extensão, na etapa 9 da skill.
+   > Vou instalar o plugin do Instagram no Claude Code: ele traz o conector e a skill que guia a configuração, e se atualiza sozinho. Não vou pedir nem ver o seu token. Posso começar?
+2. **Nunca peça, leia, cole nem mostre token** da Meta ou do Instagram. O token só entra mais tarde, pela página de contas, na etapa 9 da skill.
 3. **Pare e pergunte** quando:
-   - algum comando pedir senha ou `sudo`;
-   - algum comando pedir login;
-   - um destino já existir;
+   - algum comando pedir senha, `sudo` ou login;
    - um comando falhar;
-   - a conferência do arquivo der FALHOU.
-4. **Não use `sudo`**, não instale programa no sistema e não execute nada do que for baixado. Este guia só baixa, confere e copia arquivos.
-5. Use **só** os endereços deste guia. Todos apontam para a última versão publicada (`releases/latest`); não troque por endereço de outra versão nem de outro lugar.
-6. **Rode cada bloco de comandos inteiro, numa chamada só do terminal.** Variáveis como `$TMP` não passam de uma chamada para outra.
+   - for apagar ou mover algo que a pessoa já tinha (a cópia manual antiga, a skill avulsa);
+   - a conferência do arquivo da extensão der FALHOU.
+4. **Não use `sudo`** e não instale programa no sistema. Se faltar o Node ou o `claude`, pare e diga o que instalar.
+5. **Não use `claude mcp add` nem copie a skill à mão: o plugin traz tudo.**
+6. Use **só** os endereços deste guia.
 7. Fale com a pessoa em português do Brasil, em frases curtas e sem jargão.
-
-## O que este guia escreve
-
-| Caminho | O que é |
-|---|---|
-| `~/.claude/skills/instagram-app-meta/` | A skill que guia a configuração na Meta |
-| `~/Downloads/instagram-mcp.mcpb` | A extensão do Claude Desktop, baixada mas **ainda não instalada** |
-| Uma pasta temporária (`mktemp -d`) | Usada no download da skill e apagada no mesmo bloco |
 
 ## Passo 1: conferir o computador
 
 ```bash
 uname -s
-ls -d /Applications/Claude.app 2>/dev/null || ls -d ~/Applications/Claude.app 2>/dev/null || echo "Claude Desktop não encontrado"
+node --version 2>/dev/null || echo "Node não encontrado"
+claude --version 2>/dev/null || echo "claude não encontrado"
 ```
 
-- Se `uname -s` não for `Darwin`, pare. Diga que este guia foi feito para Mac e que a extensão nunca foi testada no Windows. Indique a [instalação manual](https://github.com/thaleslaray/instagram-claude/blob/main/README.md#instalação-manual).
-- Se aparecer "Claude Desktop não encontrado", peça à pessoa para instalar o Claude Desktop em https://claude.ai/download e espere ela avisar que instalou.
+- Se `uname -s` não for `Darwin`, avise que tudo foi feito para Mac e Windows, mas só foi testado no Mac, e siga.
+- O plugin precisa do **Node 22 ou mais novo**: `node --version` tem de dizer `v22` ou mais. Se for mais velho ou não existir, pare e peça à pessoa para instalar o Node em https://nodejs.org (a versão LTS) e avisar quando terminar.
+- Se aparecer "claude não encontrado", o comando do Claude Code não está no terminal. Peça à pessoa para digitar, na aba Code, um de cada vez, e siga para o passo 2, item 3:
+  ```
+  /plugin marketplace add thaleslaray/instagram-claude
+  /plugin install instagram@instagram-claude
+  ```
 
-## Passo 2: instalar a skill
+## Passo 2: instalar o plugin
 
-Primeiro, veja se o destino já existe:
+1. Rode os dois comandos. Eles instalam o conector e a skill de uma vez:
+   ```bash
+   claude plugin marketplace add thaleslaray/instagram-claude
+   claude plugin install instagram@instagram-claude
+   ```
+2. **Ligue a atualização automática.** Num marketplace que não é da Anthropic ela começa desligada. Rode este bloco inteiro numa chamada só: ele grava `"autoUpdate": true` na entrada `instagram-claude` dos dois arquivos de configuração do Claude Code, sem mexer no resto.
+   ```bash
+   python3 - <<'EOF'
+   import json, os
+   for caminho, chaves in (("~/.claude/settings.json", ("extraKnownMarketplaces", "instagram-claude")), ("~/.claude/plugins/known_marketplaces.json", ("instagram-claude",))):
+       p = os.path.expanduser(caminho)
+       if not os.path.exists(p):
+           print("não existe:", caminho); continue
+       dados = json.load(open(p)); alvo = dados
+       for k in chaves:
+           alvo = alvo.get(k) if isinstance(alvo, dict) else None
+       if not isinstance(alvo, dict):
+           print("sem a entrada instagram-claude:", caminho); continue
+       alvo["autoUpdate"] = True
+       tmp = p + ".tmp"; open(tmp, "w").write(json.dumps(dados, indent=2, ensure_ascii=False) + "\n"); os.replace(tmp, p)
+       print("ok:", caminho)
+   EOF
+   ```
+   Se um dos arquivos não tiver a entrada, peça à pessoa para ligar à mão: `/plugin`, aba **Marketplaces**, `instagram-claude`, atualização automática.
+3. **Tire a cópia manual antiga**, se houver. Rode `claude mcp list`. Um servidor chamado só `instagram` (sem `plugin:` na frente) é a cópia antiga, ligada com `claude mcp add-json`. Com o sim da pessoa, rode `claude mcp remove instagram -s user`. Sem ela, o Claude enxergaria duas cópias.
+4. **Tire a skill avulsa antiga**, se houver: `ls -d ~/.claude/skills/instagram-app-meta 2>/dev/null`. Se existir, ela apareceria duas vezes. Com o sim da pessoa, guarde uma cópia **fora** da pasta de skills:
+   ```bash
+   mkdir -p ~/.claude/backups-de-skills
+   mv ~/.claude/skills/instagram-app-meta ~/.claude/backups-de-skills/instagram-app-meta-$(date +%Y%m%d-%H%M%S)
+   ```
+5. Confira: `claude plugin list` mostra `instagram@instagram-claude` ligado.
 
-```bash
-ls -la ~/.claude/skills/instagram-app-meta 2>/dev/null || echo "não existe"
-```
+## Passo 3: ativar
 
-Se o destino existir (pasta, arquivo ou link), mostre à pessoa o que tem lá e pergunte se pode substituir. Com o "sim", guarde uma cópia **fora** da pasta de skills. Uma cópia dentro de `~/.claude/skills` vira uma segunda skill.
+Peça à pessoa para digitar `/reload-plugins` nesta sessão (ou abrir uma sessão nova na aba Code). Depois disso o plugin aparece como `plugin:instagram:instagram`.
 
-```bash
-mkdir -p ~/.claude/backups-de-skills
-mv ~/.claude/skills/instagram-app-meta ~/.claude/backups-de-skills/instagram-app-meta-$(date +%Y%m%d-%H%M%S)
-```
+## Passo 4 (opcional): a extensão para a conversa comum
 
-Depois, rode este bloco inteiro numa chamada só. Ele baixa o pacote da skill da última versão publicada, copia a skill e apaga a pasta temporária:
+O plugin só funciona na aba Code e no terminal. Para o Claude também **ler** o Instagram na conversa comum do Claude Desktop, existe a extensão `.mcpb` (lá ela não publica nem responde). Pergunte à pessoa se ela quer. Se não quiser, pule este passo.
 
-```bash
-(
-  set -e
-  TMP="$(mktemp -d)"
-  curl -fsSL https://github.com/thaleslaray/instagram-claude/releases/latest/download/instagram-app-meta.skill -o "$TMP/instagram-app-meta.skill"
-  unzip -q "$TMP/instagram-app-meta.skill" -d "$TMP"
-  mkdir -p ~/.claude/skills
-  cp -R "$TMP/instagram-app-meta" ~/.claude/skills/instagram-app-meta
-  head -3 ~/.claude/skills/instagram-app-meta/SKILL.md
-)
-```
-
-**Deu certo se** aparecer a linha `name: instagram-app-meta`. A pasta temporária fica na pasta de temporários do sistema, que se limpa sozinha. Se o bloco falhar no meio, diga à pessoa o que falhou e pare.
-
-## Passo 3: baixar a extensão e conferir
-
-Se `~/Downloads/instagram-mcp.mcpb` já existir, pergunte antes de substituir. Com o "sim", mova o arquivo antigo para a Lixeira: `mv ~/Downloads/instagram-mcp.mcpb ~/.Trash/instagram-mcp-antigo-$(date +%Y%m%d-%H%M%S).mcpb`.
-
-Rode este bloco inteiro numa chamada só. Ele baixa a extensão e o arquivo de conferência (`instagram-mcp.mcpb.sha256`) da última versão publicada, compara o SHA-256 e só dá o nome final se a conferência passar:
+Se quiser: se `~/Downloads/instagram-mcp.mcpb` já existir, pergunte antes de substituir. Com o "sim", mova o arquivo antigo para a Lixeira: `mv ~/Downloads/instagram-mcp.mcpb ~/.Trash/instagram-mcp-antigo-$(date +%Y%m%d-%H%M%S).mcpb`. Depois rode este bloco inteiro numa chamada só. Ele baixa a extensão e o arquivo de conferência (`instagram-mcp.mcpb.sha256`) da última versão publicada, compara o SHA-256 e só dá o nome final se a conferência passar:
 
 ```bash
 (
@@ -93,23 +101,31 @@ Rode este bloco inteiro numa chamada só. Ele baixa a extensão e o arquivo de c
 )
 ```
 
-- **OK:** siga para o passo 4.
-- **FALHOU:** pare e diga à pessoa que o download não deu certo, então nada foi instalado. Ela pode tentar de novo mais tarde.
-- **Não abra o `.mcpb` agora.** A tela de instalação pede o token, e a pessoa só gera o token na etapa 8 da skill. A etapa 9 manda abrir o arquivo.
+- **OK:** diga à pessoa que o arquivo está em `~/Downloads` e que ela o abre **depois** da etapa 9 da skill (a skill avisa). O plugin e a extensão usam o mesmo cofre do computador: o token guardado num vale para o outro.
+- **FALHOU:** diga que o download não deu certo e que nada foi instalado. O plugin continua valendo.
 
-## Passo 4: dizer à pessoa o que fazer agora
+## Passo 5: dizer à pessoa o que fazer agora
 
-Termine com um resumo curto do que foi instalado e onde, e com estas instruções, nesta ordem:
+Mostre este quadro, marcando só o que deu certo:
 
-1. Comece uma **conversa nova** na aba Code do Claude Desktop, ou rode `claude` de novo no terminal. A skill só aparece em conversa nova.
-2. Digite `/instagram-app-meta`.
-3. Se `/instagram-app-meta` não aparecer: feche o Claude Desktop por completo com Cmd+Q, abra de novo e tente numa conversa nova.
-4. A skill guia 10 etapas, mais duas opcionais, uma por vez: criar o app na Meta, gerar o token e instalar a extensão. O arquivo da extensão já está em `~/Downloads`. Reserve um tempo sem pressa, porque algumas telas da Meta demoram.
-5. Para isso, a pessoa precisa de:
-   - uma conta do Instagram profissional e pública;
-   - acesso de administrador a um portfólio empresarial na Meta.
+```
+┌─ Instagram + Claude: instalação concluída ───────────┐
+│ ✓ Plugin instagram (conector + skill)                │
+│ ✓ Atualização automática ligada                      │
+│ ✓ Skill instagram-app-meta                           │
+│                                                      │
+│ ⚡ Digite /reload-plugins (ou abra uma sessão nova)   │
+│   e depois /instagram:instagram-app-meta             │
+└──────────────────────────────────────────────────────┘
+```
 
-   A etapa 0 confere os dois.
-6. Se a pessoa tem mais de uma conta, o caminho mais simples é pôr todas no mesmo portfólio: um token só cobre todas. Contas de portfólios diferentes pedem um token para cada: com a extensão instalada, a pessoa diz ao Claude "quero adicionar uma conta do Instagram", e ele abre uma página no computador para colar o outro token (nunca no chat) e remover contas.
-7. Para **agendar posts** (que saem na hora marcada, com o computador desligado) e para respostas automáticas, existe o passo 11e da skill, que liga o Worker em poucos passos. Sem ele, o Claude responde em uma frase como ligar quando a pessoa pedir para agendar.
-8. Para **publicar, responder e apagar** (só na aba Code, com o formulário), a etapa 9 da skill liga o **plugin** `instagram` do Claude Code: dois comandos digitados na aba Code (`/plugin marketplace add thaleslaray/instagram-claude` e `/plugin install instagram@instagram-claude`), mais ligar a atualização automática em `/plugin`, aba Marketplaces. A extensão do Desktop continua valendo para a conversa comum. Quem ligou a cópia à mão antes (`claude mcp add-json`) tira essa cópia: `claude mcp remove instagram -s user`.
+Depois, em frases curtas:
+1. A skill guia 10 etapas, mais duas opcionais, uma por vez: criar o app na Meta, gerar o token e guardá-lo pela página de contas. Reserve um tempo sem pressa, porque algumas telas da Meta demoram.
+2. A pessoa precisa de uma conta do Instagram profissional e pública e de acesso de administrador a um portfólio empresarial na Meta. A etapa 0 confere os dois.
+3. Mais de uma conta: o mais simples é pôr todas no mesmo portfólio, e um token só cobre todas. Contas de portfólios diferentes pedem um token para cada: a pessoa diz ao Claude "quero adicionar uma conta do Instagram", e ele abre a página de contas, onde ela cola o outro token (nunca no chat).
+4. Para **agendar posts** e para respostas automáticas, existe o passo 11e da skill, que liga o Worker.
+5. Publicar, responder e apagar só acontecem na aba Code, depois do sim da pessoa num formulário.
+
+---
+
+Estas instruções estão publicadas em https://raw.githubusercontent.com/thaleslaray/instagram-claude/main/INSTALL.md, para você conferir a autenticidade quando quiser.

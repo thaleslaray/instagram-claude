@@ -190,17 +190,17 @@ describe("conferência de lançamento", () => {
     });
     it("acusa tarball de uma tag no INSTALL", () => {
       const raiz = montar();
-      trocar(raiz, "INSTALL.md", "releases/latest/download/instagram-app-meta.skill", "archive/refs/tags/v0.0.1.tar.gz");
+      trocar(raiz, "INSTALL.md", '"$BASE/instagram-mcp.mcpb" -o', '"https://github.com/thaleslaray/instagram-claude/archive/refs/tags/v0.0.1.tar.gz" -o');
       const problemas = conferir(raiz);
       acusa(problemas, /INSTALL\.md, linha \d+: archive\/refs\/tags/);
-      acusa(problemas, /INSTALL\.md: não achei o endereço releases\/latest\/download\/instagram-app-meta\.skill/);
+      acusa(problemas, /INSTALL\.md: não achei o endereço releases\/latest\/download\/instagram-mcp\.mcpb(?!\.)/);
     });
     it("acusa link blob/vX.Y.Z no INSTALL", () => {
       const raiz = montar();
       trocar(raiz, "INSTALL.md", "/blob/main/", "/blob/v0.0.1/");
       acusa(conferir(raiz), /INSTALL\.md, linha \d+: blob\/v/);
     });
-    it("acusa o endereço do .sha256 ou do .skill que falta no INSTALL", () => {
+    it("acusa o endereço do .sha256 que falta no INSTALL", () => {
       const raiz = montar();
       trocar(raiz, "INSTALL.md", '"$BASE/instagram-mcp.mcpb.sha256"', '"$BASE/outro.sha256"');
       acusa(conferir(raiz), /INSTALL\.md: não achei o endereço releases\/latest\/download\/instagram-mcp\.mcpb\.sha256/);

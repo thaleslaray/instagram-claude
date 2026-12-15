@@ -60,11 +60,27 @@ export function pluginJson(comLicenca) {
         description: "Deixe em branco se não usa. O endereço https do seu Worker (como https://instagram-webhook-minimo.seu-nome.workers.dev). Não é segredo.",
         required: false,
       },
+      // 0.12.1: os dois segredos do Worker (etapa 11e). Sem extensão, era o único jeito de entregá-los ao plugin. Ficam no cofre
+      // do Claude Code (sensitive); em branco, o conector lê o que a extensão guardou no cofre do computador.
+      webhook_token: {
+        type: "string",
+        title: "Opcional: token do webhook (RELAY_TOKEN)",
+        description: "Deixe em branco se não usa o Worker. O RELAY_TOKEN que você gerou na etapa 11e da skill.",
+        required: false,
+        sensitive: true,
+      },
+      webhook_admin_secret: {
+        type: "string",
+        title: "Opcional: senha de administração do webhook (ADMIN_SECRET)",
+        description: "Deixe em branco se não usa o Worker. O ADMIN_SECRET que você gerou na etapa 11e da skill.",
+        required: false,
+        sensitive: true,
+      },
     },
   };
 }
 
-/** O token NÃO entra aqui: fica no cofre do computador (extensão do Desktop ou página de contas). */
+/** O token do Instagram NÃO entra aqui: fica no cofre do computador (página de contas ou extensão do Desktop). */
 export function mcpJson() {
   return {
     mcpServers: {
@@ -75,6 +91,8 @@ export function mcpJson() {
           IG_INSTALACAO: "plugin",
           IG_UPLOADCARE_PUBLIC_KEY: "${user_config.uploadcare_public_key}",
           IG_WEBHOOK_URL: "${user_config.webhook_url}",
+          IG_WEBHOOK_TOKEN: "${user_config.webhook_token}",
+          IG_WEBHOOK_ADMIN_SECRET: "${user_config.webhook_admin_secret}",
         },
       },
     },
@@ -86,6 +104,8 @@ export function readmeDoPlugin() {
 
 Plugin do Instagram: o Claude lê e opera a sua conta profissional pela API oficial da Meta (DMs, comentários, posts, números). Publicar, responder e apagar só acontecem depois do seu sim, num formulário na aba Code.
 
+Precisa do Node 22 ou mais novo no computador (\`node --version\`).
+
 ## Instalar
 
 Na aba Code do Claude Desktop (ou no Claude Code do terminal), um comando de cada vez:
@@ -95,21 +115,21 @@ Na aba Code do Claude Desktop (ou no Claude Code do terminal), um comando de cad
 /plugin install ${NOME_DO_PLUGIN}@${NOME_DO_MARKETPLACE}
 \`\`\`
 
-Depois abra uma sessão nova. Ligue a atualização automática: \`/plugin\`, aba Marketplaces, \`${NOME_DO_MARKETPLACE}\`, atualização automática.
-
-## Já tinha a cópia manual?
-
-Se você ligou o conector com \`claude mcp add-json\`, tire essa cópia antes (as duas juntas confundem o Claude):
-
-\`\`\`
-claude mcp remove instagram -s user
-\`\`\`
+Ligue a atualização automática: \`/plugin\`, aba Marketplaces, \`${NOME_DO_MARKETPLACE}\`. Depois \`/reload-plugins\` (ou uma sessão nova) e \`/${NOME_DO_PLUGIN}:${NOME_DA_SKILL}\`: a skill leva você do zero até o token.
 
 ## O token
 
-O token do Instagram não vai nas opções do plugin: ele fica no cofre do computador (Keychain no Mac, arquivo cifrado no Windows). Cole-o no campo da extensão Instagram do Claude Desktop, que continua valendo para a conversa comum, ou peça ao Claude "quero adicionar uma conta do Instagram" para abrir a página de contas.
+O token do Instagram não vai nas opções do plugin: ele fica no cofre do computador (Keychain no Mac, arquivo cifrado no Windows). Peça ao Claude "quero adicionar uma conta do Instagram": ele abre a página de contas, onde você cola o token. Nunca no chat.
 
-Sem a skill \`instagram-app-meta\`? Ela vem junto com o plugin: na aba Code, digite \`/instagram:instagram-app-meta\` e ela leva você do zero até o token.
+## As opções
+
+Em \`/plugin\`, aba Installed, \`${NOME_DO_PLUGIN}\`, Configure: a chave pública do Uploadcare (etapa 10 da skill) e o endereço, o token e a senha de administração do Worker (etapa 11e). Todas opcionais.
+
+## Já tinha a versão antiga?
+
+Tire a cópia manual (\`claude mcp remove instagram -s user\`) e a skill avulsa (\`~/.claude/skills/instagram-app-meta\`): o plugin traz as duas.
+
+Guia completo: https://github.com/${REPOSITORIO}
 `;
 }
 

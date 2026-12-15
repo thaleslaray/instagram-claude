@@ -131,13 +131,13 @@ describe("0.10.0: correções do teste real", () => {
         assert.ok(f.length < 220, f);
         if (estado.estado === "incompleto") assert.equal(fraseSemWorker(estado), f, "agendamento e regras: a mesma frase");
       }
-      assert.match(fraseDeConfiguracaoDoWebhook({ estado: "incompleto", falta: "token" }, false), /^Falta o token do Worker nas configurações da extensão\./);
-      assert.match(fraseDeConfiguracaoDoWebhook({ estado: "incompleto", falta: "endereco" }, false), /^Falta o endereço do Worker nas configurações da extensão\./);
+      assert.match(fraseDeConfiguracaoDoWebhook({ estado: "incompleto", falta: "token" }, false), /^Falta o token do Worker nas configurações da extensão \(ou nas opções do plugin instagram\)\./);
+      assert.match(fraseDeConfiguracaoDoWebhook({ estado: "incompleto", falta: "endereco" }, false), /^Falta o endereço do Worker nas configurações da extensão \(ou nas opções do plugin instagram\)\./);
       assert.equal(fraseDeConfiguracaoDoWebhook({ estado: "nao_configurado" }, true), fraseDeConfiguracaoDoWebhook({ estado: "nao_configurado" }, false), "não depende do jeito de instalar");
     });
 
     it("a senha de administração tem o mesmo nome em regras e agendamento, sem variável de ambiente", async () => {
-      assert.match(FRASE_SEM_ADMIN, /^Falta a senha de administração do Worker nas configurações da extensão\. A skill instagram-app-meta.* Nada foi alterado\.$/);
+      assert.match(FRASE_SEM_ADMIN, /^Falta a senha de administração do Worker nas configurações da extensão \(ou nas opções do plugin instagram\)\. A skill instagram-app-meta.* Nada foi alterado\.$/);
       assert.doesNotMatch(FRASE_SEM_ADMIN, proibidos);
       const semAdmin = { estado: "ok", url: "https://worker.exemplo.workers.dev", token: "relay-token-de-teste-0123456789abcdef" } as const;
       await assert.rejects(chamarAdmin(semAdmin, { metodo: "POST", caminho: "/pausa", corpo: {} }, { fetch: (async () => new Response("{}")) as typeof fetch }), (e: Error) => /Falta a senha de administração do Worker/.test(e.message) && !proibidos.test(e.message));

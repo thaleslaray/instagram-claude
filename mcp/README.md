@@ -48,15 +48,28 @@ O campo "Token do Instagram" da extensão guarda o token da primeira conta (acei
 
 Os tokens da página ficam num item separado do cofre: Keychain, serviço `instagram-mcp`, conta `tokens-extras` (lista por vírgula); Windows `%APPDATA%\instagram-mcp\tokens-extras.dpapi`. A sincronia do campo da extensão só mexe em `token-suat`. Ordem dos tokens: os do campo e depois os da página. A cópia que abriu a página refaz a descoberta na hora e sobe `contas_versao` em `configuracao.json`; a outra cópia confere esse número (no máximo a cada 2 s) antes de resolver uma conta e, se mudou, relê o cofre e refaz a descoberta.
 
-## Antes de instalar: token (e, se quiser, a chave do Uploadcare)
+## Instalar
 
-O caminho principal é o campo "Token do Instagram" da extensão no Claude Desktop (o Desktop o guarda no cofre dele). Para a cópia da aba Code, a extensão grava o token, na partida, no cofre do computador: no Mac, o Keychain do macOS (serviço `instagram-mcp`, conta `token-suat`, lido com `security find-generic-password`); no Windows, o arquivo `%APPDATA%\instagram-mcp\token.dpapi`, cifrado com a DPAPI do Windows (escopo do usuário; lido e gravado pelo `powershell.exe`, com o token pela entrada padrão, nunca na linha de comando). Só grava se estiver ausente ou diferente. O IG ID do campo vai para `configuracao.json` na pasta de dados (`~/Library/Application Support/instagram-mcp/` no Mac, `%APPDATA%\instagram-mcp\` no Windows, permissão 600): a cópia sem `IG_ACCOUNT_ID` no ambiente usa esse ID, e o do ambiente vence. Nada disso roda com a Graph falsa nem nos testes (os testes usam executor falso).
+O caminho principal é o **plugin** `instagram` do Claude Code (marketplace `instagram-claude`, este repositório). Ele precisa do **Node 22 ou mais novo** no computador (o Claude Code não traz o Node). Na aba Code, um comando de cada vez:
 
-Pré-requisitos: Node 22 ou mais novo, `npm install` dentro da pasta do projeto e `npm run build`.
+```
+/plugin marketplace add thaleslaray/instagram-claude
+/plugin install instagram@instagram-claude
+```
+
+Depois, em `/plugin`, aba **Marketplaces**, ligar a atualização automática, e `/reload-plugins`. O passo a passo para o aluno está no [README da raiz](../README.md#instalação); o guia para o agente, no [`INSTALL.md`](../INSTALL.md).
+
+**Token:** pela página de contas (`ig_gerenciar_contas`: o dono diz "quero adicionar uma conta do Instagram" e cola o token na página local). Ele vai para o cofre do computador: no Mac, o Keychain do macOS (serviço `instagram-mcp`; `tokens-extras` para os da página, `token-suat` para o do campo da extensão); no Windows, arquivos em `%APPDATA%\instagram-mcp\`, cifrados com a DPAPI do Windows (escopo do usuário; lidos e gravados pelo `powershell.exe`, com o token pela entrada padrão, nunca na linha de comando). O token nunca vai nas opções do plugin.
+
+**Opções do plugin** (`/plugin` > **Installed** > `instagram` > **Configure**): a chave pública do Uploadcare, o endereço do webhook e, protegidos (`sensitive`, no cofre do Claude Code), o token do webhook (`RELAY_TOKEN`) e a senha de administração (`ADMIN_SECRET`). Todas opcionais. Em branco, o conector usa o que a extensão guardou no cofre do computador.
+
+**A extensão `.mcpb` (opcional)** é para a conversa comum do Claude Desktop, que lê mas não abre formulário. Quando o Claude Desktop abre, ela grava o token do campo "Token do Instagram" no mesmo cofre (só se estiver ausente ou diferente), o IG ID em `configuracao.json` na pasta de dados (`~/Library/Application Support/instagram-mcp/` no Mac, `%APPDATA%\instagram-mcp\` no Windows, permissão 600) e o endereço e os segredos do webhook também, então o plugin acha tudo sem colar de novo. Nada disso roda com a Graph falsa nem nos testes (os testes usam executor falso).
+
+Para desenvolver: Node 22 ou mais novo, `npm install` dentro da pasta do projeto e `npm run build`.
 
 ### Token do Instagram
 
-Quem instala a extensão não precisa deste passo: cole o token no campo da extensão e reinicie o Claude Desktop. O `npm run guardar-token` abaixo é a alternativa **só para o Mac**, para quem instala sem a extensão (no Windows não existe: use o campo da extensão).
+Quem usa o plugin não precisa deste passo: o token entra pela página de contas. O `npm run guardar-token` abaixo é uma alternativa **só para o Mac**, para quem desenvolve com a cópia manual (no Windows não existe: use a página de contas).
 
 1. No painel da Meta, gere o token do usuário do sistema (login unificado) e **copie**.
 2. No terminal, dentro da pasta do projeto:
@@ -73,13 +86,13 @@ Vídeo do computador (Reels, story, item de carrossel) e mídia de DM do computa
 
 1. Crie uma conta gratuita em uploadcare.com e um projeto.
 2. Copie a **chave pública** (Public key) do projeto. Ela não é segredo.
-3. Passe como `IG_UPLOADCARE_PUBLIC_KEY` (no `.mcpb`, campo "Opcional (etapa 10)"; no Claude Code, variável da entrada do servidor).
+3. Passe como `IG_UPLOADCARE_PUBLIC_KEY`: no plugin, nas opções (`/plugin` > Installed > instagram > Configure); no `.mcpb`, campo "Opcional (etapa 10)"; na cópia manual, variável da entrada do servidor.
 
 A foto sobe só **depois do seu sim no formulário**, sem ser guardada (`UPLOADCARE_STORE=0`): o arquivo some sozinho do Uploadcare em 24 horas. O endereço público se calcula a partir da chave (`https://<prefixo>.ucarecd.net/<id>/foto.jpg`, prefixo = 10 primeiros caracteres do SHA-256 da chave em base 36). Sem a chave, o pedido com foto do computador é recusado antes da prévia; URL `https` e vídeo do computador funcionam normalmente.
 
-## Instalar no Claude Code (editando `~/.claude.json`)
+## Cópia manual no Claude Code (só para desenvolver, editando `~/.claude.json`)
 
-Não use `claude mcp add`: a opção `-e` é variádica e engole o nome do servidor. Edite o `~/.claude.json` **com backup**. A entrada não tem token.
+Para o público, o caminho é o plugin (acima): esta cópia manual serve para testar o build local, e não pode conviver com o plugin na mesma sessão (o Claude enxergaria duas). Não use `claude mcp add`: a opção `-e` é variádica e engole o nome do servidor. Edite o `~/.claude.json` **com backup**. A entrada não tem token.
 
 Troque `PASTA` pelo caminho absoluto do projeto (ele precisa ficar num lugar fixo, porque o Claude Code aponta direto para o `mcpb/server/index.mjs`) e os valores das variáveis pelos seus. O `IG_UPLOADCARE_PUBLIC_KEY` é opcional: sem ele, só a foto do computador fica de fora (apague a linha dele). O comando grava o caminho completo do `node` (o de `command -v node`, que sobrevive a atualização do Homebrew), porque o app do Claude nem sempre acha o `node` pelo PATH do terminal.
 
@@ -119,9 +132,9 @@ Se algo der errado, volte o backup (`cp ~/.claude.json.bak-… ~/.claude.json`).
 
 Só a aba Code abre o formulário do app, então é só nela que as onze ações de confirmação (as dez de `FERRAMENTAS_COM_FORMULARIO` e o `ig_responder_lote`) existem. Medido: a extensão aberta pelo Claude Desktop **não** recebe formulário (o Desktop declara MCP Apps, não `elicitation`); a mesma extensão aberta pelo Claude Code (configuração geral, nome `instagram`) recebe. Na aba Code o Claude enxerga as duas cópias, então as ações somem da cópia sem formulário (`esconderSemFormulario`, em `src/respostas.ts`, no handler de `tools/list`, nas duas eras do protocolo, pela mesma leitura de capacidades do formulário) e uma chamada direta a elas responde "Bloqueado". Leitura, as ações diretas (esconder comentário, reagir, ligar ou desligar comentários), `ig_estado_do_token` e `ig_status_publicacao` aparecem sempre. `ig_estado_do_token` traz `este_app: {formulario, cartao}` e, sem formulário, a frase para o Claude com o comando abaixo.
 
-Para ligar a cópia do Claude Code, o caminho é o **plugin** `instagram` (marketplace público `instagram-claude`, este repositório: o `.claude-plugin/marketplace.json` da raiz aponta para o `instagram-plugin.zip` da release, com o servidor compilado e a skill). Na aba Code, um comando de cada vez: `/plugin marketplace add thaleslaray/instagram-claude` e `/plugin install instagram@instagram-claude`; depois, em `/plugin`, aba Marketplaces, ligar a atualização automática. O plugin roda este mesmo `server/index.mjs` com `IG_INSTALACAO=plugin` (se comporta como a cópia da aba Code de antes: lê o cofre, abre formulário, não sincroniza os campos da extensão; só as frases mudam) e leva duas opções, a chave pública do Uploadcare e o endereço do webhook. Quem ligou a cópia à mão (`claude mcp add-json`) a tira com `claude mcp remove instagram -s user`. O plugin sai do `npm run pacote-da-release`, junto com os outros arquivos da release: gera `mcp/instagram-plugin.zip` e, numa versão ainda sem tag, reescreve o `.claude-plugin/marketplace.json` da raiz com a versão e o SHA-256 do zip (a `version` fica só na entrada do marketplace, não no `plugin.json`; é ela que avisa o aluno da atualização). `npm run plugin` só monta a pasta em `mcp/plugin-dist/`, para testar.
+A cópia da aba Code é o **plugin** `instagram` (o `.claude-plugin/marketplace.json` da raiz aponta para o `instagram-plugin.zip` da release, com o servidor compilado e a skill). O plugin roda este mesmo `server/index.mjs` com `IG_INSTALACAO=plugin`: lê o cofre, abre formulário, não sincroniza os campos da extensão; só as frases mudam. O plugin sai do `npm run pacote-da-release`, junto com os outros arquivos da release: gera `mcp/instagram-plugin.zip` e, numa versão ainda sem tag, reescreve o `.claude-plugin/marketplace.json` da raiz com a versão e o SHA-256 do zip (a `version` fica só na entrada do marketplace, não no `plugin.json`; é ela que avisa o aluno da atualização). `npm run plugin` só monta a pasta em `mcp/plugin-dist/`, para testar.
 
-No Mac, a pasta padrão da extensão é `~/Library/Application Support/Claude/Claude Extensions/local.mcpb.thales-laray.instagram-mcp` (no comando, o caminho completo). Essa cópia lê o token do cofre do computador (Keychain no Mac, serviço `instagram-mcp`, conta `token-suat`; arquivo DPAPI no Windows), gravado pela cópia da extensão na partida (ou, só no Mac, por `npm run guardar-token`); no Windows, o caminho no comando é o do `server/index.mjs` da extensão. O campo seguro da extensão (`IG_TOKEN`) só chega à cópia que o Claude Desktop abre. A trava de teste `cartaoSemFormulario` (opção de `fabricaDeServidor`) mantém as onze ações e o cartão nos testes; o `stdio.ts` nunca a liga.
+A extensão aberta pelo Claude Desktop recebe o token pelo campo seguro (`IG_TOKEN`), que só chega a ela, e o grava no cofre na partida. A trava de teste `cartaoSemFormulario` (opção de `fabricaDeServidor`) mantém as onze ações e o cartão nos testes; o `stdio.ts` nunca a liga.
 
 ## Autorização em massa (0.6.0, única e em arquivo desde a 0.8.0)
 
@@ -281,7 +294,7 @@ O token vai sempre em cabeçalho, nunca na URL nem no corpo: `Authorization: Bea
 O que chega ao público e como:
 
 - **`INSTALL.md` e `README.md`** valem direto da `main`. Não têm versão nenhuma: corrigir um texto chega com um push, sem versão nova.
-- **A skill e a extensão** só chegam por release, com **três arquivos de nomes fixos**: `instagram-mcp.mcpb`, `instagram-mcp.mcpb.sha256` (uma linha: `<sha256>  instagram-mcp.mcpb`) e `instagram-app-meta.skill` (zip cuja raiz é a pasta `instagram-app-meta/`, com o conteúdo de `skill/`, sem `.DS_Store` nem `.gitignore`). O instalador baixa os três de `releases/latest/download`, isto é, da última release publicada.
+- **O plugin, a skill e a extensão** só chegam por release, com **quatro arquivos de nomes fixos**: `instagram-mcp.mcpb`, `instagram-mcp.mcpb.sha256` (uma linha: `<sha256>  instagram-mcp.mcpb`), `instagram-app-meta.skill` (zip cuja raiz é a pasta `instagram-app-meta/`, com o conteúdo de `skill/`, sem `.DS_Store` nem `.gitignore`) e `instagram-plugin.zip` (o plugin, apontado pelo `.claude-plugin/marketplace.json` da raiz). O guia de instalação baixa a extensão opcional de `releases/latest/download`, isto é, da última release publicada.
 - A skill do ManyCraft não mora aqui: fica no repositório do ManyCraft.
 
 Versão nova sai só por `npm run lancar`, em duas fases. Como o instalador baixa da última release e a tag não se move, tudo é conferido antes dela.
@@ -291,11 +304,11 @@ npm run lancar -- preparar 0.4.17
 npm run lancar -- publicar 0.4.17 --notas "o que mudou"
 ```
 
-- **`preparar X.Y.Z`** exige `main` limpa e igual a `origin/main`, versão maior que a atual e tag livre (aqui e no remoto). Troca a versão nos 5 arquivos do pacote (`mcp/package.json`, `mcp/package-lock.json`, `mcp/mcpb/manifest.json`, `mcp/src/versao.ts`, `mcp/test/manifest.test.ts`), roda `npm run check`, gera os três arquivos da release uma única vez (`npm run pacote-da-release`: `npm run pack` e depois o `.sha256` e o `.skill`) e roda a conferência com o pacote. Não faz commit. Se algo falhar, diz o quê e como desfazer (`git checkout -- .`). Revise o `git diff` depois.
-- **`publicar X.Y.Z --notas "..."`** exige a árvore exatamente como o `preparar` deixou (só os 5 arquivos modificados e os três arquivos da release presentes) e **não empacota de novo**. Roda a conferência com o pacote, faz commit, tag, `git push origin main vX.Y.Z` e `gh release create` com os três arquivos. Depois confere pelo publicado, baixando pelo login do `gh` (o repositório é privado, então não existe download anônimo): baixa o tarball da tag (`gh release download vX.Y.Z --archive tar.gz`) e roda a conferência nele; confirma com `gh release view` que a última release é a tag recém-criada e baixa dela os três arquivos (`gh release download --pattern`, sem tag, que é o que o instalador usa); confere que o `.mcpb` bate com o `.sha256` e que o `.skill` é igual à `skill/` do tarball. Se algo falhar, sai com erro dizendo que a versão publicada está com defeito. `--simular` faz todas as checagens e só imprime os comandos de git e gh.
+- **`preparar X.Y.Z`** exige `main` limpa e igual a `origin/main`, versão maior que a atual e tag livre (aqui e no remoto). Troca a versão nos 8 arquivos de `ARQUIVOS_DA_VERSAO` (`mcp/package.json`, `mcp/package-lock.json`, `mcp/mcpb/manifest.json`, `mcp/src/versao.ts`, `mcp/test/manifest.test.ts` e os três do Worker: `webhook-fila/package.json`, `webhook-fila/package-lock.json`, `webhook-fila/src/versao.ts`), roda `npm run check`, gera os quatro arquivos da release uma única vez (`npm run pacote-da-release`: `npm run pack` e depois o `.sha256`, o `.skill`, o `instagram-plugin.zip` e o `.claude-plugin/marketplace.json` da raiz) e roda a conferência com o pacote. Não faz commit. Se algo falhar, diz o quê e como desfazer (`git checkout -- .`). Revise o `git diff` depois.
+- **`publicar X.Y.Z --notas "..."`** exige a árvore exatamente como o `preparar` deixou (só esses arquivos modificados, o marketplace.json e os quatro arquivos da release presentes) e **não empacota de novo**. Roda a conferência com o pacote, faz commit e tag, envia a tag, roda `gh release create` com os quatro arquivos e só então envia a `main` (assim o marketplace nunca aponta para um zip que ainda não existe). Depois confere pelo publicado, baixando pelo `gh`: baixa o tarball da tag (`gh release download vX.Y.Z --archive tar.gz`) e roda a conferência nele; confirma com `gh release view` que a última release é a tag recém-criada e baixa dela os arquivos (`gh release download --pattern`, sem tag, que é o que o instalador usa); confere que o `.mcpb` bate com o `.sha256` e que o `.skill` é igual à `skill/` do tarball. Se algo falhar, sai com erro dizendo que a versão publicada está com defeito. `--simular` faz todas as checagens e só imprime os comandos de git e gh.
 - **`conferir-publicado X.Y.Z`** roda só essa conferência final, contra o que está no GitHub. O `publicar` já espera até 5 minutos a última release ser a tag nova; se mesmo assim acusar atraso, rode esta fase de novo antes de concluir que a versão saiu com defeito. Sem o `gh` logado ela falha pedindo `gh auth login`, e não acusa defeito na versão.
 
-Para gerar os três arquivos sem lançar: `npm run pacote-da-release` (ficam em `mcp/`, ignorados pelo git).
+Para gerar os quatro arquivos sem lançar: `npm run pacote-da-release` (ficam em `mcp/`, ignorados pelo git).
 
 A conferência também roda sozinha: `npm run conferir-lancamento` (opções `--raiz <pasta>` e `--exigir-pacote`). Ela confere versão única nos arquivos do pacote, INSTALL e README sem versão e baixando de `releases/latest/download` (ou da `main`), skill `instagram-app-meta` (sem ManyCraft), etapas da skill, contagem de etapas igual em todo lugar e o pacote da release (SHA-256 do `.mcpb`, versão do `manifest.json` de dentro e o `.skill` com os mesmos arquivos e conteúdos de `skill/`). Rode depois de mexer na skill, no INSTALL ou no README.
 

@@ -1,38 +1,30 @@
-# Etapa 9: instalar a extensão do Instagram e testar
+# Etapa 9: guardar o token e testar
 
-A extensão do Instagram é a ponte que deixa o Claude ler e operar a conta. Ela se instala no **Claude Desktop**. No chat e na aba Code ela **lê**; publicar, responder e apagar só funcionam na **aba Code**, com o formulário do app (passo 9e). O token é colado num campo seguro da tela da extensão, e o Claude Desktop o guarda no cofre do computador. Daqui em diante não tem terminal nem arquivo de configuração no caminho.
+O **plugin** `instagram` do Claude Code é a ponte que deixa o Claude ler e operar a conta. Ele funciona na **aba Code** do Claude Desktop e no Claude Code do terminal, e é lá que publicar, responder e apagar acontecem, depois do sim do aluno num formulário do app. O token é colado numa **página de contas** que o Claude abre no navegador dele, e fica no cofre do computador. Daqui em diante não tem arquivo de configuração no caminho.
 
-## 9a. Conseguir a extensão
+## 9a. Conferir que o plugin está ligado
 
-Se o aluno instalou pelo prompt do README, o arquivo já está em `~/Downloads/instagram-mcp.mcpb`. Confira com `ls ~/Downloads/instagram-mcp.mcpb`.
+1. Veja se as ferramentas do Instagram aparecem nesta sessão como `plugin:instagram:instagram` (por exemplo, `ig_estado_do_token`). Se aparecem, pule para o 9b.
+2. Se não aparecem, o aluno pode estar com a skill avulsa, sem o plugin. Rode `claude plugin list` no Terminal. Se `instagram@instagram-claude` não estiver lá, instale (o plugin precisa do **Node 22 ou mais novo**: confira com `node --version`; se faltar, o aluno instala em https://nodejs.org):
+   ```bash
+   claude plugin marketplace add thaleslaray/instagram-claude
+   claude plugin install instagram@instagram-claude
+   ```
+   Sem o comando `claude` no Terminal, o aluno digita os mesmos dois comandos na aba Code, com `/` na frente: `/plugin marketplace add thaleslaray/instagram-claude` e `/plugin install instagram@instagram-claude`.
+3. **Atualização automática:** peça ao aluno para digitar `/plugin`, ir na aba **Marketplaces**, escolher `instagram-claude` e ligar a atualização automática. Num marketplace que não é da Anthropic ela começa desligada.
+4. **Cópias antigas:** `claude mcp list` não pode mostrar um servidor chamado só `instagram` (sem `plugin:` na frente): é a cópia manual antiga, ligada com `claude mcp add-json`. Com o sim do aluno, rode `claude mcp remove instagram -s user`. Se existir a pasta `~/.claude/skills/instagram-app-meta`, é a skill avulsa: com o sim dele, mova para fora de `~/.claude/skills` (`mkdir -p ~/.claude/backups-de-skills && mv ~/.claude/skills/instagram-app-meta ~/.claude/backups-de-skills/`), senão a skill aparece duas vezes.
+5. Peça ao aluno para digitar `/reload-plugins` (ou abrir uma sessão nova) e para voltar a esta etapa com `/instagram:instagram-app-meta`.
 
-Se não estiver lá, ele baixa o `instagram-mcp.mcpb` da última versão em https://github.com/thaleslaray/instagram-claude/releases/latest. Não use outro endereço de download.
+## 9b. Guardar o token pela página de contas
 
-## 9b. Instalar
-
-**A extensão já está instalada?** (Confira na página de Extensões, abaixo. No Mac também dá com `ls ~/Library/Application\ Support/Claude/Claude\ Extensions/ | grep instagram`; no Windows, a pasta é `Claude Extensions` dentro de `%APPDATA%\Claude`.) Duas saídas: só trocar o token (na página de Extensões, abrir Instagram e clicar em **Configurar**, colar o token novo e salvar) ou desinstalar e instalar do zero, como abaixo. A cópia da aba Code (passo 9e) aponta para a pasta da extensão e volta a funcionar sozinha quando a extensão é reinstalada: não precisa refazer o 9e.
-
-A página de Extensões fica em **Configurações › Aplicativo de desktop › Gerenciar** (ao lado de Extensões; no menu antigo, Configurações > Extensões).
-
-1. Instalar por um destes três jeitos (o terceiro é o mais seguro no Windows):
-   - dois cliques no arquivo `instagram-mcp.mcpb`;
-   - arrastar o arquivo para a página de Extensões;
-   - na página de Extensões, **Configurações avançadas** > seção Extension Developer > **Instalar extensão…** e escolher o arquivo.
-2. O Claude Desktop avisa que o pacote não tem assinatura. **Isso é esperado.** O aluno confirma a instalação.
-3. Na tela **"Configurar Instagram"**, preencher:
-   - **Token do Instagram (um ou mais)**: Cmd+V (o token que ele copiou na etapa 8 ainda está na área de transferência). No Windows, Ctrl+V. Se as contas estão em portfólios diferentes, um token para cada, separados por vírgula (ou um por linha). Um token só cobre todas as contas do mesmo portfólio.
-   - **IG ID da conta**: opcional. Preenchido, é a conta que aparece primeiro; as outras contas do token aparecem do mesmo jeito.
-   - **"Opcional (etapa 10): chave pública do Uploadcare"**: é **um** campo só. Deixar **em branco**. Ele só serve para publicar foto que está no computador (etapa 10, opcional).
-4. Salvar.
-5. **Feche o Claude Desktop por completo** (Cmd+Q) e abra de novo. Só fechar a janela não basta. Depois, use sempre uma **conversa nova**: conversa antiga continua com a versão velha da extensão (ou nem enxerga a extensão).
-
-**Atualizar a extensão:** abra o arquivo novo por cima, depois Cmd+Q e conversa nova, como acima. O número da versão aparece na página de Extensões, em Instagram. Se a tela de configuração vier com campos diferentes dos três acima, é a configuração de uma versão antiga: cancelar, desinstalar o Instagram na página de Extensões e abrir o arquivo de novo.
-
-**Nome repetido:** além do plugin da aba Code (passo 9e), que é de propósito, não pode existir outro servidor chamado `instagram` na mesma sessão (por exemplo, a cópia manual antiga ligada com `claude mcp add-json`, ou um servidor instalado à mão pelo professor). Com dois iguais, as ações podem ir para a cópia errada. Se o aluno nunca instalou nada do Instagram, isso não se aplica.
+1. O token da etapa 8 ainda está na área de transferência do aluno. Peça a ele para dizer: **"quero adicionar uma conta do Instagram"**.
+2. Chame `ig_gerenciar_contas`. Ela devolve o endereço de uma página que só existe neste computador. **Abra esse endereço no navegador do Claude**, ao lado da conversa, e passe ao aluno a frase que a ferramenta devolve. Onde não houver o navegador do Claude, mostre o endereço como link.
+3. Na página, o aluno cola o token (Cmd+V no Mac, Ctrl+V no Windows), confere as contas que ele traz e confirma. Se as contas estão em portfólios diferentes, ele repete com o token de cada portfólio. Um token só cobre todas as contas do mesmo portfólio.
+4. **Você nunca lê a página** (ela tem o campo do token) e nunca pede, lê nem repete o token. A página fecha sozinha em 10 minutos.
 
 ## 9c. Conferir a conta
 
-Peça ao aluno para abrir uma **conversa nova** (chat ou aba Code), depois do Cmd+Q do passo 9b, e dizer: "use ig_conta". Tem que voltar o @ da conta certa. Com mais de uma conta, o Claude pergunta de qual (o parâmetro `conta`: o @ ou o ID); peça "use ig_contas" para ver todas, com o token de cada uma.
+Peça: "use ig_contas". Tem que voltar o @ da conta certa (ou as contas, com o token de cada uma). Com mais de uma conta, o Claude passa a perguntar de qual conta é cada pedido.
 
 ## 9d. Teste de DM recebida
 
@@ -40,29 +32,24 @@ Peça ao aluno para abrir uma **conversa nova** (chat ou aba Code), depois do Cm
 2. Peça: "liste minhas conversas do Instagram". Esperado: a conversa nova com a mensagem.
 3. Se vier **lista vazia**: a mensagem caiu em **Solicitações** ou **Pedidos ocultos**, porque a conta não segue o outro perfil, e a API não lista a conversa enquanto ela está lá. O aluno abre o Direct da conta no celular, olha **Solicitações** e **Pedidos ocultos**, aceita o pedido e você pede a lista de novo. (Seguir o perfil de teste antes de ele mandar a mensagem também evita isso.)
 
-## 9e. Ligar a aba Code com o plugin (para publicar e responder)
+## 9e. Responder pelo Claude
 
-Só a **aba Code** abre o formulário em que o aluno confirma. A extensão que o Claude Desktop abre **não** recebe o formulário, então na conversa comum as ações de publicar, responder e apagar nem aparecem (o Claude só lê). A aba Code usa uma segunda cópia do mesmo programa, que chega como **plugin** do Claude Code (o plugin `instagram`, do marketplace público `instagram-claude`).
-
-1. Veja se o plugin já está instalado: peça ao aluno para digitar `/plugin` na aba Code e olhar a aba **Installed** (ou rode `claude plugin list` no Terminal). Se `instagram@instagram-claude` aparecer ligado, pule para o passo 3.
-2. **Se havia uma cópia manual antiga** (ligada com `claude mcp add-json`), tire-a antes, senão o Claude enxerga duas cópias com formulário. Veja com `claude mcp list`: um servidor chamado só `instagram` (sem `plugin:` na frente) é a cópia manual. Peça o sim do aluno e rode `claude mcp remove instagram -s user`. Depois, na aba Code, o aluno digita, **um comando de cada vez**:
-
-```
-/plugin marketplace add thaleslaray/instagram-claude
-/plugin install instagram@instagram-claude
-```
-
-   Em seguida, em `/plugin`, aba **Marketplaces**, `instagram-claude`, o aluno **liga a atualização automática** (sem ela o plugin só atualiza quando ele manda: `/plugin marketplace update instagram-claude`). O servidor do plugin aparece como `plugin:instagram:instagram`.
-3. O plugin não lê o campo da extensão, mas a extensão guarda o token e o IG ID para ele quando o Claude Desktop abre (no Mac, no Keychain; no Windows, num arquivo cifrado pelo Windows). Se o aluno já colou o token no campo da extensão (etapa 9a), **reinicie o Claude Desktop** (Cmd+Q no Mac, sair pela bandeja no Windows) e abra uma sessão nova na aba Code. `ig_estado_do_token` na conversa do Desktop mostra `keychain_sincronizado: true`. Sem a extensão, o aluno pode pedir "quero adicionar uma conta do Instagram": o Claude abre a página de contas e o aluno cola o token lá. O token **não** vai nas opções do plugin (elas só têm a chave pública do Uploadcare e o endereço do webhook, opcionais). Você nunca pede, lê nem repete o token.
-4. Abra uma **sessão nova** na aba Code. Se o Claude disser "Bloqueado" ao tentar publicar ou responder, a própria resposta traz os dois comandos do plugin.
-
-## 9f. Responder pelo Claude
-
-Peça: "responda a DM do @fulano com: Oi, funcionou!" (troque pelo @ do outro perfil). Na **aba Code**, abre o **formulário** do app: "Para: @fulano", o texto já preenchido num campo que **o aluno pode editar**, e o aluno aceita ou recusa. Na conversa comum não abre nada: a ação não aparece e o Claude diz que ela está na aba Code.
+Peça: "responda a DM do @fulano com: Oi, funcionou!" (troque pelo @ do outro perfil). Na **aba Code**, abre o **formulário** do app: "Para: @fulano", o texto já preenchido num campo que **o aluno pode editar**, e o aluno aceita ou recusa.
 
 O aluno **fica na conversa até o formulário aparecer e até o resultado voltar**, e aceita **uma vez**. Você nunca confirma por ele. A resposta chega no celular do outro perfil.
 
 A Meta só deixa responder depois da primeira mensagem da pessoa, e dentro de 24 horas dela. Para responder quem não é testador do app, faça a etapa 11 (opcional).
+
+## 9f. Opcional: a extensão para a conversa comum
+
+O plugin só existe na aba Code e no terminal. Se o aluno quer que o Claude também **leia** o Instagram na conversa comum do Claude Desktop, ele instala a extensão `.mcpb`. Na conversa comum ela lê e faz o que dá para desfazer, mas **não publica, não responde e não apaga**: as ações de confirmação nem aparecem lá (o Claude diz que elas estão na aba Code). Se o aluno não quer, pule.
+
+1. Se ele instalou pelo guia do README e pediu a extensão, o arquivo já está em `~/Downloads/instagram-mcp.mcpb`. Senão, ele baixa o `instagram-mcp.mcpb` da última versão em https://github.com/thaleslaray/instagram-claude/releases/latest. Não use outro endereço.
+2. Instalar: dois cliques no arquivo, ou arrastar o arquivo para a página de Extensões (**Configurações › Aplicativo de desktop › Gerenciar**, ao lado de Extensões; no menu antigo, Configurações > Extensões). No Windows, o jeito mais seguro é o menu: na página de Extensões, **Configurações avançadas** > seção Extension Developer > **Instalar extensão…**. O Claude Desktop avisa que o pacote não tem assinatura: **é esperado**, o aluno confirma.
+3. Na tela **"Configurar Instagram"**, o campo **Token do Instagram** é obrigatório: o aluno cola o mesmo token do 9b (se ele já não estiver mais na área de transferência, gera outro na etapa 8 e guarda de novo pela página de contas). Os outros campos ficam em branco. Salvar.
+4. **Feche o Claude Desktop por completo** (Cmd+Q) e abra de novo. Só fechar a janela não basta. Depois, use uma **conversa nova**.
+
+A extensão e o plugin usam o mesmo cofre do computador: o que um guarda, o outro lê.
 
 ## Como saber que deu certo
 
@@ -72,12 +59,14 @@ A resposta enviada pelo formulário chega no outro perfil, no celular.
 
 | O que aparece | O que fazer |
 |---|---|
+| As ferramentas do Instagram não aparecem na aba Code | O plugin não está ligado: refaça o 9a e digite `/reload-plugins` (ou abra uma sessão nova). |
+| O plugin aparece, mas o conector não sobe | Falta o Node 22 ou mais novo (`node --version`). O aluno instala em https://nodejs.org e abre uma sessão nova. |
+| "Token não cadastrado" | O token ainda não foi guardado: refaça o 9b. |
 | `(#10)` "Essa mensagem foi enviada fora do período permitido" (código 10, subcódigo 2534022) | Se a pessoa escreveu há mais de 24 horas, peça uma mensagem nova dela e tente de novo. Se a pessoa **não é testadora** do app, é a etapa 11 (assinatura do webhook e modo Live). Se o erro vem segundos depois da mensagem e a pessoa é testadora, é o bloqueio de conta descrito na etapa 0: teste com outra conta. |
 | A conversa não aparece na lista | Está em Solicitações ou Pedidos ocultos (passo 9d.3). |
-| O Claude diz "Bloqueado" ou não acha a ação de responder | Está na conversa comum, que só lê, ou o plugin `instagram` da aba Code não está instalado. Peça na aba Code e, se preciso, faça o passo 9e. |
-| Na aba Code, o plugin `instagram` aparece mas dá "Token não cadastrado" | O token ainda não foi guardado para ele: cole-o no campo da extensão e reinicie o Claude Desktop (passo 9e, item 3). |
-| Dois servidores `instagram` na mesma sessão | Veja "Nome repetido" no passo 9b. |
+| O Claude diz "Bloqueado" ou não acha a ação de responder | Está na conversa comum, que só lê. Peça na aba Code. |
+| Dois servidores `instagram` na mesma sessão, ou a skill aparece duas vezes | Tire a cópia manual antiga e a skill avulsa (9a, item 4). |
 | `(#10)` "account type is not business or creator" | A conta é pessoal. Converter para profissional nas configurações do Instagram. |
 | `(#200)` "owner has disabled access to Instagram Direct Messaging Outside of Instagram App" | Ligar **Permitir acesso às mensagens** (etapa 0, item 3). |
-| `(#10)` "App is missing the instagram_manage_messages permission" | A configuração do app está sem a permissão. Voltar à etapa 5 e gerar token novo na etapa 8; depois colar o token novo na tela de configuração da extensão. |
+| `(#10)` "App is missing the instagram_manage_messages permission" | A configuração do app está sem a permissão. Voltar à etapa 5, gerar token novo na etapa 8 e guardá-lo de novo pela página de contas (9b). |
 | Token inválido no "API integration helper" do painel | Ignorar o helper: ele só entende token de outro tipo de login. Use a conferência da etapa 8b ou peça "use ig_estado_do_token". |

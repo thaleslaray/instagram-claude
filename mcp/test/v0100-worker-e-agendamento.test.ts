@@ -699,11 +699,11 @@ describe("0.10.0 C2: agendamento de posts", () => {
       await ligarContas({ [T1]: { contas: [LOJA] } });
       const c = await cliente();
       m.ctx.webhook = { resolver: async () => ({ estado: "incompleto", falta: "endereco" }) as Webhook, fetch: m.ctx.webhook!.fetch! };
-      assert.match(textoDe(await chamar(c, "ig_agendar", POST())), /Falta o endereço do Worker nas configurações da extensão\. A skill instagram-app-meta/);
+      assert.match(textoDe(await chamar(c, "ig_agendar", POST())), /Falta o endereço do Worker nas configurações da extensão \(ou nas opções do plugin instagram\)\. A skill instagram-app-meta/);
       m.ctx.webhook = { resolver: async () => ({ estado: "incompleto", falta: "token" }) as Webhook, fetch: m.ctx.webhook!.fetch! };
       assert.match(textoDe(await chamar(c, "ig_agendar", POST())), /Falta o token do Worker nas configurações da extensão/);
       ligarWorker({ admin: undefined });
-      assert.match(textoDe(await chamar(c, "ig_agendar", POST())), /Falta a senha de administração do Worker nas configurações da extensão\. A skill instagram-app-meta.*Nada foi agendado\./);
+      assert.match(textoDe(await chamar(c, "ig_agendar", POST())), /Falta a senha de administração do Worker nas configurações da extensão \(ou nas opções do plugin instagram\)\. A skill instagram-app-meta.*Nada foi agendado\./);
       assert.match(textoDe(await chamar(c, "ig_cancelar_agendado", { id: "abc" })), /Falta a senha de administração do Worker/);
       // ler a lista não pede a senha de administração quando o Worker também não a tem
       ligarWorker({ admin: undefined }, { ADMIN_SECRET: undefined });

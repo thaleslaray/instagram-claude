@@ -173,12 +173,12 @@ export async function resolverWebhook(deps: DependenciasDoWebhook): Promise<Webh
 export const PASSO_DA_SKILL = 'A skill instagram-app-meta ensina a ligar o Worker em poucos passos (peça: "ligar o Worker").';
 
 /** Falta a senha de administração do Worker: a mesma frase em todas as ferramentas que escrevem nele (cada uma acrescenta o seu "Nada foi ..."). */
-export const FRASE_SEM_SENHA_DE_ADMIN = `Falta a senha de administração do Worker nas configurações da extensão. ${PASSO_DA_SKILL}`;
+export const FRASE_SEM_SENHA_DE_ADMIN = `Falta a senha de administração do Worker nas configurações da extensão (ou nas opções do plugin instagram). ${PASSO_DA_SKILL}`;
 
 /** O Worker recusou o token (401). Sem nome de variável: cada chamador acrescenta o seu "Nada foi ...". */
-export const FRASE_WORKER_RECUSOU_O_TOKEN = `O Worker recusou o token. Confira se o token do Worker nas configurações da extensão é o mesmo que o Worker guarda. ${PASSO_DA_SKILL}`;
+export const FRASE_WORKER_RECUSOU_O_TOKEN = `O Worker recusou o token. Confira se o token do Worker nas configurações da extensão (ou nas opções do plugin instagram) é o mesmo que o Worker guarda. ${PASSO_DA_SKILL}`;
 /** O Worker recusou a assinatura da senha de administração (401). Não repete o que o Worker disse: ele cita nome de variável. */
-export const FRASE_WORKER_RECUSOU_A_SENHA = "O Worker recusou a senha de administração. Confira se a senha de administração do Worker nas configurações da extensão é a mesma que o Worker guarda e se o relógio do computador está certo.";
+export const FRASE_WORKER_RECUSOU_A_SENHA = "O Worker recusou a senha de administração. Confira se a senha de administração do Worker nas configurações da extensão (ou nas opções do plugin instagram) é a mesma que o Worker guarda e se o relógio do computador está certo.";
 /** O Worker ainda não tem o token (503). */
 export const FRASE_WORKER_SEM_TOKEN = `O Worker ainda não tem o token. ${PASSO_DA_SKILL}`;
 /** O Worker ainda não tem a senha de administração (503). */
@@ -190,7 +190,7 @@ export const FRASE_WORKER_SEM_SENHA = `O Worker ainda não tem a senha de admini
  */
 export function fraseDeConfiguracaoDoWebhook(estado: Exclude<Webhook, { estado: "ok" }>, _extensao?: boolean): string {
   if (estado.estado === "invalido") return `${estado.motivo} ${PASSO_DA_SKILL}`;
-  if (estado.estado === "incompleto") return `Falta ${estado.falta === "endereco" ? "o endereço" : "o token"} do Worker nas configurações da extensão. ${PASSO_DA_SKILL}`;
+  if (estado.estado === "incompleto") return `Falta ${estado.falta === "endereco" ? "o endereço" : "o token"} do Worker nas configurações da extensão (ou nas opções do plugin instagram). ${PASSO_DA_SKILL}`;
   return `O Worker ainda não está ligado. ${PASSO_DA_SKILL}`;
 }
 

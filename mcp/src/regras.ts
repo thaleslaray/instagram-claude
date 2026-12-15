@@ -715,7 +715,7 @@ export async function resolverContasDaRegra(ctx: Contexto, pedidas?: readonly st
   const todas = ctx.contas.contas;
   if (pedidas === undefined || pedidas.length === 0) {
     if (todas.length === 1) return [todas[0]!];
-    if (todas.length === 0) throw new Error("Nenhuma conta do Instagram está disponível agora. Confira o token no campo da extensão e reinicie o Claude Desktop. Nada foi alterado.");
+    if (todas.length === 0) throw new Error("Nenhuma conta do Instagram está disponível agora. Confira o token na página de contas (diga \"quero adicionar uma conta do Instagram\") ou no campo da extensão. Nada foi alterado.");
     throw new Error(`Há ${todas.length} contas conectadas: ${listaDeContas(todas)}. Diga para quais contas é a regra no parâmetro \`contas\` (o @, o ID ou o nome do cliente). Nada foi alterado.`);
   }
   const achadas: ContaDoRegistro[] = [];

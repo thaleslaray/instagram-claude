@@ -549,7 +549,7 @@ describe("0.12.0: as ferramentas das regras (Worker de verdade em memória)", ()
         const r = await chamar(c, n, args);
         assert.equal(r.isError, true, `${n} ${JSON.stringify(args)}`);
         assert.equal(r.resultType, undefined, `${n}: sem formulário`);
-        assert.match(textoDe(r), /Falta a senha de administração do Worker nas configurações da extensão\. A skill instagram-app-meta.*Nada foi alterado/s, n);
+        assert.match(textoDe(r), /Falta a senha de administração do Worker nas configurações da extensão \(ou nas opções do plugin instagram\)\. A skill instagram-app-meta.*Nada foi alterado/s, n);
       }
       assert.deepEqual(escritasAoWorker(), []);
       assert.equal(w.chamadasAoWorker.length, 0, "nem leitura antes de recusar");
