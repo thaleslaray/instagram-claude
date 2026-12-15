@@ -25,7 +25,8 @@ export const CAMPOS_MIDIA = [
   "thumbnail_url",
   "media_url",
 ] as const;
-export const CAMPOS_STORY = ["id", "media_type", "permalink", "timestamp"] as const;
+// 20/out/2026: a legenda (`caption`) enviada ao criar o story passa a aparecer no story publicado; a leitura traz uma legenda por story.
+export const CAMPOS_STORY = ["id", "media_type", "permalink", "timestamp", "caption"] as const;
 export const CAMPOS_MARCACAO = ["id", "caption", "media_type", "permalink", "timestamp", "username"] as const;
 
 const LIMITE_PADRAO = 25;
@@ -42,10 +43,31 @@ export const MidiaSchema = z.object({
   comments_count: z.number().int().optional().describe("Comentários"),
   is_comment_enabled: z.boolean().optional().describe("false quando os comentários estão desligados"),
   thumbnail_url: z.string().optional().describe("Miniatura do vídeo (URL temporária da CDN da Meta)"),
-  media_url: z.string().optional().describe("URL da imagem ou vídeo (temporária, da CDN da Meta)"),
+  media_url: z
+    .string()
+    .optional()
+    .describe("URL da imagem ou vídeo (temporária, da CDN da Meta). Pode faltar: a Meta tira em vídeo com áudio protegido por direitos autorais e em reel com download desligado. Sem ela, use `permalink` ou `thumbnail_url`"),
 });
 
-const StorySchema = MidiaSchema.pick({ id: true, media_type: true, permalink: true, timestamp: true });
+const StorySchema = MidiaSchema.pick({ id: true, media_type: true, permalink: true, timestamp: true, caption: true });
+
+/** Tira os campos `null` de um item da Graph: campo que a Meta não devolve é campo que não existe, nunca um erro. */
+const semNulos = <T>(item: T): T => (typeof item === "object" && item !== null && !Array.isArray(item) ? (Object.fromEntries(Object.entries(item).filter(([, v]) => v !== null)) as T) : item);
+
+/**
+ * Vídeo ou reel que veio sem `media_url`: a Meta tira o endereço em vídeo com áudio protegido por direitos autorais e em reel com
+ * download desligado (leitura de mídia de terceiros), e responde 200 mesmo assim. Não é erro: o aviso manda usar o link ou a miniatura.
+ */
+export function avisoDeMediaUrl(itens: ReadonlyArray<{ media_type?: string | undefined; media_product_type?: string | undefined; media_url?: string | undefined }>): string | undefined {
+  const sem = itens.filter((i) => (i.media_type === "VIDEO" || i.media_product_type === "REELS") && (i.media_url === undefined || i.media_url === ""));
+  if (sem.length === 0) return undefined;
+  return `${sem.length === 1 ? "1 vídeo veio" : `${sem.length} vídeos vieram`} sem \`media_url\`: a Meta tira o endereço do vídeo com áudio protegido por direitos autorais e do reel com download desligado. Não é erro: use o \`permalink\` ou a \`thumbnail_url\`.`;
+}
+
+const juntarAvisos = (...avisos: Array<string | undefined>): string | undefined => {
+  const lista = avisos.filter((a): a is string => a !== undefined && a !== "");
+  return lista.length > 0 ? lista.join(" ") : undefined;
+};
 
 const MarcacaoSchema = z.object({
   id: z.string(),
@@ -114,6 +136,7 @@ export function registrarMidias(server: McpServer, _base: Contexto): void {
       title: "Listar publicações",
       description:
         "Lista as publicações da conta (feed, reels e carrosséis), da mais nova para a mais antiga, com legenda, link, data, curtidas e comentários. " +
+        "`media_url` pode faltar em vídeo com áudio protegido e em reel com download desligado (a Meta responde sem o campo): use o `permalink` ou a `thumbnail_url`. " +
         "Filtre por período com `desde` e `ate` (data ISO, como 2026-01-01). Para a próxima página, passe o `proximo` recebido em `depois`. " +
         "Não traz stories (use ig_listar_stories) e só alcança as 10 mil publicações mais recentes. " +
         'Exemplos: "quais foram meus últimos posts?", "o que postei em janeiro?".',
@@ -129,7 +152,10 @@ export function registrarMidias(server: McpServer, _base: Contexto): void {
       const until = ate !== undefined ? paraTimestamp(ate, true) : undefined;
       if (since !== undefined && until !== undefined && since > until) throw new Error("`desde` vem depois de `ate`: inverta as datas.");
       const b = buscadorComReserva<Record<string, unknown>>(ctx, `${ctx.config.contaId}/media`, CAMPOS_MIDIA, { since, until }, depois ?? null, mcp.mcpReq.signal);
-      const r = await paginaNoTeto(limite, b.buscar, (p) => semVazios({ itens: z.array(MidiaSchema).parse(p.itens), quantidade: p.itens.length, proximo: p.proximo ?? undefined, aviso: b.aviso() }));
+      const r = await paginaNoTeto(limite, b.buscar, (p) => {
+        const itens = z.array(MidiaSchema).parse(p.itens.map(semNulos));
+        return semVazios({ itens, quantidade: p.itens.length, proximo: p.proximo ?? undefined, aviso: juntarAvisos(b.aviso(), avisoDeMediaUrl(itens)) });
+      });
       return respostaJson({ ...r.dados, ...(r.reduzida ? { reduzida: true } : {}) });
     },
   );
@@ -140,7 +166,8 @@ export function registrarMidias(server: McpServer, _base: Contexto): void {
     {
       title: "Ver uma publicação",
       description:
-        "Mostra os detalhes de UMA publicação da conta pelo ID (legenda, link, data, curtidas, comentários, se os comentários estão ligados). " +
+        "Mostra os detalhes de UMA publicação da conta pelo ID (legenda, link, data, curtidas, comentários, se os comentários estão ligados). Serve também para um story: traz a legenda, quando há. " +
+        "`media_url` pode faltar em vídeo com áudio protegido e em reel com download desligado: use o `permalink` ou a `thumbnail_url`. " +
         "Só vale para publicações da própria conta; mídia vista pelo perfil público de outra conta não abre aqui. " +
         'Exemplos: "me mostra o post 1789…", "esse post aceita comentários?".',
       inputSchema: z.strictObject({ midia_id: z.string().regex(/^\d{1,30}$/, "o ID da mídia só tem números").describe("ID da mídia") }),
@@ -148,7 +175,8 @@ export function registrarMidias(server: McpServer, _base: Contexto): void {
     },
     async ({ midia_id }, mcp, ctx) => {
       const { dados, aviso } = await ctx.graph.getComReserva<Record<string, unknown>>(midia_id, CAMPOS_MIDIA, {}, { signal: mcp.mcpReq.signal });
-      return respostaJson(semVazios(MidiaSchema.extend({ aviso: z.string().optional() }).parse({ ...dados, aviso: aviso ?? undefined })));
+      const midia = MidiaSchema.parse(semNulos(dados));
+      return respostaJson(semVazios(MidiaSchema.extend({ aviso: z.string().optional() }).parse({ ...midia, aviso: juntarAvisos(aviso ?? undefined, avisoDeMediaUrl([midia])) })));
     },
   );
 
@@ -158,15 +186,15 @@ export function registrarMidias(server: McpServer, _base: Contexto): void {
     {
       title: "Stories no ar",
       description:
-        "Lista os stories da conta que ainda estão no ar (as últimas 24 h). Volta lista vazia quando não há nenhum. " +
+        "Lista os stories da conta que ainda estão no ar (as últimas 24 h), com a legenda (`caption`) de cada um quando há (a legenda enviada ao publicar passou a aparecer no story em 20/10/2026). Volta lista vazia quando não há nenhum. " +
         'Exemplos: "tenho story no ar?", "quais stories postei hoje?".',
       inputSchema: z.strictObject({}),
       outputSchema: listaDe(StorySchema),
     },
     async (_args, mcp, ctx) => {
-      const r = await ctx.graph.get<{ data?: Array<Record<string, unknown>> }>(`${ctx.config.contaId}/stories`, { fields: CAMPOS_STORY.join(",") }, { signal: mcp.mcpReq.signal });
-      const itens = z.array(StorySchema).parse(Array.isArray(r.data) ? r.data : []);
-      return respostaJson({ itens, quantidade: itens.length });
+      const { dados: r, aviso } = await ctx.graph.getComReserva<{ data?: Array<Record<string, unknown>> }>(`${ctx.config.contaId}/stories`, CAMPOS_STORY, {}, { signal: mcp.mcpReq.signal });
+      const itens = z.array(StorySchema).parse((Array.isArray(r.data) ? r.data : []).map(semNulos));
+      return respostaJson(semVazios({ itens, quantidade: itens.length, aviso: aviso ?? undefined }));
     },
   );
 

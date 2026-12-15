@@ -356,8 +356,8 @@ export function gravarCursorDaConta(caminho: string, url: string, conta: string,
 // ---------------------------------------------------------------------------------------------
 // Cliente: puxa os eventos do Worker
 
-export type TipoDeEventoRecebido = "postback" | "quick_reply" | "mensagem" | "referral" | "comentario" | "outro";
-const TIPOS = new Set<string>(["postback", "quick_reply", "mensagem", "referral", "comentario", "outro"]);
+export type TipoDeEventoRecebido = "postback" | "quick_reply" | "mensagem" | "referral" | "comentario" | "aviso_do_assistente" | "outro";
+const TIPOS = new Set<string>(["postback", "quick_reply", "mensagem", "referral", "comentario", "aviso_do_assistente", "outro"]);
 
 export interface EventoRecebido {
   id: number;

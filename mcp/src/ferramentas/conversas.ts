@@ -23,7 +23,7 @@ export const CAMPOS_PERFIL_CONTATO = "name,username,profile_pic,follower_count,i
 
 const ParticipanteSchema = z.object({ id: z.string(), username: z.string().optional() });
 const JanelaSchema = z.object({
-  aberta: z.boolean().describe("true se ainda dá para responder (a pessoa escreveu há menos de 24 h)"),
+  aberta: z.boolean().describe("true se ainda dá para responder (a pessoa escreveu há menos de 24 h). Quem veio de anúncio Click-to-Direct pode ter até 7 dias, mas a API de conversas não diz isso: o Worker já cobre esse caso nas respostas automáticas"),
   ate: z.string().nullable().describe("Até quando dá para responder (ISO UTC); null se a pessoa nunca escreveu"),
 });
 

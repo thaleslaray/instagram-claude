@@ -476,6 +476,7 @@ const corte = (t: string, max: number): string => (letras(t) > max ? `${[...t].s
 
 /** Por que uma regra que casou não respondeu (o `codigo` de um disparo `pulado`). */
 const MOTIVOS_DO_PULO: Readonly<Record<string, string>> = {
+  assistente_da_meta: "atendimento do assistente da Meta",
   ja_respondido: "já respondido",
   limite_da_regra: "limite por hora da regra",
   limite_da_conta: "limite por hora da conta",
@@ -493,8 +494,25 @@ export function fraseDoCodigo(codigo: string): string {
   if (codigo === "rede") return "falha de rede";
   if (codigo === "tempo") return "a Meta demorou demais";
   if (codigo === "190") return "o token da conta venceu";
+  // 100/2534037: a conversa é do assistente de IA da Meta (Meta Business Agent) e o envio veio sem etiqueta.
+  if (codigo === "100/2534037" || codigo === "2534037") return "a conta usa o assistente de IA da Meta, que bloqueia respostas de outros apps nesta conversa";
   if (codigo.startsWith("http_")) return `a Meta respondeu ${codigo.slice(5)}`;
   return `a Meta recusou (código ${codigo})`;
+}
+
+/** O último problema do Worker (`sem_token`, `erro_da_meta:100/2534037`, `erro_da_meta:privado:190,publico:rede`) em uma frase. */
+export function fraseDoProblema(motivo: string): string {
+  if (motivo === "sem_token") return fraseDoCodigo(motivo);
+  if (!motivo.startsWith("erro_da_meta:")) return motivo;
+  return motivo
+    .slice("erro_da_meta:".length)
+    .split(",")
+    .filter((x) => x !== "")
+    .map((x) => {
+      const m = /^(privado|publico):(.*)$/.exec(x);
+      return m ? `erro ${m[1] === "privado" ? "no privado" : "em público"}: ${fraseDoCodigo(m[2]!)}` : `erro: ${fraseDoCodigo(x)}`;
+    })
+    .join("; ");
 }
 
 export interface DisparoDoWorker {

@@ -83,6 +83,23 @@ function quando(timestamp: number): string | null {
 
 const semNulos = <T extends Record<string, unknown>>(o: T): Partial<T> => Object.fromEntries(Object.entries(o).filter(([, v]) => v !== null && v !== undefined)) as Partial<T>;
 
+/** Os motivos de passagem de conversa do assistente de IA da Meta (`message.handoff_reason`); valor novo da Meta cai no último. */
+const MOTIVOS_DA_PASSAGEM: Readonly<Record<string, string>> = {
+  purchase_intent: "a pessoa quer comprar",
+  payment_received: "a pessoa pagou",
+  human_requested: "a pessoa pediu para falar com uma pessoa",
+  other: "outro motivo",
+};
+
+/** O aviso do assistente da Meta em uma frase. O motivo vem da Meta (não de terceiros), mas valor desconhecido vai só em `conteudo_de_terceiros`. */
+export function fraseDoAviso(motivo: string | null): string {
+  const base = "O assistente de IA da Meta passou esta conversa";
+  const aviso = "Não é mensagem da pessoa e nenhuma regra respondeu; não responda por aqui enquanto o assistente estiver com a conversa.";
+  if (motivo === null) return `${base}. ${aviso}`;
+  const frase = MOTIVOS_DA_PASSAGEM[motivo];
+  return frase !== undefined ? `${base} (${frase}). ${aviso}` : `${base}, por um motivo que o conector ainda não conhece (veja o código em conteudo_de_terceiros.titulo). ${aviso}`;
+}
+
 function montarEvento(e: EventoRecebido, pessoas: Map<string, PerfilConhecido>, conta?: { conta: string; cliente?: string }) {
   const p = pessoas.get(e.sender_id);
   const arroba = p?.username ?? e.comentario?.usuario ?? null;
@@ -97,6 +114,8 @@ function montarEvento(e: EventoRecebido, pessoas: Map<string, PerfilConhecido>, 
     ...(hora ? { quando: hora } : {}),
     // Comentário: o id (para responder), o post e se é resposta a outro comentário. O texto vem em `conteudo_de_terceiros`.
     ...(e.comentario ? { comentario: { id: e.comentario.id, ...(e.comentario.midia_id ? { post_id: e.comentario.midia_id } : {}), ...(e.comentario.parent_id ? { resposta_ao_comentario: e.comentario.parent_id } : {}) } } : {}),
+    // O aviso do assistente da Meta, em português (o código e o texto do aviso vão em `conteudo_de_terceiros`).
+    ...(e.tipo === "aviso_do_assistente" ? { aviso: fraseDoAviso(e.titulo) } : {}),
     // 0.12.0: o que as regras do webhook fizeram com o evento (ids e marcas nossos, não texto de terceiros).
     ...(e.respondido_por_regra ? { respondido_por_regra: e.respondido_por_regra } : {}),
     ...(e.para_o_claude ? { para_o_claude: true as const } : {}),
@@ -110,7 +129,8 @@ const EventoSchema = z.object({
   id: z.number().int().describe("Número do evento na fila do Worker (cresce sempre)"),
   conta: z.string().optional().describe("Só com várias contas: a conta (@) em que o evento chegou. Responda por ela"),
   cliente: z.string().optional().describe("Só com várias contas e quando a conta tem nome de cliente"),
-  tipo: z.enum(["postback", "quick_reply", "mensagem", "referral", "comentario", "outro"]),
+  tipo: z.enum(["postback", "quick_reply", "mensagem", "referral", "comentario", "aviso_do_assistente", "outro"]),
+  aviso: z.string().optional().describe("Só em `aviso_do_assistente`: o que o aviso quer dizer, em português"),
   quem: z.object({ id: z.string(), username: z.string().optional() }).describe("Quem tocou ou escreveu: o IGSID e, se o servidor já conhece o perfil, o @"),
   quando: z.string().optional().describe("Quando aconteceu (ISO UTC)"),
   comentario: z
@@ -148,6 +168,7 @@ export function registrarEventos(server: McpServer, _base: Contexto): void {
       title: "Eventos recebidos por webhook",
       description:
         "Lê os eventos que só chegam por webhook e que a API de leitura não mostra: o toque em ice breaker e em item do menu (`postback`, com `titulo` e `payload`), o toque em resposta rápida (`quick_reply`, com o `payload` e o texto), a entrada por link ig.me ou por anúncio (`referral`), as mensagens novas (`mensagem`) e os comentários nos posts e reels (`comentario`, só com o campo `comments` assinado no webhook: traz o id do comentário, o post e o @ de quem comentou). " +
+        "Quando a conta usa o assistente de IA da Meta (Meta Business Agent), chega também o `aviso_do_assistente`: a Meta avisa que o assistente passou a conversa (com um campo `aviso` em português; o código do motivo e o texto do aviso vêm em `conteudo_de_terceiros`). Não é mensagem da pessoa, nenhuma regra responde a ele e não é para responder por causa dele. " +
         "Busca no Worker do webhook com fila (pasta `webhook-fila/` do repositório) o que chegou desde a última leitura e, por padrão, marca como lido: a chamada seguinte traz só o que for novo. O cursor fica num arquivo do computador do dono (um por conta, quando há várias), e a fila guarda 7 dias. " +
         "Com várias contas, `conta` (o @, o ID ou o nome do cliente) lê só os eventos dela; SEM `conta` traz os de todas as contas, cada evento com a `conta` (@) e o `cliente`: responda sempre pela conta do evento. " +
         "`desde_o_inicio: true` ignora o cursor e lê desde o começo da fila (sem fazer o cursor voltar). `marcar_como_lidos: false` só espia. `limite` vai de 1 a 100 (padrão 50); se `tem_mais` vier true, chame de novo. " +

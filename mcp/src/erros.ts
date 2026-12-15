@@ -65,6 +65,9 @@ const LIMITE_DE_CHAMADAS = new Set([4, 17, 32, 613]);
  */
 const SUBCODES_DE_JANELA = new Set([2534022, 2018278]);
 
+/** Subcódigo do erro 100 quando a conversa é do assistente de IA da Meta (Meta Business Agent) e o envio veio sem etiqueta. */
+export const SUBCODE_ASSISTENTE_DA_META = 2534037;
+
 export const FRASES = {
   token:
     "Token inválido ou revogado (190): gere outro no painel da Meta (usuário do sistema do login unificado) e cole-o no campo da extensão Instagram no Claude Desktop, depois reinicie o Claude Desktop (sem a extensão, só no Mac: `npm run guardar-token` no terminal).",
@@ -84,6 +87,8 @@ export const FRASES = {
     "Os comentários deste post estão desligados (a Meta responde \"Media ID is not found\", que engana). Ligue os comentários ou confira o ID da mídia.",
   foraDaJanela:
     "Fora da janela (provável): a Meta só deixa responder até 24 h depois da última mensagem da pessoa. O código dessa recusa ainda não foi confirmado; confira o detalhe original abaixo.",
+  assistenteDaMeta:
+    "A conta usa o assistente de IA da Meta, que bloqueia respostas de outros apps nesta conversa (100/2534037). Espere o assistente passar a conversa antes de responder por aqui.",
   privadoRepetido:
     "Esse comentário já recebeu uma resposta no privado: a Meta só permite uma por comentário.",
   foraDoAr: "A Meta está fora do ar ou instável agora. Tente de novo em alguns minutos.",
@@ -103,6 +108,8 @@ function fraseParaCodigo10(mensagem: string): string {
 
 /** Escolhe a frase em português pelo par code/subcode. */
 export function frasePara(code: number | null, subcode: number | null, mensagem: string, status: number): string {
+  // Conta com o Meta Business Agent: o envio sem etiqueta numa conversa que é dele falha com 100/2534037 (doc de roteamento de conversas).
+  if (code === 100 && subcode === SUBCODE_ASSISTENTE_DA_META) return FRASES.assistenteDaMeta;
   if (code === 190) return ehExtensao() ? FRASE_TOKEN_NA_EXTENSAO : FRASES.token;
   if (code === 9 || subcode === 2207042) return FRASES.limitePublicacao;
   if (code !== null && LIMITE_DE_CHAMADAS.has(code)) return FRASES.limiteChamadas;

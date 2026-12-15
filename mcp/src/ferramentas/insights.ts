@@ -29,19 +29,30 @@ export const METRICAS_CONTA = {
   accounts_engaged: { tipos: TOTAL, detalhes: [] },
   replies: { tipos: TOTAL, detalhes: [] },
   reposts: { tipos: TOTAL, detalhes: [] },
-  total_interactions: { tipos: TOTAL, detalhes: POR_PRODUTO },
+  total_interactions: { tipos: TOTAL, detalhes: [...POR_PRODUTO, "follow_type"] },
   likes: { tipos: TOTAL, detalhes: POR_PRODUTO },
   comments: { tipos: TOTAL, detalhes: POR_PRODUTO },
   shares: { tipos: TOTAL, detalhes: POR_PRODUTO },
   saves: { tipos: TOTAL, detalhes: POR_PRODUTO },
   follows_and_unfollows: { tipos: TOTAL, detalhes: ["follow_type"] },
   profile_links_taps: { tipos: TOTAL, detalhes: ["contact_button_type"] },
+  // 14/dez/2026 (doc: Instagram Account Insights). Nenhuma tem detalhamento. Não existem no login do Instagram; este conector usa o unificado.
+  viewers: { tipos: ["time_series", "total_value"], detalhes: [] },
+  total_views: { tipos: TOTAL, detalhes: [] },
+  active_follower_count: { tipos: ["time_series", "total_value"], detalhes: [] },
 } as const satisfies Record<string, RegraMetricaConta>;
 
 /** Demografia: `period=lifetime` com janela (`timeframe` na Graph). Só 45 itens e exige 100 seguidores/engajamentos. */
 export const METRICAS_DEMOGRAFIA = ["follower_demographics", "engaged_audience_demographics"] as const;
 export const DETALHES_DEMOGRAFIA = ["age", "city", "country", "gender"] as const;
 export const JANELAS_DEMOGRAFIA = ["this_week", "this_month", "last_90_days"] as const;
+
+/**
+ * 14/dez/2026: a demografia em porcentagem (0 a 100). `period=lifetime`, só `total_value`, sem janela nem datas, e EXIGE um detalhamento:
+ * age, city, country, gender ou age e gender juntos (`age,gender`). A Meta recomenda esta no lugar das duas de cima.
+ */
+export const METRICAS_DEMOGRAFIA_PERCENTUAL = ["follower_demographics_percentage"] as const;
+export const DETALHES_DEMOGRAFIA_PERCENTUAL = ["age", "city", "country", "gender", "age,gender"] as const;
 
 export const METRICAS_FEED = [
   "reach", "views", "likes", "comments", "saved", "shares", "total_interactions", "reposts", "follows", "profile_visits", "profile_activity",
@@ -54,17 +65,32 @@ export const METRICAS_STORY = [
   "reach", "views", "shares", "total_interactions", "reposts", "replies", "follows", "profile_visits", "navigation", "link_clicks",
 ] as const;
 
-export const CONJUNTO_POR_TIPO: Record<string, readonly string[]> = { FEED: METRICAS_FEED, REELS: METRICAS_REELS, STORY: METRICAS_STORY };
+/**
+ * 14/dez/2026: `viewers` (contas que viram a mídia, sem anúncio) e `total_viewers` (com anúncio) valem em post, reel e story. Ficam
+ * FORA do conjunto padrão (quando o dono não escolhe métricas): o padrão segue o de antes, e a Meta recusa a chamada inteira se uma
+ * métrica não vale. Só entram quando pedidas.
+ */
+export const METRICAS_NOVAS_DE_MIDIA = ["viewers", "total_viewers"] as const;
 
-const METRICAS_MIDIA = [...new Set([...METRICAS_FEED, ...METRICAS_REELS, ...METRICAS_STORY])] as unknown as [string, ...string[]];
+/** O que cada tipo de mídia aceita (para validar o que o dono pediu). */
+export const CONJUNTO_POR_TIPO: Record<string, readonly string[]> = {
+  FEED: [...METRICAS_FEED, ...METRICAS_NOVAS_DE_MIDIA],
+  REELS: [...METRICAS_REELS, ...METRICAS_NOVAS_DE_MIDIA],
+  STORY: [...METRICAS_STORY, ...METRICAS_NOVAS_DE_MIDIA],
+};
+
+/** O que se pede quando o dono não escolhe métricas: o conjunto de sempre de cada tipo. */
+export const PADRAO_POR_TIPO: Record<string, readonly string[]> = { FEED: METRICAS_FEED, REELS: METRICAS_REELS, STORY: METRICAS_STORY };
+
+const METRICAS_MIDIA = [...new Set([...METRICAS_FEED, ...METRICAS_REELS, ...METRICAS_STORY, ...METRICAS_NOVAS_DE_MIDIA])] as unknown as [string, ...string[]];
 
 const DESCONTINUADAS = new Set([
   "impressions", "profile_views", "website_clicks", "plays", "video_views",
   "email_contacts", "phone_call_clicks", "text_message_clicks", "get_directions_clicks",
 ]);
 
-const NOMES_CONTA = [...Object.keys(METRICAS_CONTA), ...METRICAS_DEMOGRAFIA] as unknown as [string, ...string[]];
-const TODOS_DETALHES = [...new Set([...Object.values(METRICAS_CONTA).flatMap((r) => r.detalhes), ...DETALHES_DEMOGRAFIA])] as unknown as [string, ...string[]];
+const NOMES_CONTA = [...Object.keys(METRICAS_CONTA), ...METRICAS_DEMOGRAFIA, ...METRICAS_DEMOGRAFIA_PERCENTUAL] as unknown as [string, ...string[]];
+const TODOS_DETALHES = [...new Set([...Object.values(METRICAS_CONTA).flatMap((r) => r.detalhes), ...DETALHES_DEMOGRAFIA, ...DETALHES_DEMOGRAFIA_PERCENTUAL])] as unknown as [string, ...string[]];
 
 const DIA_MS = 86_400_000;
 const MAXIMO_DIAS = 90;
@@ -86,9 +112,9 @@ const ISO = /^\d{4}-\d{2}-\d{2}(T\d{2}:\d{2}(:\d{2}(\.\d+)?)?(Z|[+-]\d{2}:?\d{2}
 
 export const EntradaInsightsConta = z
   .strictObject({
-    metricas: z.array(enumDeMetricas(NOMES_CONTA)).min(1).max(12).describe("Métricas da conta. Demografia (follower_demographics, engaged_audience_demographics) não mistura com as outras."),
-    tipo: z.enum(["total_value", "time_series"]).optional().describe("total_value (padrão: um número no período) ou time_series (um valor por dia; só a métrica reach)."),
-    detalhar_por: z.enum(TODOS_DETALHES).optional().describe("Quebra o total por categoria. Só com total_value, e a métrica precisa aceitar. Em demografia: age, city, country ou gender."),
+    metricas: z.array(enumDeMetricas(NOMES_CONTA)).min(1).max(12).describe("Métricas da conta. Demografia (follower_demographics, engaged_audience_demographics, follower_demographics_percentage) não mistura com as outras."),
+    tipo: z.enum(["total_value", "time_series"]).optional().describe("total_value (padrão: um número no período) ou time_series (um valor por dia; só reach, viewers e active_follower_count)."),
+    detalhar_por: z.enum(TODOS_DETALHES).optional().describe("Quebra o total por categoria. Só com total_value, e a métrica precisa aceitar. Em demografia: age, city, country ou gender (e, em follower_demographics_percentage, também age,gender)."),
     desde: z.string().optional().describe("Início do intervalo, ISO (2026-11-01 ou 2026-11-01T00:00:00Z). Sem data, vale o intervalo padrão da Meta (últimas 24 h)."),
     ate: z.string().optional().describe("Fim do intervalo, ISO. Para incluir um dia inteiro, use o dia seguinte. No máximo 90 dias entre desde e ate."),
     janela: z.enum(JANELAS_DEMOGRAFIA).optional().describe("Só para demografia: this_week, this_month ou last_90_days (a doc diz que last_90_days caiu, mas a Meta ainda aceitou)."),
@@ -119,8 +145,20 @@ export function planejarConta(args: ArgsInsightsConta | z.input<typeof EntradaIn
   const erros: string[] = [];
   const metricas = args.metricas ?? [];
   const demografia = metricas.filter((m) => (METRICAS_DEMOGRAFIA as readonly string[]).includes(m));
-  const comuns = metricas.filter((m) => !demografia.includes(m));
+  const percentual = metricas.filter((m) => (METRICAS_DEMOGRAFIA_PERCENTUAL as readonly string[]).includes(m));
+  const comuns = metricas.filter((m) => !demografia.includes(m) && !percentual.includes(m));
   const params: Parametros = { metric: metricas.join(",") };
+
+  if (percentual.length > 0) {
+    if (comuns.length > 0 || demografia.length > 0) erros.push("follower_demographics_percentage não pode ser pedida junto com outras métricas: faça uma chamada para cada grupo.");
+    if (!args.detalhar_por) erros.push("follower_demographics_percentage exige `detalhar_por`: age, city, country, gender ou age,gender.");
+    else if (!(DETALHES_DEMOGRAFIA_PERCENTUAL as readonly string[]).includes(args.detalhar_por)) erros.push(`Em follower_demographics_percentage, detalhar_por só aceita ${DETALHES_DEMOGRAFIA_PERCENTUAL.join(", ")}.`);
+    if (args.tipo === "time_series") erros.push("follower_demographics_percentage só existe como total_value, não como time_series.");
+    if (args.desde || args.ate) erros.push("follower_demographics_percentage não usa desde/ate.");
+    if (args.janela) erros.push("follower_demographics_percentage não usa `janela`.");
+    if (erros.length === 0) Object.assign(params, { period: "lifetime", metric_type: "total_value", breakdown: args.detalhar_por });
+    return { erros, params };
+  }
 
   if (demografia.length > 0) {
     if (comuns.length > 0) erros.push("Demografia não pode ser pedida junto com as outras métricas: faça uma chamada para cada grupo.");
@@ -242,6 +280,14 @@ const SaidaConta = z.object({
   aviso: z.string().optional(),
 });
 
+/** Avisa quando o dono pediu `total_interactions`: a Meta mudou a conta em 14/dez/2026 (Account Insights, "Updated total_interactions values"). */
+export const AVISO_TOTAL_INTERACTIONS =
+  "A Meta mudou o cálculo de total_interactions em 14/12/2026: os números da mesma conta e do mesmo período são diferentes de antes. Não compare com valores lidos antes dessa data. Para o total, peça sem detalhamento: somar o detalhamento pode dar menos.";
+
+export function avisosDaConta(metricas: readonly string[]): string[] {
+  return metricas.includes("total_interactions") ? [AVISO_TOTAL_INTERACTIONS] : [];
+}
+
 const AVISO_VAZIO =
   "A Meta devolveu a consulta sem dados. Causas comuns: conta com poucos seguidores (demografia exige 100 seguidores ou 100 engajamentos), período sem atividade, ou dados ainda não processados (chegam com até 48 h de atraso).";
 
@@ -319,8 +365,11 @@ export function registrarInsights(server: McpServer, _base: Contexto): void {
     {
       title: "Insights da conta",
       description:
-        "Números de desempenho da conta (alcance, visualizações, interações, seguidores novos, cliques no perfil e demografia da audiência). " +
-        "Escolha `metricas` (lista fechada); `tipo` total_value dá um número no período e time_series dá um valor por dia (só reach); `detalhar_por` quebra o total por categoria (só com total_value). " +
+        "Números de desempenho da conta (alcance, pessoas que viram, visualizações, interações, seguidores novos, cliques no perfil e demografia da audiência). " +
+        "Escolha `metricas` (lista fechada); `tipo` total_value dá um número no período e time_series dá um valor por dia (só reach, viewers e active_follower_count); `detalhar_por` quebra o total por categoria (só com total_value). " +
+        "Novas desde 14/12/2026: `viewers` (contas que viram o conteúdo, ao menos uma vez), `total_views` (vezes em que o conteúdo foi visto, com Facebook e anúncios, só total_value), `active_follower_count` (total de seguidores em cada dia; dados desde 7/7/2026) e `follower_demographics_percentage` (porcentagem dos seguidores, de 0 a 100, em `detalhar_por` age, city, country, gender ou age,gender; sem `janela` nem datas). Elas pedem conta com 100 seguidores ou mais (active_follower_count e follower_demographics_percentage) e não existem no login do Instagram. " +
+        "A Meta recomenda `viewers` no lugar de `reach` e `follower_demographics_percentage` no lugar de `follower_demographics` e `engaged_audience_demographics`; até 14/12/2026 ela não publicou data para tirar as antigas, então seguem valendo. " +
+        "Atenção: `total_interactions` passou a ser calculado de outro jeito em 14/12/2026 e não se compara com números de antes (agora aceita também `detalhar_por` follow_type). " +
         "Demografia (follower_demographics, engaged_audience_demographics) exige `janela` e `detalhar_por`, mostra só os 45 maiores e a Meta só libera com 100 seguidores. " +
         "Sem desde/ate, a Meta usa as últimas 24 h; o intervalo máximo é de 90 dias e os dados podem atrasar até 48 h. " +
         'Exemplos: "qual meu alcance nos últimos 7 dias, dia a dia?", "de onde são meus seguidores?".',
@@ -332,6 +381,7 @@ export function registrarInsights(server: McpServer, _base: Contexto): void {
       if (plano.erros.length > 0) throw new Error(plano.erros.join(" "));
       const corpo = await ctx.graph.get<unknown>(`${ctx.config.contaId}/insights`, plano.params, { signal: mcp.mcpReq.signal });
       const metricas = achatarInsights(corpo);
+      const avisos = [...(metricas.length === 0 ? [AVISO_VAZIO] : []), ...avisosDaConta(args.metricas)];
       const demografia = plano.params.period === "lifetime";
       const periodo: { desde?: string; ate?: string } = {};
       if (typeof plano.params.since === "number") periodo.desde = new Date(plano.params.since * 1000).toISOString();
@@ -340,7 +390,7 @@ export function registrarInsights(server: McpServer, _base: Contexto): void {
         tipo: demografia ? "demografia" : String(plano.params.metric_type),
         periodo,
         metricas,
-        ...(metricas.length === 0 ? { aviso: AVISO_VAZIO } : {}),
+        ...(avisos.length > 0 ? { aviso: avisos.join(" ") } : {}),
       });
     },
   );
@@ -352,7 +402,8 @@ export function registrarInsights(server: McpServer, _base: Contexto): void {
       title: "Insights de uma mídia",
       description:
         "Desempenho de um post, reel ou story: alcance, visualizações, curtidas, comentários, salvamentos, compartilhamentos, tempo médio assistido (reels) e mais. " +
-        "Sem `metricas`, o servidor descobre o tipo da mídia e usa o conjunto certo. Quando há dados, calcula também métricas derivadas com a conta mostrada: " +
+        "Novas desde 14/12/2026, só quando pedidas em `metricas`: `viewers` (contas que viram a mídia ao menos uma vez, sem anúncios) e `total_viewers` (as mesmas, com anúncios: quem viu a mídia e o anúncio pode contar duas vezes). A Meta recomenda `viewers` no lugar de `reach` e diz que os valores podem diferir; não publicou data para tirar o `reach`. " +
+        "Sem `metricas`, o servidor descobre o tipo da mídia e usa o conjunto de sempre (sem as novas). Quando há dados, calcula também métricas derivadas com a conta mostrada: " +
         "quantas vezes as views passam da mediana dos últimos posts do mesmo tipo, e compartilhamentos, salvamentos e seguidores novos por alcance. " +
         "Story só tem métricas nas primeiras 24 h e some com menos de 5 pessoas. Não existe insight por item de carrossel. " +
         'Exemplos: "como foi esse reel?", "esse post performou acima do normal?".',
@@ -376,7 +427,7 @@ export function registrarInsights(server: McpServer, _base: Contexto): void {
         if (!conjunto) {
           throw new Error(`Não consegui saber o tipo da mídia (media_product_type ${tipo ?? "vazio"}). Informe \`metricas\` na chamada.`);
         }
-        pedidas = conjunto;
+        pedidas = PADRAO_POR_TIPO[tipo!] ?? conjunto;
       }
 
       let corpo: unknown;

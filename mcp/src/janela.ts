@@ -1,5 +1,10 @@
 // Janela de 24 h para responder DM (spec 4.2).
 // A Meta só deixa responder até 24 h depois da última mensagem DA PESSOA.
+// LIMITAÇÃO (0.11.3): quem abriu a conversa pelo anúncio Click-to-Direct pode ter até 7 dias, contados da primeira mensagem depois do
+// clique (doc: instagram-platform/overview e changelog de 28/set/2026). Só o webhook diz que a conversa veio de anúncio
+// (`message.referral.source` = ADS). A API de conversas e de mensagens (objeto Message: attachments, created_time, from, id,
+// is_unsupported, message, reactions, shares, story, tags, to) não traz esse dado, então aqui a janela segue sendo de 24 h: para quem
+// veio de anúncio, `aberta: false` pode estar errado. Os 7 dias valem só no Worker (webhook-fila), que guarda a origem de cada pessoa.
 // O filtro `conversations?user_id=` é IGNORADO pela Meta no login unificado (diário P8),
 // então a conversa é achada pelo campo `participants`, varrendo até 100 conversas (diário P20).
 

@@ -172,7 +172,7 @@ describe("ig_listar_stories", () => {
     const r = await chamar(m, "ig_listar_stories", {});
     assert.ok(!r.isError, JSON.stringify(r.content));
     assert.deepEqual((r.structuredContent as { itens: unknown[] }).itens, []);
-    assert.equal(m.graphFalsa.pedidos[0]!.query.fields, "id,media_type,permalink,timestamp");
+    assert.equal(m.graphFalsa.pedidos[0]!.query.fields, "id,media_type,permalink,timestamp,caption");
   });
 
   it("devolve os stories no ar", async () => {

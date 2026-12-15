@@ -35,6 +35,7 @@ import {
   FRASE_WORKER_ANTIGO,
   fraseDoGatilho,
   fraseDoDisparo,
+  fraseDoProblema,
   GatilhoSchema,
   lerEstadoDoWorker,
   avisoDaVersaoDoWorker,
@@ -114,7 +115,7 @@ export function registrarRegras(server: McpServer, _base: Contexto): void {
               .describe("As contas que o Worker conhece (as que receberam token): quantas regras e quantas respostas na última hora cada uma tem. Cada conta tem o próprio teto por hora"),
             limite_global_por_hora: z.number().int().describe("O teto de respostas por hora, POR CONTA"),
             usados_na_ultima_hora: z.number().int(),
-            ultimo_problema: z.object({ quando: z.string(), motivo: z.string() }).nullable(),
+            ultimo_problema: z.object({ quando: z.string(), motivo: z.string(), frase: z.string().optional().describe("O motivo em português") }).nullable(),
           })
           .optional(),
         aviso: z.string().optional(),
@@ -167,7 +168,7 @@ export function registrarRegras(server: McpServer, _base: Contexto): void {
             : {}),
           limite_global_por_hora: estado.limite_global_por_hora,
           usados_na_ultima_hora: estado.usados_na_ultima_hora,
-          ultimo_problema: estado.ultimo_problema,
+          ultimo_problema: estado.ultimo_problema ? { ...estado.ultimo_problema, frase: fraseDoProblema(estado.ultimo_problema.motivo) } : null,
         },
         ...(avisos.length > 0 ? { aviso: avisos.join(" ") } : {}),
       });
