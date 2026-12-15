@@ -64,7 +64,11 @@ export interface ContextoDeExecucao {
   waitUntil(trabalho: Promise<unknown>): void;
 }
 
-export type TipoDeEvento = "postback" | "quick_reply" | "mensagem" | "referral" | "comentario" | "outro";
+/**
+ * `aviso_do_assistente`: a Meta avisa que o assistente de IA dela (Meta Business Agent) passou a conversa (`message.admin_text` e/ou
+ * `message.handoff_reason`, sem `mid` e sem texto). Não é mensagem da pessoa: nunca dispara regra.
+ */
+export type TipoDeEvento = "postback" | "quick_reply" | "mensagem" | "referral" | "comentario" | "aviso_do_assistente" | "outro";
 
 export interface Referral {
   ref: string | null;
@@ -95,11 +99,11 @@ export interface NovoEvento {
   sender_id: string;
   recipient_id: string;
   timestamp: number;
-  /** postback.title (em `outro`, o nome do campo recebido). */
+  /** postback.title (em `outro`, o nome do campo recebido; em `aviso_do_assistente`, o `handoff_reason`). */
   titulo: string | null;
   /** postback.payload ou quick_reply.payload. */
   payload: string | null;
-  /** Texto da mensagem (só em `mensagem` e `quick_reply`). */
+  /** Texto da mensagem (só em `mensagem` e `quick_reply`; em `aviso_do_assistente`, o `admin_text`). */
   texto: string | null;
   referral: Referral | null;
   /** Só nos eventos `comentario`. */

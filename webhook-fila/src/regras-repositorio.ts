@@ -3,7 +3,7 @@
 // tempo nunca passam do limite nem repetem a resposta "uma vez por pessoa". O envio à Meta é do Worker (motor.ts).
 
 import { ehAcaoDeComentario } from "./mensagem.ts";
-import { type ContasDoWorker, JANELA_DE_24H_MS, JANELA_DO_COMENTARIO_MS, LIMITE_GLOBAL_PADRAO, MAXIMO_DE_REGRAS, PRIVADAS_POR_HORA_DA_META, type DadosDaRegra, gatilhoCasa, type Regra } from "./regra.ts";
+import { type ContasDoWorker, JANELA_DE_24H_MS, JANELA_DO_ANUNCIO_MS, JANELA_DO_COMENTARIO_MS, LIMITE_GLOBAL_PADRAO, MAXIMO_DE_REGRAS, PRIVADAS_POR_HORA_DA_META, type DadosDaRegra, gatilhoCasa, type Regra } from "./regra.ts";
 import type { NovoEvento, Sql } from "./tipos.ts";
 
 const UMA_HORA_MS = 60 * 60 * 1000;
@@ -15,7 +15,7 @@ const TRINTA_DIAS_MS = 30 * 24 * 60 * 60 * 1000;
 export type ResultadoDeDisparo = "pendente" | "ok" | "erro" | "marcado" | "pulado";
 
 /** Por que uma regra que casou não respondeu (vai em `codigo` quando o resultado é `pulado`). */
-export type MotivoDoPulo = "ja_respondido" | "limite_da_regra" | "limite_da_conta" | "limite_privadas" | "comentario_de_resposta" | "comentario_velho" | "comentario_ja_respondido";
+export type MotivoDoPulo = "assistente_da_meta" | "ja_respondido" | "limite_da_regra" | "limite_da_conta" | "limite_privadas" | "comentario_de_resposta" | "comentario_velho" | "comentario_ja_respondido";
 
 /** Como saiu cada resposta de um comentário (null: a regra não tem essa resposta). */
 export type SaidaDoCanal = "pendente" | "ok" | "erro" | null;
@@ -121,6 +121,9 @@ export class RepositorioDeRegras {
       }
     }
     sql.exec("CREATE INDEX IF NOT EXISTS disparos_comentario ON disparos(comentario_id)");
+    // Quem veio de anúncio Click-to-Direct (por conta e pessoa), com a hora da primeira mensagem depois do clique: a janela de resposta
+    // dessa pessoa pode chegar a 7 dias. Só ids e hora: nada de texto.
+    sql.exec("CREATE TABLE IF NOT EXISTS origem_anuncio(conta_id TEXT NOT NULL, pessoa TEXT NOT NULL, quando INTEGER NOT NULL, PRIMARY KEY(conta_id, pessoa))");
   }
 
   // ---- regras ----
@@ -392,7 +395,25 @@ export class RepositorioDeRegras {
     return Number(l[0]?.n ?? 0);
   }
 
-  #reservar(regra: Regra, evento: number, pessoa: string, resultado: ResultadoDeDisparo, codigo: string | null, agora: number, conta: string, extra: ExtraDoDisparo = {}): number {
+  /** Guarda que a pessoa veio de um anúncio (e a hora da mensagem que abriu a conversa). Um anúncio mais novo vale mais que um antigo. */
+  #guardarOrigemDeAnuncio(conta: string, pessoa: string, quando: number): void {
+    this.#sql.exec("INSERT INTO origem_anuncio(conta_id, pessoa, quando) VALUES(?,?,?) ON CONFLICT(conta_id, pessoa) DO UPDATE SET quando = MAX(quando, excluded.quando)", conta, pessoa, quando);
+  }
+
+  /** Quando a pessoa abriu a conversa por um anúncio Click-to-Direct (milissegundos), ou null. */
+  origemDeAnuncio(conta: string, pessoa: string): number | null {
+    const l = this.#sql.exec("SELECT quando FROM origem_anuncio WHERE conta_id = ? AND pessoa = ?", conta, pessoa).toArray()[0];
+    return l ? Number(l.quando) : null;
+  }
+
+  /** A janela de resposta daquele evento está aberta? 24 h; até 7 dias se a pessoa veio de anúncio e a janela do anúncio ainda vale. */
+  #dentroDaJanela(conta: string, pessoa: string, timestamp: number, agora: number): boolean {
+    if (agora - timestamp <= JANELA_DE_24H_MS) return true;
+    const doAnuncio = this.origemDeAnuncio(conta, pessoa);
+    return doAnuncio !== null && timestamp >= doAnuncio && agora - doAnuncio < JANELA_DO_ANUNCIO_MS;
+  }
+
+  #reservar(regra: Pick<Regra, "id" | "nome">, evento: number, pessoa: string, resultado: ResultadoDeDisparo, codigo: string | null, agora: number, conta: string, extra: ExtraDoDisparo = {}): number {
     this.#sql.exec(
       "INSERT INTO disparos(regra_id, regra_nome, pessoa, evento_id, quando, resultado, codigo, conta_id, usuario, comentario_id, privado, publico) VALUES(?,?,?,?,?,?,?,?,?,?,?,?)",
       regra.id, regra.nome, pessoa, evento, agora, resultado, codigo, conta, extra.usuario ?? null, extra.comentario_id ?? null, extra.privado ?? null, extra.publico ?? null,
@@ -402,7 +423,7 @@ export class RepositorioDeRegras {
 
   /**
    * Decide o que o evento dispara. Regras (todas precisam passar): não é a própria conta nem vazio; o evento é de agora (no
-   * máximo 24 h, a janela de resposta da Meta; comentário: 7 dias); não está pausado; a regra está ligada, casa o gatilho, não venceu (`ate`), a
+   * máximo 24 h, a janela de resposta da Meta, ou 7 dias para quem veio de anúncio Click-to-Direct; comentário: 7 dias); não está pausado; a regra está ligada, casa o gatilho, não venceu (`ate`), a
    * pessoa está em `so_para` (se houver), ainda não foi respondida (se `uma_vez_por_pessoa`) e há limite por hora na regra e no
    * total. No máximo UMA mensagem sai por evento (a primeira regra, na ordem de criação, que passar); as regras `so_marcar`
    * valem todas. `podeEnviar` false (sem token): a regra que responderia fica registrada como erro `sem_token`, sem tentar.
@@ -416,9 +437,16 @@ export class RepositorioDeRegras {
     const comentario = evento.tipo === "comentario" ? evento.comentario : undefined;
     if (pessoa === "" || pessoa === evento.recipient_id) return vazia;
     if (!Number.isFinite(evento.timestamp)) return vazia;
-    if (evento.tipo !== "comentario" && agora - evento.timestamp > JANELA_DE_24H_MS) return vazia;
     const conta = evento.recipient_id;
+    // Quem abriu a conversa por um anúncio Click-to-Direct (referral com `source` ADS) fica guardado, por conta e pessoa, com a hora.
+    if (evento.referral?.source?.toUpperCase() === "ADS" && evento.tipo !== "comentario") this.#guardarOrigemDeAnuncio(conta, pessoa, evento.timestamp);
+    if (evento.tipo !== "comentario" && !this.#dentroDaJanela(conta, pessoa, evento.timestamp, agora)) return vazia;
     if (this.pausadaDaConta(conta)) return vazia;
+    // O assistente de IA da Meta passou a conversa: não é mensagem da pessoa, nenhuma regra dispara. Fica um pulo só, como registro.
+    if (evento.tipo === "aviso_do_assistente") {
+      this.#reservar({ id: "assistente_da_meta", nome: "Aviso do assistente da Meta" }, evento.id, pessoa, "pulado", "assistente_da_meta", agora, conta);
+      return { envios: [], marcados: 0, seguradas: 1 };
+    }
 
     const decisao: Decisao = { envios: [], marcados: 0, seguradas: 0 };
     const extraDoComentario: ExtraDoDisparo = comentario ? { comentario_id: comentario.id, usuario: comentario.usuario } : {};
@@ -551,5 +579,6 @@ export class RepositorioDeRegras {
   /** Apaga o histórico com mais de 30 dias. */
   limpar(agora: number): void {
     this.#sql.exec("DELETE FROM disparos WHERE quando < ? AND resultado <> 'pendente'", agora - TRINTA_DIAS_MS);
+    this.#sql.exec("DELETE FROM origem_anuncio WHERE quando < ?", agora - JANELA_DO_ANUNCIO_MS);
   }
 }

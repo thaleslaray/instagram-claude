@@ -106,7 +106,9 @@ async function pedirEnvio(env: Env, url: string, token: string, corpo: Record<st
   }
 }
 
-const TIPOS_QUE_PODEM_DISPARAR = new Set(["postback", "quick_reply", "mensagem", "comentario"]);
+// Vão ao motor de decisão: os que podem disparar regra e, sem disparar nada, `referral` (guarda quem veio de anúncio) e o aviso do
+// assistente da Meta (fica registrado como pulo).
+const TIPOS_QUE_PODEM_DISPARAR = new Set(["postback", "quick_reply", "mensagem", "comentario", "referral", "aviso_do_assistente"]);
 
 /** O timestamp da Meta é em milissegundos; um valor pequeno demais é lido como segundos. */
 const emMilissegundos = (t: number): number => (t > 0 && t < 1e11 ? t * 1000 : t);

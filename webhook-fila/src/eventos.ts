@@ -5,6 +5,8 @@
 //   botão "Testar"; o `value` tem a mesma forma de um item de `messaging`.
 // - `entry[].changes[]` com `field` = comments: o comentário num post ou reel (evento `comentario`). Comentário da própria conta
 //   (as respostas públicas que ela mesma dá) não vira evento.
+// - mensagem sem `mid` e sem texto, só com `message.admin_text` e/ou `message.handoff_reason`: o aviso de que o assistente de IA da
+//   Meta (Meta Business Agent) passou a conversa (evento `aviso_do_assistente`). Receber o aviso não transfere o controle da conversa.
 // Ignora: eco (is_echo), mensagem apagada, read/seen, delivery e reação. O que não é nada disso e tem outro campo vira `outro`.
 
 import type { NovoEvento, Referral } from "./tipos.ts";
@@ -53,6 +55,11 @@ function deUmItem(ev: unknown, entry: Solto): NovoEvento | null {
     const mid = texto(m.mid);
     const quick = ehObjeto(m.quick_reply) ? texto(m.quick_reply.payload) : null;
     const corpo = texto(m.text);
+    // Aviso de passagem de conversa do assistente da Meta: não tem `mid` nem texto (a doc diz que não há mensagem por trás).
+    if (mid === null && corpo === null && (m.admin_text !== undefined || m.handoff_reason !== undefined)) {
+      const razao = texto(m.handoff_reason);
+      return { ...base, tipo: "aviso_do_assistente", chave: `a:${sender}:${timestamp}:${razao ?? ""}`, titulo: razao, texto: texto(m.admin_text) };
+    }
     return {
       ...base,
       tipo: quick !== null ? "quick_reply" : "mensagem",

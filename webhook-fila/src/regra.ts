@@ -18,6 +18,8 @@ export const POR_HORA_PADRAO = 30;
 export const POR_HORA_MAXIMO = 200;
 export const LIMITE_GLOBAL_PADRAO = 100;
 export const JANELA_DE_24H_MS = 24 * 60 * 60 * 1000;
+/** Quem veio de um anúncio Click-to-Direct: a janela pode chegar a 7 dias, contados da primeira mensagem depois do clique no anúncio. */
+export const JANELA_DO_ANUNCIO_MS = 7 * 24 * 60 * 60 * 1000;
 
 export const MAXIMO_DE_POSTS_DO_GATILHO = 50;
 /** A Meta só deixa responder no privado até 7 dias depois do comentário. */
