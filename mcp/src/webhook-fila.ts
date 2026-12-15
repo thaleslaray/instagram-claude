@@ -232,7 +232,18 @@ export async function sincronizarWebhookComACodeTab(config: Config, deps: Depend
     return null;
   }
   const url = normalizarEnderecoDoWebhook(endereco);
-  if (!url.ok || token === "" || conferirTokenDoWebhook(token) !== null) return null;
+  if (!url.ok) return null;
+  if (token === "") {
+    // 0.12.0: só o endereço no campo, o token já no cofre (o mais comum depois de ligar o Worker): guarda o endereço mesmo assim,
+    // senão o plugin e a aba Code não acham o Worker. Sem mexer no cofre.
+    try {
+      gravarWebhookUrlSalva(url.url, deps.caminhoConfiguracao);
+    } catch (erro) {
+      dizer(`[instagram-mcp] ${limpar(`não consegui guardar o endereço do webhook: ${erro instanceof Error ? erro.message : String(erro)}`)}`);
+    }
+    return null;
+  }
+  if (conferirTokenDoWebhook(token) !== null) return null;
   registrar(token);
 
   let resultado: ResultadoSincroniaDoWebhook = { sincronizado: true };

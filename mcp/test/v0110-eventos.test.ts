@@ -567,6 +567,16 @@ describe("0.11.0: a extensão guarda o webhook para a aba Code", () => {
     assert.ok(c.chamadas.some((x) => x.args.join(" ").includes("webhook-token.dpapi")));
   });
 
+  it("0.12.0: só o endereço no campo, com o token já no cofre, guarda o endereço e o plugin acha o Worker", async () => {
+    const c = cofresFalsos({ "webhook-token": TOKEN });
+    const caminhoConfiguracao = join(pasta(), "c.json");
+    const r = await sincronizarWebhookComACodeTab(config(), { executar: c.executar, env: { IG_INSTALACAO: "extensao", IG_WEBHOOK_URL: `${URL_DO_WORKER}/webhook` }, plataforma: "darwin", caminhoConfiguracao });
+    assert.equal(r, null);
+    assert.equal(c.chamadas.filter((x) => x.args[0] === "-i").length, 0, "não pode gravar no cofre");
+    assert.equal(lerWebhookUrlSalva(caminhoConfiguracao), URL_DO_WORKER);
+    assert.deepEqual(await resolverWebhook({ executar: c.executar, env: { IG_INSTALACAO: "plugin" }, plataforma: "darwin", caminhoConfiguracao }), { estado: "ok", url: URL_DO_WORKER, token: TOKEN });
+  });
+
   it("campos vazios na extensão tiram o endereço guardado (o webhook vale como desligado)", async () => {
     const c = cofresFalsos({ "webhook-token": TOKEN });
     const caminhoConfiguracao = join(pasta(), "c.json");
